@@ -51,7 +51,7 @@ export type PluginEntry = {
   entry?: string
 }
 
-const INDEX_FILES = ["index.ts", "index.tsx", "index.js", "index.mjs", "index.cjs"]
+export const INDEX_FILES = ["index.ts", "index.tsx", "index.js", "index.mjs", "index.cjs"]
 
 export function pluginSource(spec: string): PluginSource {
   if (isPathPluginSpec(spec)) return "file"
@@ -84,6 +84,15 @@ function packageMain(pkg: PluginPackage) {
   const next = value.trim()
   if (!next) return
   return next
+}
+
+// Whether a package.json actually names an entrypoint. A package.json that only carries
+// metadata (name, version, dependencies) must not turn its folder into a plugin.
+export function packageDeclaresEntrypoint(json: Record<string, unknown>) {
+  if (typeof json.main === "string" && json.main.trim()) return true
+  const exports = json.exports
+  if (!isRecord(exports)) return false
+  return ["./server", "./tui", "."].some((key) => extractExportValue(exports[key]) !== undefined)
 }
 
 function resolvePackageFile(spec: string, raw: string, kind: string, pkg: PluginPackage) {

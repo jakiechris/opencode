@@ -1,7 +1,14 @@
 import { Glob } from "@opencode-ai/core/util/glob"
 import { ConfigPluginV1 } from "@opencode-ai/core/v1/config/plugin"
 import { pathToFileURL } from "url"
-import { isPathPluginSpec, parsePluginSpecifier, resolvePathPluginTarget } from "@/plugin/shared"
+import {
+  INDEX_FILES,
+  isPathPluginSpec,
+  packageDeclaresEntrypoint,
+  parsePluginSpecifier,
+  resolvePathPluginTarget,
+} from "@/plugin/shared"
+import { Filesystem } from "@/util/filesystem"
 import path from "path"
 
 export type Scope = "global" | "local"
@@ -18,15 +25,47 @@ export type Origin = {
 export async function load(dir: string) {
   const plugins: ConfigPluginV1.Spec[] = []
 
-  for (const item of await Glob.scan("{plugin,plugins}/*.{ts,js}", {
+  for (const item of await Glob.scan("{plugin,plugins}/*", {
     cwd: dir,
     absolute: true,
     dot: true,
     symlink: true,
+    include: "all",
   })) {
-    plugins.push(pathToFileURL(item).href)
+    const stat = await Filesystem.statAsync(item)
+    if (!stat) continue
+
+    if (!stat.isDirectory()) {
+      if (/\.(ts|js)$/.test(item)) plugins.push(pathToFileURL(item).href)
+      continue
+    }
+
+    // A folder is a plugin only when it declares an entrypoint: an index file, or a
+    // package.json that resolves exports/main. Anything else (helpers, docs, tui-only
+    // folders) is skipped so dropping unrelated folders here stays harmless.
+    const index = await findIndex(item)
+    if (index) {
+      plugins.push(pathToFileURL(index).href)
+      continue
+    }
+    if (await declaresPackageEntry(item)) plugins.push(pathToFileURL(item).href)
   }
   return plugins
+}
+
+async function findIndex(dir: string) {
+  for (const name of INDEX_FILES) {
+    const file = path.join(dir, name)
+    if (await Filesystem.exists(file)) return file
+  }
+}
+
+async function declaresPackageEntry(dir: string) {
+  const file = path.join(dir, "package.json")
+  if (!(await Filesystem.exists(file))) return false
+  const json = await Filesystem.readJson<Record<string, unknown>>(file).catch(() => undefined)
+  if (!json) return false
+  return packageDeclaresEntrypoint(json)
 }
 
 export function pluginSpecifier(plugin: ConfigPluginV1.Spec): string {
