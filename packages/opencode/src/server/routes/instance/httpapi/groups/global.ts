@@ -74,7 +74,6 @@ export const GlobalApi = HttpApi.make("global").add(
   HttpApiGroup.make("global")
     .add(
       HttpApiEndpoint.get("health", GlobalPaths.health, {
-        query: Schema.Struct({ directory: Schema.optional(Schema.String) }),
         success: described(GlobalHealth, "Health information"),
       }).annotateMerge(
         OpenApi.annotations({

@@ -4,8 +4,6 @@ import { EffectBridge } from "@/effect/bridge"
 import { EventV2 } from "@opencode-ai/core/event"
 import { Installation } from "@/installation"
 import { disposeAllInstancesAndEmitGlobalDisposed } from "@/server/global-lifecycle"
-import { InstanceStore } from "@/project/instance-store"
-import { FSUtil } from "@opencode-ai/core/fs-util"
 import { InstallationVersion } from "@opencode-ai/core/installation/version"
 import { Effect, Queue, Schema } from "effect"
 import * as Stream from "effect/Stream"
@@ -72,21 +70,9 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
     const config = yield* Config.Service
     const installation = yield* Installation.Service
     const bridge = yield* EffectBridge.make()
-    const store = yield* InstanceStore.Service
-    const fsys = yield* FSUtil.Service
 
-    const health = Effect.fn("GlobalHttpApi.health")(function* (ctx: { query: { directory?: string } }) {
-      // An optional directory warms that instance (config, plugins, skills) in the background, so a
-      // later prompt there skips the cold start. The health response itself never waits on it.
-      if (ctx.query.directory) yield* warm(ctx.query.directory).pipe(Effect.forkDetach)
+    const health = Effect.fn("GlobalHttpApi.health")(function* () {
       return { healthy: true as const, version: InstallationVersion }
-    })
-
-    const warm = Effect.fn("GlobalHttpApi.warm")(function* (directory: string) {
-      if (!(yield* fsys.isDir(directory))) return
-      yield* store
-        .load({ directory })
-        .pipe(Effect.catchCause((cause) => Effect.logWarning("health warmup failed", { directory, cause })))
     })
 
     const event = Effect.fn("GlobalHttpApi.event")(function* () {
