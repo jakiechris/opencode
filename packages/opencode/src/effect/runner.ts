@@ -116,6 +116,7 @@ export const make = <A, E = never>(
     SynchronizedRef.modifyEffect(
       ref,
       Effect.fnUntraced(function* (st) {
+        yield* Effect.logInfo("[latency] runner.ensureRunning", { state: st._tag })
         switch (st._tag) {
           case "Running":
           case "ShellThenRun":
@@ -129,8 +130,10 @@ export const make = <A, E = never>(
             return [awaitDone(run.done), { _tag: "ShellThenRun", shell: st.shell, run }] as const
           }
           case "Idle": {
+            const started = Date.now()
             const done = yield* Deferred.make<A, E | Cancelled>()
             const run = yield* startRun(work, done)
+            yield* Effect.logInfo("[latency] runner started", { id: run.id, ms: Date.now() - started })
             return [awaitDone(done), { _tag: "Running", run }] as const
           }
         }

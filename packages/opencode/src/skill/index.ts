@@ -93,48 +93,64 @@ export interface Interface {
 }
 
 const add = Effect.fnUntraced(function* (state: State, match: string, events: EventV2Bridge.Service["Service"]) {
-  const md = yield* Effect.tryPromise({
-    try: () => ConfigMarkdown.parse(match),
-    catch: (err) => err,
-  }).pipe(
-    Effect.catch(
-      Effect.fnUntraced(function* (err) {
-        const message = FrontmatterError.isInstance(err) ? err.data.message : `Failed to parse skill ${match}`
-        const { Session } = yield* Effect.promise(() => import("@/session/session"))
-        yield* events.publish(Session.Event.Error, { error: new NamedError.Unknown({ message }).toObject() })
-        yield* Effect.logError("failed to load skill", { skill: match, error: err })
-        return undefined
-      }),
-    ),
-  )
+  // TEMP latency diagnostics: every SKILL.md is parsed on the first load of a
+  // directory, so log each one's start and end to see where the scan spends time.
+  const started = Date.now()
+  yield* Effect.logInfo("[latency] skill load start", { path: match })
+  const skill = yield* Effect.gen(function* () {
+    const md = yield* Effect.tryPromise({
+      try: () => ConfigMarkdown.parse(match),
+      catch: (err) => err,
+    }).pipe(
+      Effect.catch(
+        Effect.fnUntraced(function* (err) {
+          const message = FrontmatterError.isInstance(err) ? err.data.message : `Failed to parse skill ${match}`
+          const { Session } = yield* Effect.promise(() => import("@/session/session"))
+          yield* events.publish(Session.Event.Error, { error: new NamedError.Unknown({ message }).toObject() })
+          yield* Effect.logError("failed to load skill", { skill: match, error: err })
+          return undefined
+        }),
+      ),
+    )
 
-  if (!md) return
+    if (!md) return undefined
 
-  if (!isSkillFrontmatter(md.data)) return
+    if (!isSkillFrontmatter(md.data)) return undefined
 
-  if (state.skills[md.data.name]) {
-    yield* Effect.logWarning("duplicate skill name", {
+    if (state.skills[md.data.name]) {
+      yield* Effect.logWarning("duplicate skill name", {
+        name: md.data.name,
+        existing: state.skills[md.data.name].location,
+        duplicate: match,
+      })
+    }
+
+    state.dirs.add(path.dirname(match))
+    state.skills[md.data.name] = {
       name: md.data.name,
-      existing: state.skills[md.data.name].location,
-      duplicate: match,
-    })
-  }
-
-  state.dirs.add(path.dirname(match))
-  state.skills[md.data.name] = {
-    name: md.data.name,
-    description: md.data.description,
-    location: match,
-    content: md.content,
-  }
+      description: md.data.description,
+      location: match,
+      content: md.content,
+    }
+    return md.data.name
+  })
+  yield* Effect.logInfo("[latency] skill load end", {
+    path: match,
+    skill: skill ?? "skipped",
+    bytes: skill ? state.skills[skill].content.length : 0,
+    ms: Date.now() - started,
+  })
 })
 
 const scan = Effect.fnUntraced(function* (
   state: ScanState,
   root: string,
   pattern: string,
-  opts?: { dot?: boolean; scope?: string },
+  opts?: { dot?: boolean; scope?: string; directory?: string },
 ) {
+  // TEMP latency diagnostics: a cold directory scans several roots; log each
+  // glob so a slow filesystem shows up per root instead of as one total.
+  const started = Date.now()
   const matches = yield* Effect.tryPromise({
     try: () =>
       Glob.scan(pattern, {
@@ -153,6 +169,13 @@ const scan = Effect.fnUntraced(function* (
       )
     }),
   )
+  yield* Effect.logInfo("[latency] skill scan", {
+    directory: opts?.directory,
+    root,
+    pattern,
+    matches: matches.length,
+    ms: Date.now() - started,
+  })
 
   for (const match of matches) {
     state.matches.add(match)
@@ -170,7 +193,9 @@ const discoverSkills = Effect.fnUntraced(function* (
   directory: string,
   worktree: string,
 ) {
+  const started = Date.now()
   const state: ScanState = { matches: new Set(), dirs: new Set() }
+  yield* Effect.logInfo("[latency] skill discovery start", { directory, worktree })
 
   const externalDirs: string[] = []
   if (!disableExternalSkills) {
@@ -179,42 +204,93 @@ const discoverSkills = Effect.fnUntraced(function* (
 
     for (const dir of externalDirs) {
       const root = path.join(global.home, dir)
-      if (!(yield* fsys.isDir(root))) continue
-      yield* scan(state, root, EXTERNAL_SKILL_PATTERN, { dot: true, scope: "global" })
+      const probeStarted = Date.now()
+      const exists = yield* fsys.isDir(root)
+      yield* Effect.logInfo("[latency] skill discovery probe", {
+        directory,
+        root,
+        exists,
+        ms: Date.now() - probeStarted,
+      })
+      if (!exists) continue
+      yield* scan(state, root, EXTERNAL_SKILL_PATTERN, { dot: true, scope: "global", directory })
     }
 
+    const upStarted = Date.now()
     const upDirs = yield* fsys
       .up({ targets: externalDirs, start: directory, stop: worktree })
       .pipe(Effect.catch(() => Effect.succeed([] as string[])))
+    yield* Effect.logInfo("[latency] skill discovery up", {
+      directory,
+      count: upDirs.length,
+      list: upDirs.join(","),
+      ms: Date.now() - upStarted,
+    })
 
     for (const root of upDirs) {
-      yield* scan(state, root, EXTERNAL_SKILL_PATTERN, { dot: true, scope: "project" })
+      yield* scan(state, root, EXTERNAL_SKILL_PATTERN, { dot: true, scope: "project", directory })
     }
   }
 
+  const dirsStarted = Date.now()
   const configDirs = yield* config.directories()
+  yield* Effect.logInfo("[latency] skill discovery configDirs", {
+    directory,
+    count: configDirs.length,
+    list: configDirs.join(","),
+    ms: Date.now() - dirsStarted,
+  })
   for (const dir of configDirs) {
-    yield* scan(state, dir, OPENCODE_SKILL_PATTERN)
+    yield* scan(state, dir, OPENCODE_SKILL_PATTERN, { directory })
   }
 
+  const cfgStarted = Date.now()
   const cfg = yield* config.get()
+  yield* Effect.logInfo("[latency] skill discovery config", {
+    directory,
+    paths: cfg.skills?.paths?.length ?? 0,
+    urls: cfg.skills?.urls?.length ?? 0,
+    ms: Date.now() - cfgStarted,
+  })
   for (const item of cfg.skills?.paths ?? []) {
+    const pathStarted = Date.now()
     const expanded = item.startsWith("~/") ? path.join(global.home, item.slice(2)) : item
     const dir = path.isAbsolute(expanded) ? expanded : path.join(directory, expanded)
-    if (!(yield* fsys.isDir(dir))) {
+    const exists = yield* fsys.isDir(dir)
+    yield* Effect.logInfo("[latency] skill discovery path", {
+      directory,
+      dir,
+      exists,
+      ms: Date.now() - pathStarted,
+    })
+    if (!exists) {
       yield* Effect.logWarning("skill path not found", { path: dir })
       continue
     }
 
-    yield* scan(state, dir, SKILL_PATTERN)
+    yield* scan(state, dir, SKILL_PATTERN, { directory })
   }
 
   for (const url of cfg.skills?.urls ?? []) {
+    const urlStarted = Date.now()
     const pulledDirs = yield* discovery.pull(url)
+    yield* Effect.logInfo("[latency] skill discovery url", {
+      directory,
+      url,
+      count: pulledDirs.length,
+      ms: Date.now() - urlStarted,
+    })
     for (const dir of pulledDirs) {
-      yield* scan(state, dir, SKILL_PATTERN)
+      yield* scan(state, dir, SKILL_PATTERN, { directory })
     }
   }
+
+  yield* Effect.logInfo("[latency] skill discovery done", {
+    directory,
+    matches: state.matches.size,
+    dirs: state.dirs.size,
+    ms: Date.now() - started,
+  })
 
   return {
     matches: Array.from(state.matches),
@@ -227,11 +303,17 @@ const loadSkills = Effect.fnUntraced(function* (
   discovered: DiscoveryState,
   events: EventV2Bridge.Service["Service"],
 ) {
+  const started = Date.now()
+  yield* Effect.logInfo("[latency] skill load batch start", { matches: discovered.matches.length })
   yield* Effect.forEach(discovered.matches, (match) => add(state, match, events), {
     concurrency: "unbounded",
     discard: true,
   })
 
+  yield* Effect.logInfo("[latency] skill load batch done", {
+    count: Object.keys(state.skills).length,
+    ms: Date.now() - started,
+  })
   yield* Effect.logInfo("init", { count: Object.keys(state.skills).length })
 })
 
@@ -261,9 +343,22 @@ export const layer = Layer.effect(
       }),
     )
     const state = yield* InstanceState.make(
-      Effect.fn("Skill.state")(function* () {
+      Effect.fn("Skill.state")(function* (ctx) {
+        const started = Date.now()
         const s: State = { skills: {}, dirs: new Set() }
-                yield* loadSkills(s, yield* InstanceState.get(discovered), events)
+        yield* Effect.logInfo("[latency] skill state start", { directory: ctx.directory })
+        const discoveryState = yield* InstanceState.get(discovered)
+        yield* Effect.logInfo("[latency] skill state discovery", {
+          directory: ctx.directory,
+          matches: discoveryState.matches.length,
+          ms: Date.now() - started,
+        })
+        yield* loadSkills(s, discoveryState, events)
+        yield* Effect.logInfo("[latency] skill state done", {
+          directory: ctx.directory,
+          skills: Object.keys(s.skills).length,
+          ms: Date.now() - started,
+        })
         return s
       }),
     )

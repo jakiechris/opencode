@@ -109,23 +109,37 @@ export const layer: Layer.Layer<
     })
 
     const systemPaths = Effect.fn("Instruction.systemPaths")(function* () {
+      const started = Date.now()
       const config = yield* cfg.get()
       const ctx = yield* InstanceState.context
       const paths = new Set<string>()
 
+      const globalStarted = Date.now()
       for (const file of globalFiles) {
         if (yield* fs.existsSafe(file)) {
           paths.add(path.resolve(file))
           break
         }
       }
+      yield* Effect.logInfo("[latency] instruction global", {
+        directory: ctx.directory,
+        paths: [...paths],
+        ms: Date.now() - globalStarted,
+      })
 
       // The first project-level match wins so we don't stack AGENTS.md/CLAUDE.md from every ancestor.
       if (!Flag.OPENCODE_DISABLE_PROJECT_CONFIG) {
         for (const file of instructionFiles) {
+          const findStarted = Date.now()
           const matches = yield* fs
             .findUp(file, ctx.directory, ctx.worktree)
             .pipe(Effect.catch(() => Effect.succeed([])))
+          yield* Effect.logInfo("[latency] instruction findUp", {
+            directory: ctx.directory,
+            file,
+            count: matches.length,
+            ms: Date.now() - findStarted,
+          })
           if (matches.length > 0) {
             matches.forEach((item) => paths.add(path.resolve(item)))
             break
@@ -134,6 +148,7 @@ export const layer: Layer.Layer<
       }
 
       if (config.instructions) {
+        const configStarted = Date.now()
         for (const raw of config.instructions) {
           if (raw.startsWith("https://") || raw.startsWith("http://")) continue
           const instruction = raw.startsWith("~/") ? path.join(global.home, raw.slice(2)) : raw
@@ -148,21 +163,45 @@ export const layer: Layer.Layer<
           ).pipe(Effect.catch(() => Effect.succeed([] as string[])))
           matches.forEach((item) => paths.add(path.resolve(item)))
         }
+        yield* Effect.logInfo("[latency] instruction configPaths", {
+          directory: ctx.directory,
+          count: config.instructions.length,
+          ms: Date.now() - configStarted,
+        })
       }
 
-      yield* Effect.logInfo("[Instruction] systemPaths result", { paths: [...paths] })
+      yield* Effect.logInfo("[Instruction] systemPaths result", {
+        paths: [...paths],
+        ms: Date.now() - started,
+      })
       return paths
     })
 
     const system = Effect.fn("Instruction.system")(function* () {
+      const started = Date.now()
       const config = yield* cfg.get()
       const paths = yield* systemPaths()
       const urls = (config.instructions ?? []).filter(
         (item) => item.startsWith("https://") || item.startsWith("http://"),
       )
 
+      const filesStarted = Date.now()
       const files = yield* Effect.forEach(Array.from(paths), read, { concurrency: 8 })
+      yield* Effect.logInfo("[latency] instruction read", {
+        count: files.length,
+        ms: Date.now() - filesStarted,
+      })
+      const remoteStarted = Date.now()
       const remote = yield* Effect.forEach(urls, fetch, { concurrency: 4 })
+      yield* Effect.logInfo("[latency] instruction remote", {
+        count: urls.length,
+        ms: Date.now() - remoteStarted,
+      })
+      yield* Effect.logInfo("[latency] instruction system done", {
+        files: files.length,
+        remote: remote.length,
+        ms: Date.now() - started,
+      })
 
       return [
         ...Array.from(paths).flatMap((item, i) => (files[i] ? [`Instructions from: ${item}\n${files[i]}`] : [])),

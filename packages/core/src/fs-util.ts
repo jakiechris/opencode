@@ -135,16 +135,33 @@ export namespace FSUtil {
       })
 
       const findUp = Effect.fn("FileSystem.findUp")(function* (target: string, start: string, stop?: string) {
+        // TEMP latency diagnostics: walking a network filesystem one stat per level.
+        const started = Date.now()
         const result: string[] = []
         let current = start
         while (true) {
           const search = join(current, target)
-          if (yield* fs.exists(search)) result.push(search)
+          const checkStarted = Date.now()
+          const found = yield* fs.exists(search)
+          yield* Effect.logInfo("[latency] fs.findUp step", {
+            target,
+            path: search,
+            exists: found,
+            ms: Date.now() - checkStarted,
+          })
+          if (found) result.push(search)
           if (stop === current) break
           const parent = dirname(current)
           if (parent === current) break
           current = parent
         }
+        yield* Effect.logInfo("[latency] fs.findUp done", {
+          target,
+          start,
+          stop,
+          matches: result.length,
+          ms: Date.now() - started,
+        })
         return result
       })
 

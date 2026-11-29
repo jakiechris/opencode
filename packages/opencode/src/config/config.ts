@@ -35,6 +35,7 @@ import { ConfigPlugin } from "./plugin"
 import { ConfigVariable } from "./variable"
 import { Npm } from "@opencode-ai/core/npm"
 import { withTransientReadRetry } from "@/util/effect-http-client"
+import { stage } from "@/util/latency"
 
 // Custom merge function that concatenates array fields instead of replacing them
 // Keep remeda's deep conditional merge type out of hot config-loading paths; TS profiling showed it dominates here.
@@ -237,10 +238,12 @@ export const layer = Layer.effect(
     })
 
     const loadFile = Effect.fnUntraced(function* (filepath: string, env?: Record<string, string>) {
+      const started = Date.now()
       yield* Effect.logInfo("loading", { path: filepath })
       const text = yield* readConfigFile(filepath)
-      if (!text) return {} as Info
-      return yield* loadConfig(text, { path: filepath }, env)
+      const result = text ? yield* loadConfig(text, { path: filepath }, env) : ({} as Info)
+      yield* Effect.logInfo("[latency] config file loaded", { path: filepath, ms: Date.now() - started })
+      return result
     })
 
     const loadGlobal = Effect.fnUntraced(function* (env?: Record<string, string>) {
@@ -435,12 +438,35 @@ export const layer = Layer.effect(
             )
           deps.push(dep)
 
-          result.command = mergeDeep(result.command ?? {}, yield* Effect.promise(() => ConfigCommand.load(dir)))
-          result.agent = mergeDeep(result.agent ?? {}, yield* Effect.promise(() => ConfigAgent.load(dir)))
-          result.agent = mergeDeep(result.agent ?? {}, yield* Effect.promise(() => ConfigAgent.loadMode(dir)))
+          // TEMP latency diagnostics: agent/command/plugin markdown under a config
+          // directory is globbed and parsed here; log cost and counts per directory.
+          result.command = mergeDeep(
+            result.command ?? {},
+            yield* stage("config.command", Effect.promise(() => ConfigCommand.load(dir)), (value) => ({
+              dir,
+              count: Object.keys(value).length,
+            })),
+          )
+          result.agent = mergeDeep(
+            result.agent ?? {},
+            yield* stage("config.agent", Effect.promise(() => ConfigAgent.load(dir)), (value) => ({
+              dir,
+              count: Object.keys(value).length,
+            })),
+          )
+          result.agent = mergeDeep(
+            result.agent ?? {},
+            yield* stage("config.agentMode", Effect.promise(() => ConfigAgent.loadMode(dir)), (value) => ({
+              dir,
+              count: Object.keys(value).length,
+            })),
+          )
           // Auto-discovered plugins under `.opencode/plugin(s)` are already local files, so ConfigPlugin.load
           // returns normalized Specs and we only need to attach origin metadata here.
-          const list = yield* Effect.promise(() => ConfigPlugin.load(dir))
+          const list = yield* stage("config.plugin", Effect.promise(() => ConfigPlugin.load(dir)), (value) => ({
+            dir,
+            count: value.length,
+          }))
           yield* mergePluginOrigins(dir, list)
         }
 

@@ -90,7 +90,14 @@ export const layer = Layer.effect(
       onInterrupt: Effect.Effect<SessionV1.WithParts>,
       work: Effect.Effect<SessionV1.WithParts>,
     ) {
-      return yield* (yield* runner(sessionID, onInterrupt)).ensureRunning(work)
+      const started = Date.now()
+      const handle = yield* runner(sessionID, onInterrupt)
+      yield* Effect.logInfo("[latency] runState.runner resolved", {
+        "session.id": sessionID,
+        ms: Date.now() - started,
+        busy: handle.busy,
+      })
+      return yield* handle.ensureRunning(work)
     })
 
     const startShell = Effect.fn("SessionRunState.startShell")(function* (

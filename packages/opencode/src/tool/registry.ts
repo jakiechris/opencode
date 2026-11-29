@@ -75,6 +75,16 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/ToolRegistry") {}
 
+// TEMP latency diagnostics: the first prompt of a directory initializes every
+// registered tool; log each init's cost so a slow one is visible in the INFO log.
+const timedInit = <A, E, R>(name: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+  Effect.gen(function* () {
+    const started = Date.now()
+    const value = yield* effect
+    yield* Effect.logInfo("[latency] tool init", { tool: name, ms: Date.now() - started })
+    return value
+  })
+
 export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
@@ -102,6 +112,8 @@ export const layer = Layer.effect(
 
     const state = yield* InstanceState.make<State>(
       Effect.fn("ToolRegistry.state")(function* (ctx) {
+        const stateStarted = Date.now()
+        yield* Effect.logInfo("[latency] registry.state start", { directory: ctx.directory })
         const custom: Tool.Def[] = []
 
         function fromPlugin(id: string, def: ToolDefinition): Tool.Def {
@@ -186,49 +198,66 @@ export const layer = Layer.effect(
         }
 
         yield* config.get()
+        yield* Effect.logInfo("[latency] registry.custom", {
+          directory: ctx.directory,
+          custom: custom.length,
+          ms: Date.now() - stateStarted,
+        })
         const questionEnabled = ["app", "cli", "desktop"].includes(flags.client) || flags.enableQuestionTool
 
+        const initStarted = Date.now()
         const tool = yield* Effect.all({
-          invalid: Tool.init(invalid),
-          shell: Tool.init(shell),
-          read: Tool.init(read),
-          glob: Tool.init(globtool),
-          grep: Tool.init(greptool),
-          edit: Tool.init(edit),
-          write: Tool.init(writetool),
-          task: Tool.init(task),
-          todo: Tool.init(todo),
-          search: Tool.init(websearch),
-          skill: Tool.init(skilltool),
-          patch: Tool.init(patchtool),
-          question: Tool.init(question),
-          plan: Tool.init(plan),
+          invalid: timedInit("invalid", Tool.init(invalid)),
+          shell: timedInit("shell", Tool.init(shell)),
+          read: timedInit("read", Tool.init(read)),
+          glob: timedInit("glob", Tool.init(globtool)),
+          grep: timedInit("grep", Tool.init(greptool)),
+          edit: timedInit("edit", Tool.init(edit)),
+          write: timedInit("write", Tool.init(writetool)),
+          task: timedInit("task", Tool.init(task)),
+          todo: timedInit("todo", Tool.init(todo)),
+          search: timedInit("search", Tool.init(websearch)),
+          skill: timedInit("skill", Tool.init(skilltool)),
+          patch: timedInit("patch", Tool.init(patchtool)),
+          question: timedInit("question", Tool.init(question)),
+          plan: timedInit("plan", Tool.init(plan)),
+        })
+        yield* Effect.logInfo("[latency] registry.builtin", {
+          directory: ctx.directory,
+          tools: Object.keys(tool).length,
+          ms: Date.now() - initStarted,
         })
 
+        const builtin = [
+          tool.invalid,
+          ...(questionEnabled ? [tool.question] : []),
+          tool.shell,
+          tool.read,
+          tool.glob,
+          tool.grep,
+          tool.edit,
+          tool.write,
+          tool.task,
+          tool.todo,
+          tool.search,
+          tool.skill,
+          tool.patch,
+          ...(flags.experimentalPlanMode && flags.client === "cli" ? [tool.plan] : []),
+        ]
+        yield* Effect.logInfo("[latency] registry.state done", {
+          directory: ctx.directory,
+          builtin: builtin.length,
+          custom: custom.length,
+          ms: Date.now() - stateStarted,
+        })
         return {
           custom,
-          builtin: [
-            tool.invalid,
-            ...(questionEnabled ? [tool.question] : []),
-            tool.shell,
-            tool.read,
-            tool.glob,
-            tool.grep,
-            tool.edit,
-            tool.write,
-            tool.task,
-            tool.todo,
-            tool.search,
-            tool.skill,
-            tool.patch,
-            ...(flags.experimentalPlanMode && flags.client === "cli" ? [tool.plan] : []),
-          ],
+          builtin,
           task: tool.task,
           read: tool.read,
         }
       }),
     )
-
     const all: Interface["all"] = Effect.fn("ToolRegistry.all")(function* () {
       const s = yield* InstanceState.get(state)
       return [...s.builtin, ...s.custom] as Tool.Def[]
@@ -254,6 +283,7 @@ export const layer = Layer.effect(
     })
 
     const tools: Interface["tools"] = Effect.fn("ToolRegistry.tools")(function* (input) {
+      const started = Date.now()
       const filtered = (yield* all()).filter((tool) => {
         if (tool.id === WebSearchTool.id) {
           return webSearchEnabled(input.providerID, { exa: flags.enableExa, parallel: flags.enableParallel })
@@ -267,7 +297,7 @@ export const layer = Layer.effect(
         return true
       })
 
-      return yield* Effect.forEach(
+      const result = yield* Effect.forEach(
         filtered,
         Effect.fnUntraced(function* (tool: Tool.Def) {
           const output = {
@@ -293,6 +323,12 @@ export const layer = Layer.effect(
         }),
         { concurrency: "unbounded" },
       )
+      yield* Effect.logInfo("[latency] registry.tools", {
+        registered: filtered.length,
+        returned: result.length,
+        ms: Date.now() - started,
+      })
+      return result
     })
 
     const named: Interface["named"] = Effect.fn("ToolRegistry.named")(function* () {

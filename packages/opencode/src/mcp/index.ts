@@ -279,6 +279,7 @@ export const layer = Layer.effect(
       let lastStatus: Status | undefined
 
       for (const { name, transport } of transports) {
+        const attemptStarted = Date.now()
         const result = yield* connectTransport(transport, connectTimeout).pipe(
           Effect.map((client) => ({ client, transportName: name })),
           Effect.catch((error) => {
@@ -318,6 +319,13 @@ export const layer = Layer.effect(
             return Effect.void
           }),
         )
+        yield* Effect.logInfo("[latency] mcp connect attempt", {
+          key,
+          transport: name,
+          ok: result !== undefined,
+          status: lastStatus?.status ?? "connected",
+          ms: Date.now() - attemptStarted,
+        })
         if (result) return { client: result.client, status: { status: "connected" } as Status }
         // If this was an auth error, stop trying other transports
         if (lastStatus?.status === "needs_auth" || lastStatus?.status === "needs_client_registration") break
@@ -380,7 +388,13 @@ export const layer = Layer.effect(
         }
 
         return yield* Effect.gen(function* () {
+          const listedStarted = Date.now()
           const listed = mcpClient.getServerCapabilities()?.tools ? yield* McpCatalog.defs(mcpClient, mcp.timeout) : []
+          yield* Effect.logInfo("[latency] mcp tools/list", {
+            key,
+            tools: listed?.length ?? 0,
+            ms: Date.now() - listedStarted,
+          })
           if (!listed) {
             return yield* Effect.fail(new Error("Failed to get tools"))
           }
@@ -482,10 +496,17 @@ export const layer = Layer.effect(
     }
 
     const state = yield* InstanceState.make<State>(
-      Effect.fn("MCP.state")(function* () {
+      Effect.fn("MCP.state")(function* (ctx) {
+        const stateStarted = Date.now()
         const cfg = yield* cfgSvc.get()
         const bridge = yield* EffectBridge.make()
         const config = cfg.mcp ?? {}
+        // TEMP latency diagnostics: MCP init runs on the first prompt of a directory
+        // (SessionTools.resolve -> mcp.clients()) and connects to every configured server.
+        yield* Effect.logInfo("[latency] mcp state start", {
+          directory: ctx.directory,
+          servers: Object.keys(config).join(","),
+        })
         const s: State = {
           config: {},
           status: {},
@@ -508,7 +529,16 @@ export const layer = Layer.effect(
                 return
               }
 
+              const createStarted = Date.now()
               const result = yield* create(key, mcp)
+              yield* Effect.logInfo("[latency] mcp server", {
+                directory: ctx.directory,
+                key,
+                type: mcp.type,
+                status: result.status.status,
+                tools: result.defs?.length ?? 0,
+                ms: Date.now() - createStarted,
+              })
               s.status[key] = result.status
               if (result.mcpClient) {
                 s.clients[key] = result.mcpClient
@@ -519,6 +549,13 @@ export const layer = Layer.effect(
             }),
           { concurrency: "unbounded" },
         )
+
+        yield* Effect.logInfo("[latency] mcp state done", {
+          directory: ctx.directory,
+          connected: Object.keys(s.clients).length,
+          tools: Object.values(s.defs).reduce((total, list) => total + list.length, 0),
+          ms: Date.now() - stateStarted,
+        })
 
         yield* Effect.addFinalizer(() =>
           Effect.gen(function* () {

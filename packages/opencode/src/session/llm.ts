@@ -30,6 +30,7 @@ import * as OtelTracer from "@effect/opentelemetry/Tracer"
 import { LLMAISDK } from "./llm/ai-sdk"
 import { LLMNativeRuntime } from "./llm/native-runtime"
 import { LLMRequestPrep } from "./llm/request"
+import { stage } from "@/util/latency"
 
 export const OUTPUT_TOKEN_MAX = ProviderTransform.OUTPUT_TOKEN_MAX
 
@@ -84,6 +85,7 @@ const live: Layer.Layer<
     const flags = yield* RuntimeFlags.Service
 
     const run = Effect.fn("LLM.run")(function* (input: StreamRequest) {
+      const started = Date.now()
       yield* Effect.logInfo("stream", {
         providerID: input.model.providerID,
         modelID: input.model.id,
@@ -104,14 +106,22 @@ const live: Layer.Layer<
       )
 
       const isWorkflow = language instanceof GitLabWorkflowLanguageModel
-      const prepared = yield* LLMRequestPrep.prepare({
-        ...input,
-        provider: item,
-        auth: info,
-        plugin,
-        flags,
-        isWorkflow,
-      })
+      const prepared = yield* stage(
+        "llm.prepare",
+        LLMRequestPrep.prepare({
+          ...input,
+          provider: item,
+          auth: info,
+          plugin,
+          flags,
+          isWorkflow,
+        }),
+        (value) => ({
+          system: value.system.join("\n").length,
+          messages: value.messages.length,
+          tools: Object.keys(value.tools).length,
+        }),
+      )
 
       // Session metadata may carry LLM gateway tracing keys (set via the
       // x-message-meta header / PATCH update; see session-tools/msgmeta.md):
@@ -310,6 +320,14 @@ const live: Layer.Layer<
             "llm.provider": input.model.providerID,
             "llm.model": input.model.id,
           })
+          // TEMP latency diagnostics: prep finished, the request is about to go out.
+          yield* Effect.logInfo("[latency] llm dispatch", {
+            "session.id": input.sessionID,
+            runtime: "native",
+            ms: Date.now() - started,
+            messages: prepared.messages.length,
+            tools: Object.keys(prepared.tools).length,
+          })
           return {
             type: "native" as const,
             stream: native.stream,
@@ -336,6 +354,14 @@ const live: Layer.Layer<
         "llm.runtime": "ai-sdk",
         "llm.provider": input.model.providerID,
         "llm.model": input.model.id,
+      })
+      // TEMP latency diagnostics: prep finished, the request is about to go out.
+      yield* Effect.logInfo("[latency] llm dispatch", {
+        "session.id": input.sessionID,
+        runtime: "ai-sdk",
+        ms: Date.now() - started,
+        messages: prepared.messages.length,
+        tools: Object.keys(prepared.tools).length,
       })
       // Default runtime path: AI SDK owns provider execution and tool dispatch;
       // LLMAISDK.toLLMEvents below normalizes fullStream parts for the processor.
@@ -427,6 +453,7 @@ const live: Layer.Layer<
               (ctrl) => Effect.sync(() => ctrl.abort()),
             )
 
+            const started = Date.now()
             const result = yield* run({ ...input, abort: ctrl.signal })
 
             if (result.type === "native") return result.stream
@@ -434,9 +461,21 @@ const live: Layer.Layer<
             // Adapter seam: both runtimes expose the same LLMEvent stream. Native
             // already returns one; AI SDK streams are converted here.
             const state = LLMAISDK.adapterState()
+            let firstRaw = false
             return Stream.fromAsyncIterable(result.result.fullStream, (e) =>
               e instanceof Error ? e : new Error(String(e)),
             ).pipe(
+              // TEMP latency diagnostics: first part the provider actually delivered,
+              // before our ai-sdk -> LLMEvent conversion.
+              Stream.tap((event) => {
+                if (firstRaw) return Effect.void
+                firstRaw = true
+                return Effect.logInfo("[latency] llm first raw part", {
+                  "session.id": input.sessionID,
+                  type: event.type,
+                  ms: Date.now() - started,
+                })
+              }),
               Stream.mapEffect((event) => LLMAISDK.toLLMEvents(state, event)),
               Stream.flatMap((events) => Stream.fromIterable(events)),
             )

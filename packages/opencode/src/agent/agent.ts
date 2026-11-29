@@ -97,8 +97,21 @@ export const layer = Layer.effect(
 
     const state = yield* InstanceState.make<State>(
       Effect.fn("Agent.state")(function* (ctx) {
+        const stateStarted = Date.now()
+        yield* Effect.logInfo("[latency] agent.state start", { directory: ctx.directory })
+        const cfgStarted = Date.now()
         const cfg = yield* config.get()
+        yield* Effect.logInfo("[latency] agent.state config", {
+          directory: ctx.directory,
+          ms: Date.now() - cfgStarted,
+        })
+        const skillStarted = Date.now()
         const skillDirs = yield* skill.dirs()
+        yield* Effect.logInfo("[latency] agent.state skillDirs", {
+          directory: ctx.directory,
+          count: skillDirs.length,
+          ms: Date.now() - skillStarted,
+        })
         const referenceDirs = Object.keys(cfg.references ?? cfg.reference ?? {}).length
           ? yield* Effect.gen(function* () {
               yield* (yield* PluginV2.Service).wait(PluginV2.ID.make("core/config-reference"))
@@ -342,6 +355,12 @@ export const layer = Layer.effect(
           return (yield* defaultInfo()).name
         })
 
+        yield* Effect.logInfo("[latency] agent.state done", {
+          directory: ctx.directory,
+          agents: Object.keys(agents).length,
+          skillDirs: skillDirs.length,
+          ms: Date.now() - stateStarted,
+        })
         return {
           get,
           list,

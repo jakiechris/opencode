@@ -23,15 +23,22 @@ export type Origin = {
 }
 
 export async function load(dir: string) {
+  const started = Date.now()
   const plugins: ConfigPluginV1.Spec[] = []
 
-  for (const item of await Glob.scan("{plugin,plugins}/*", {
+  const scanStarted = Date.now()
+  const items = await Glob.scan("{plugin,plugins}/*", {
     cwd: dir,
     absolute: true,
     dot: true,
     symlink: true,
     include: "all",
-  })) {
+  })
+  // TEMP latency diagnostics: this glob runs per config directory and can hit a network filesystem.
+  console.log(`[latency] config.plugin glob dir=${dir} entries=${items.length} ms=${Date.now() - scanStarted}`)
+
+  for (const item of items) {
+    const itemStarted = Date.now()
     const stat = await Filesystem.statAsync(item)
     if (!stat) continue
 
@@ -49,7 +56,10 @@ export async function load(dir: string) {
       continue
     }
     if (await declaresPackageEntry(item)) plugins.push(pathToFileURL(item).href)
+    console.log(`[latency] config.plugin item dir=${dir} item=${item} ms=${Date.now() - itemStarted}`)
   }
+
+  console.log(`[latency] config.plugin done dir=${dir} plugins=${plugins.length} ms=${Date.now() - started}`)
   return plugins
 }
 

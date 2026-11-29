@@ -49,6 +49,7 @@ import { FetchHttpClient } from "effect/unstable/http"
 
 export class LocationServiceMap extends LayerMap.Service<LocationServiceMap>()("@opencode/example/LocationServiceMap", {
   lookup: (ref: Location.Ref) => {
+    const started = Date.now()
     const boot = Layer.effectDiscard(
       Effect.logInfo("booting location services", { directory: ref.directory, workspaceID: ref.workspaceID }),
     )
@@ -119,7 +120,16 @@ export class LocationServiceMap extends LayerMap.Service<LocationServiceMap>()("
       builtInTools,
       referenceGuidance,
       projectCopyRefresh,
-    ).pipe(Layer.fresh)
+    ).pipe(
+      // TEMP latency diagnostics: total cost of building the location layer graph.
+      Layer.tap(() =>
+        Effect.logInfo("[latency] location services ready", {
+          directory: ref.directory,
+          ms: Date.now() - started,
+        }),
+      ),
+      Layer.fresh,
+    )
   },
   idleTimeToLive: "60 minutes",
   dependencies: [

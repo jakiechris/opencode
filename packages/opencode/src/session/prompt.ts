@@ -40,6 +40,7 @@ import { FSUtil } from "@opencode-ai/core/fs-util"
 import { Truncate } from "@/tool/truncate"
 import { Image } from "@/image/image"
 import { decodeDataUrl } from "@/util/data-url"
+import { stage } from "@/util/latency"
 import { Process } from "@/util/process"
 import { Cause, Effect, Exit, Latch, Layer, Option, Scope, Context, Schema, Types } from "effect"
 import { InstanceState } from "@/effect/instance-state"
@@ -653,7 +654,7 @@ export const layer = Layer.effect(
 
     const createUserMessage = Effect.fn("SessionPrompt.createUserMessage")(function* (input: PromptInput) {
       const agentName = input.agent
-      const ag = agentName ? yield* agents.get(agentName) : yield* agents.defaultInfo()
+      const ag = yield* stage("message.agent.resolve", agentName ? agents.get(agentName) : agents.defaultInfo())
       if (!ag) {
         const available = (yield* agents.list()).filter((a) => !a.hidden).map((a) => a.name)
         const hint = available.length ? ` Available agents: ${available.join(", ")}` : ""
@@ -662,19 +663,25 @@ export const layer = Layer.effect(
         throw error
       }
 
-      const current = yield* db
-        .select({ agent: SessionTable.agent, model: SessionTable.model })
-        .from(SessionTable)
-        .where(eq(SessionTable.id, input.sessionID))
-        .get()
-        .pipe(Effect.orDie)
-      const model = input.model ?? ag.model ?? (yield* currentModel(input.sessionID))
+      const current = yield* stage(
+        "message.session.row",
+        db
+          .select({ agent: SessionTable.agent, model: SessionTable.model })
+          .from(SessionTable)
+          .where(eq(SessionTable.id, input.sessionID))
+          .get()
+          .pipe(Effect.orDie),
+      )
+      const model = input.model ?? ag.model ?? (yield* stage("message.currentModel", currentModel(input.sessionID)))
       const same = ag.model && model.providerID === ag.model.providerID && model.modelID === ag.model.modelID
       const full =
         !input.variant && ag.variant && same
-          ? yield* provider
-              .getModel(model.providerID, model.modelID)
-              .pipe(Effect.catchIf(Provider.ModelNotFoundError.isInstance, () => Effect.succeed(undefined)))
+          ? yield* stage(
+              "message.provider.getModel",
+              provider
+                .getModel(model.providerID, model.modelID)
+                .pipe(Effect.catchIf(Provider.ModelNotFoundError.isInstance, () => Effect.succeed(undefined))),
+            )
           : undefined
       const variant = input.variant ?? (ag.variant && full?.variants?.[ag.variant] ? ag.variant : undefined)
 
@@ -695,28 +702,34 @@ export const layer = Layer.effect(
       }
 
       if (current?.agent !== info.agent) {
-        yield* events.publish(SessionEvent.AgentSwitched, {
-          sessionID: input.sessionID,
-          messageID: SessionMessage.ID.create(),
-          timestamp: DateTime.makeUnsafe(info.time.created),
-          agent: info.agent,
-        })
+        yield* stage(
+          "message.events.agentSwitched",
+          events.publish(SessionEvent.AgentSwitched, {
+            sessionID: input.sessionID,
+            messageID: SessionMessage.ID.create(),
+            timestamp: DateTime.makeUnsafe(info.time.created),
+            agent: info.agent,
+          }),
+        )
       }
       if (
         current?.model?.providerID !== info.model.providerID ||
         current.model.id !== info.model.modelID ||
         (current.model.variant === "default" ? undefined : current.model.variant) !== info.model.variant
       ) {
-        yield* events.publish(SessionEvent.ModelSwitched, {
-          sessionID: input.sessionID,
-          messageID: SessionMessage.ID.create(),
-          timestamp: DateTime.makeUnsafe(info.time.created),
-          model: {
-            id: ModelV2.ID.make(info.model.modelID),
-            providerID: ProviderV2.ID.make(info.model.providerID),
-            variant: ModelV2.VariantID.make(info.model.variant ?? "default"),
-          },
-        })
+        yield* stage(
+          "message.events.modelSwitched",
+          events.publish(SessionEvent.ModelSwitched, {
+            sessionID: input.sessionID,
+            messageID: SessionMessage.ID.create(),
+            timestamp: DateTime.makeUnsafe(info.time.created),
+            model: {
+              id: ModelV2.ID.make(info.model.modelID),
+              providerID: ProviderV2.ID.make(info.model.providerID),
+              variant: ModelV2.VariantID.make(info.model.variant ?? "default"),
+            },
+          }),
+        )
       }
 
       yield* Effect.addFinalizer(() => instruction.clear(info.id))
@@ -866,7 +879,7 @@ export const layer = Layer.effect(
                   const filePathURI = part.url.split("?")[0]
                   let start = parseInt(range.start)
                   let end = range.end ? parseInt(range.end) : undefined
-if (start === end) {
+                  if (start === end) {
                     offset = Math.max(start, 1)
                   }
                   if (end) limit = end - (offset - 1)
@@ -1012,31 +1025,40 @@ if (start === end) {
         return [{ ...part, messageID: info.id, sessionID: input.sessionID }]
       })
 
-      const resolvedParts = yield* Effect.forEach(input.parts, resolvePart, { concurrency: "unbounded" }).pipe(
-        Effect.map((x) => x.flat().map(assign)),
+      const resolvedParts = yield* stage(
+        "message.resolveParts",
+        Effect.forEach(input.parts, resolvePart, { concurrency: "unbounded" }).pipe(
+          Effect.map((x) => x.flat().map(assign)),
+        ),
       )
 
-      yield* plugin.trigger(
-        "chat.message",
-        {
-          sessionID: input.sessionID,
-          agent: input.agent,
-          model: input.model,
-          messageID: input.messageID,
-          variant: input.variant,
-        },
-        { message: info, parts: resolvedParts },
+      yield* stage(
+        "message.plugin.chat",
+        plugin.trigger(
+          "chat.message",
+          {
+            sessionID: input.sessionID,
+            agent: input.agent,
+            model: input.model,
+            messageID: input.messageID,
+            variant: input.variant,
+          },
+          { message: info, parts: resolvedParts },
+        ),
       )
 
-      const parts = yield* Effect.forEach(resolvedParts, (part) =>
-        part.type === "file" && part.mime.startsWith("image/")
-          ? image.normalize(part).pipe(
-              Effect.catchIf(
-                (error) => error instanceof Image.ResizerUnavailableError,
-                () => Effect.succeed(part),
-              ),
-            )
-          : Effect.succeed(part),
+      const parts = yield* stage(
+        "message.images",
+        Effect.forEach(resolvedParts, (part) =>
+          part.type === "file" && part.mime.startsWith("image/")
+            ? image.normalize(part).pipe(
+                Effect.catchIf(
+                  (error) => error instanceof Image.ResizerUnavailableError,
+                  () => Effect.succeed(part),
+                ),
+              )
+            : Effect.succeed(part),
+        ),
       )
 
       const parsed = decodeMessageInfo(info, { errors: "all", propertyOrder: "original" })
@@ -1063,8 +1085,10 @@ if (start === end) {
         })
       }
 
-      yield* sessions.updateMessage(info)
-      for (const part of parts) yield* sessions.updatePart(part)
+      yield* stage("message.persist.message", sessions.updateMessage(info))
+      for (const [index, part] of parts.entries()) {
+        yield* stage(`message.persist.part.${index}`, sessions.updatePart(part))
+      }
       const nextPrompt = parts.reduce(
         (result, part) => {
           if (part.type === "text") {
@@ -1112,27 +1136,33 @@ if (start === end) {
       )
       // TODO(v2): Temporary dual-write while migrating session messages to v2 events.
       if (flags.experimentalEventSystem) {
-        yield* events.publish(SessionEvent.Prompted, {
-          sessionID: input.sessionID,
-          messageID: SessionMessage.ID.create(),
-          timestamp: DateTime.makeUnsafe(info.time.created),
-          delivery: "steer",
-          prompt: Prompt.make({
-            text: nextPrompt.text.join("\n"),
-            files: nextPrompt.files,
-            agents: nextPrompt.agents,
+        yield* stage(
+          "message.events.prompted",
+          events.publish(SessionEvent.Prompted, {
+            sessionID: input.sessionID,
+            messageID: SessionMessage.ID.create(),
+            timestamp: DateTime.makeUnsafe(info.time.created),
+            delivery: "steer",
+            prompt: Prompt.make({
+              text: nextPrompt.text.join("\n"),
+              files: nextPrompt.files,
+              agents: nextPrompt.agents,
+            }),
           }),
-        })
+        )
       }
       for (const text of nextPrompt.synthetic) {
         // TODO(v2): Temporary dual-write while migrating session messages to v2 events.
         if (flags.experimentalEventSystem) {
-          yield* events.publish(SessionEvent.Synthetic, {
-            sessionID: input.sessionID,
-            messageID: SessionMessage.ID.create(),
-            timestamp: DateTime.makeUnsafe(info.time.created),
-            text,
-          })
+          yield* stage(
+            "message.events.synthetic",
+            events.publish(SessionEvent.Synthetic, {
+              sessionID: input.sessionID,
+              messageID: SessionMessage.ID.create(),
+              timestamp: DateTime.makeUnsafe(info.time.created),
+              text,
+            }),
+          )
         }
       }
 
@@ -1142,10 +1172,17 @@ if (start === end) {
     const prompt: (input: PromptInput) => Effect.Effect<SessionV1.WithParts, Image.Error> = Effect.fn(
       "SessionPrompt.prompt",
     )(function* (input: PromptInput) {
-      const session = yield* sessions.get(input.sessionID).pipe(Effect.orDie)
-      yield* revert.cleanup(session)
-      const message = yield* createUserMessage(input)
-      yield* sessions.touch(input.sessionID)
+      yield* Effect.logInfo("[latency] prompt enter", {
+        "session.id": input.sessionID,
+        messageID: input.messageID,
+        agent: input.agent,
+        model: input.model ? `${input.model.providerID}/${input.model.modelID}` : undefined,
+        parts: input.parts.length,
+      })
+      const session = yield* stage("prompt.sessions.get", sessions.get(input.sessionID).pipe(Effect.orDie))
+      yield* stage("prompt.revert.cleanup", revert.cleanup(session))
+      const message = yield* stage("prompt.createUserMessage", createUserMessage(input))
+      yield* stage("prompt.sessions.touch", sessions.touch(input.sessionID))
 
       const permissions: PermissionV1.Rule[] = []
       for (const [t, enabled] of Object.entries(input.tools ?? {})) {
@@ -1153,11 +1190,12 @@ if (start === end) {
       }
       if (permissions.length > 0) {
         session.permission = permissions
-        yield* sessions.setPermission({ sessionID: session.id, permission: permissions })
+        yield* stage("prompt.setPermission", sessions.setPermission({ sessionID: session.id, permission: permissions }))
       }
 
       if (input.noReply === true) return message
-      return yield* loop({ sessionID: input.sessionID })
+      yield* Effect.logInfo("[latency] prompt -> loop", { "session.id": input.sessionID })
+      return yield* stage("prompt.loop", loop({ sessionID: input.sessionID }))
     })
 
     const lastAssistant = Effect.fnUntraced(function* (sessionID: SessionID) {
@@ -1170,13 +1208,14 @@ if (start === end) {
 
     const runLoop: (sessionID: SessionID) => Effect.Effect<SessionV1.WithParts> = Effect.fn("SessionPrompt.run")(
       function* (sessionID: SessionID) {
+        yield* Effect.logInfo("[latency] runLoop enter", { "session.id": sessionID })
         const ctx = yield* InstanceState.context
         let structured: unknown
         let step = 0
-        const session = yield* sessions.get(sessionID).pipe(Effect.orDie)
+        const session = yield* stage("run.sessions.get", sessions.get(sessionID).pipe(Effect.orDie))
 
         while (true) {
-          yield* status.set(sessionID, { type: "busy" })
+          yield* stage("run.status.set.busy", status.set(sessionID, { type: "busy" }))
           yield* Effect.logInfo("loop", { "session.id": sessionID, step })
 
           let msgs = yield* MessageV2.filterCompactedEffect(sessionID).pipe(
@@ -1228,7 +1267,10 @@ if (start === end) {
               history: msgs,
             }).pipe(Effect.ignore, Effect.forkIn(scope))
 
-          const model = yield* getModel(lastUser.model.providerID, lastUser.model.modelID, sessionID)
+          const model = yield* stage(
+            "turn.getModel",
+            getModel(lastUser.model.providerID, lastUser.model.modelID, sessionID),
+          )
           const task = tasks.pop()
 
           if (task?.type === "subtask") {
@@ -1267,10 +1309,13 @@ if (start === end) {
           }
           const maxSteps = agent.steps ?? Infinity
           const isLastStep = step >= maxSteps
-          msgs = yield* SessionReminders.apply({ messages: msgs, agent, session }).pipe(
-            Effect.provideService(RuntimeFlags.Service, flags),
-            Effect.provideService(FSUtil.Service, fsys),
-            Effect.provideService(Session.Service, sessions),
+          msgs = yield* stage(
+            "turn.reminders",
+            SessionReminders.apply({ messages: msgs, agent, session }).pipe(
+              Effect.provideService(RuntimeFlags.Service, flags),
+              Effect.provideService(FSUtil.Service, fsys),
+              Effect.provideService(Session.Service, sessions),
+            ),
           )
 
           const msg: SessionV1.Assistant = {
@@ -1288,7 +1333,7 @@ if (start === end) {
             time: { created: Date.now() },
             sessionID,
           }
-          yield* sessions.updateMessage(msg)
+          yield* stage("turn.msg.persist", sessions.updateMessage(msg))
 
           const finalizeInterruptedAssistant = Effect.gen(function* () {
             if (msg.time.completed) return
@@ -1300,33 +1345,40 @@ if (start === end) {
             yield* sessions.updateMessage(msg)
           })
 
-          const handle = yield* processor
-            .create({
-              assistantMessage: msg,
-              sessionID,
-              model,
-            })
-            .pipe(Effect.onInterrupt(() => finalizeInterruptedAssistant))
+          const handle = yield* stage(
+            "turn.processor.create",
+            processor
+              .create({
+                assistantMessage: msg,
+                sessionID,
+                model,
+              })
+              .pipe(Effect.onInterrupt(() => finalizeInterruptedAssistant)),
+          )
 
           const outcome: "break" | "continue" = yield* Effect.gen(function* () {
             const lastUserMsg = msgs.findLast((m) => m.info.role === "user")
             const bypassAgentCheck = lastUserMsg?.parts.some((p) => p.type === "agent") ?? false
             const promptOps = yield* ops()
 
-            const tools = yield* SessionTools.resolve({
-              agent,
-              session,
-              model,
-              processor: handle,
-              bypassAgentCheck,
-              messages: msgs,
-              promptOps,
-            }).pipe(
-              Effect.provideService(Plugin.Service, plugin),
-              Effect.provideService(Permission.Service, permission),
-              Effect.provideService(ToolRegistry.Service, registry),
-              Effect.provideService(MCP.Service, mcp),
-              Effect.provideService(Truncate.Service, truncate),
+            const tools = yield* stage(
+              "turn.tools.resolve",
+              SessionTools.resolve({
+                agent,
+                session,
+                model,
+                processor: handle,
+                bypassAgentCheck,
+                messages: msgs,
+                promptOps,
+              }).pipe(
+                Effect.provideService(Plugin.Service, plugin),
+                Effect.provideService(Permission.Service, permission),
+                Effect.provideService(ToolRegistry.Service, registry),
+                Effect.provideService(MCP.Service, mcp),
+                Effect.provideService(Truncate.Service, truncate),
+              ),
+              (value) => ({ tools: Object.keys(value).length }),
             )
 
             if (lastUser.format?.type === "json_schema") {
@@ -1341,15 +1393,26 @@ if (start === end) {
             if (step === 1)
               yield* summary.summarize({ sessionID, messageID: lastUser.id }).pipe(Effect.ignore, Effect.forkIn(scope))
 
-            yield* plugin.trigger("experimental.chat.messages.transform", {}, { messages: msgs })
+            yield* stage(
+              "turn.plugin.transform",
+              plugin.trigger("experimental.chat.messages.transform", {}, { messages: msgs }),
+            )
 
-            const [skills, env, instructions, mcpInstructions, modelMsgs] = yield* Effect.all([
-              sys.skills(agent),
-              sys.environment(model),
-              instruction.system().pipe(Effect.orDie),
-              sys.mcp(agent, session.permission),
-              MessageV2.toModelMessagesEffect(msgs, model),
-            ])
+            const [skills, env, instructions, mcpInstructions, modelMsgs] = yield* stage(
+              "turn.system",
+              Effect.all([
+                stage("system.skills", sys.skills(agent), (value) => ({ bytes: value?.length ?? 0 })),
+                stage("system.environment", sys.environment(model), (value) => ({ count: value.length })),
+                stage("system.instructions", instruction.system().pipe(Effect.orDie), (value) => ({
+                  count: value.length,
+                  bytes: value.join("\n").length,
+                })),
+                stage("system.mcp", sys.mcp(agent, session.permission), (value) => ({ bytes: value?.length ?? 0 })),
+                stage("system.messages", MessageV2.toModelMessagesEffect(msgs, model), (value) => ({
+                  count: value.length,
+                })),
+              ]),
+            )
             const system = [
               ...env,
               ...instructions,
@@ -1358,21 +1421,24 @@ if (start === end) {
             ]
             const format = lastUser.format ?? { type: "text" as const }
             if (format.type === "json_schema") system.push(STRUCTURED_OUTPUT_SYSTEM_PROMPT)
-            const result = yield* handle.process({
-              user: lastUser,
-              agent,
-              permission: session.permission,
-              sessionID,
-              parentSessionID: session.parentID,
-              system,
-              messages: [
-                ...modelMsgs,
-                ...(isLastStep ? [{ role: "assistant" as const, content: MAX_STEPS_PROMPT }] : []),
-              ],
-              tools,
-              model,
-              toolChoice: format.type === "json_schema" ? "required" : undefined,
-            })
+            const result = yield* stage(
+              "turn.llm",
+              handle.process({
+                user: lastUser,
+                agent,
+                permission: session.permission,
+                sessionID,
+                parentSessionID: session.parentID,
+                system,
+                messages: [
+                  ...modelMsgs,
+                  ...(isLastStep ? [{ role: "assistant" as const, content: MAX_STEPS_PROMPT }] : []),
+                ],
+                tools,
+                model,
+                toolChoice: format.type === "json_schema" ? "required" : undefined,
+              }),
+            )
 
             if (structured !== undefined) {
               handle.message.structured = structured
@@ -1437,9 +1503,8 @@ if (start === end) {
       // stay stuck busy/retry in /session/status. idle is idempotent, so this
       // only ever fires when ensureRunning actually forks THIS work (an already
       // running session awaits the existing run and never executes it here).
-      const work = runLoop(input.sessionID).pipe(
-        Effect.ensuring(status.set(input.sessionID, { type: "idle" })),
-      )
+      const work = runLoop(input.sessionID).pipe(Effect.ensuring(status.set(input.sessionID, { type: "idle" })))
+      yield* Effect.logInfo("[latency] loop -> ensureRunning", { "session.id": input.sessionID })
       return yield* state.ensureRunning(input.sessionID, lastAssistant(input.sessionID), work)
     })
 

@@ -121,6 +121,10 @@ export const layer = Layer.effect(
       const mirrorAssistant = flags.experimentalEventSystem && !input.assistantMessage.summary
       const streamToolDelta = flags.experimentalToolDeltaStream && !input.assistantMessage.summary
       let aborted = false
+      // TEMP latency diagnostics for the model turn (see util/latency.ts).
+      let processStartedAt: number | undefined
+      let firstEventAt: number | undefined
+      let eventCount = 0
 
       const parse = (e: unknown) =>
         MessageV2.fromError(e, {
@@ -698,6 +702,17 @@ snapshot: undefined,
               usage: value.usage ?? new Usage({}),
               metadata: value.providerMetadata,
             })
+            yield* Effect.logInfo("[latency] llm step-finish", {
+              "session.id": ctx.sessionID,
+              messageID: ctx.assistantMessage.id,
+              reason: value.reason,
+              ms: processStartedAt !== undefined ? Date.now() - processStartedAt : -1,
+              ttft:
+                firstEventAt !== undefined && processStartedAt !== undefined ? firstEventAt - processStartedAt : -1,
+              events: eventCount,
+              tokens: JSON.stringify(usage.tokens),
+              cost: usage.cost,
+            })
             if (!ctx.assistantMessage.summary) {
               // TODO(v2): Temporary dual-write while migrating session messages to v2 events.
               if (mirrorAssistant) {
@@ -933,8 +948,11 @@ snapshot: undefined,
         })
         ctx.needsCompaction = false
         ctx.shouldBreak = (yield* config.get()).experimental?.continue_loop_on_deny !== true
+        processStartedAt = Date.now()
+        firstEventAt = undefined
+        eventCount = 0
 
-        return yield* Effect.gen(function* () {
+        const outcome = yield* Effect.gen(function* () {
           yield* Effect.gen(function* () {
             ctx.currentText = undefined
             ctx.currentTextID = undefined
@@ -943,6 +961,16 @@ snapshot: undefined,
             const stream = llm.stream(streamInput)
 
             yield* stream.pipe(
+              Stream.tap((event) => {
+                eventCount += 1
+                if (firstEventAt !== undefined) return Effect.void
+                firstEventAt = Date.now()
+                return Effect.logInfo("[latency] llm first event", {
+                  "session.id": ctx.sessionID,
+                  type: event.type,
+                  ms: firstEventAt - (processStartedAt ?? firstEventAt),
+                })
+              }),
               Stream.tap((event) => handleEvent(event)),
               Stream.takeUntil(() => ctx.needsCompaction),
               Stream.runDrain,
@@ -1000,6 +1028,16 @@ snapshot: undefined,
           if (ctx.blocked || ctx.assistantMessage.error) return "stop"
           return "continue"
         })
+
+        yield* Effect.logInfo("[latency] llm stream end", {
+          "session.id": ctx.sessionID,
+          messageID: ctx.assistantMessage.id,
+          ms: Date.now() - (processStartedAt ?? Date.now()),
+          ttft: firstEventAt !== undefined ? firstEventAt - (processStartedAt ?? firstEventAt) : -1,
+          events: eventCount,
+          finish: ctx.assistantMessage.finish ?? "none",
+        })
+        return outcome
       })
 
       return {

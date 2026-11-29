@@ -1,5 +1,5 @@
 import { PermissionV1 } from "@opencode-ai/core/v1/permission"
-import { Effect, Schema } from "effect"
+import { Effect, Exit, Schema } from "effect"
 import { SessionV1 } from "@opencode-ai/core/v1/session"
 import type { JSONSchema7 } from "@ai-sdk/provider"
 import type { MessageV2 } from "../session/message-v2"
@@ -125,30 +125,50 @@ function wrap<Parameters extends Schema.Decoder<unknown>, Result extends Metadat
           ...(ctx.callID ? { "tool.call_id": ctx.callID } : {}),
         }
         return Effect.gen(function* () {
-          const decoded = yield* decode(args).pipe(
-            Effect.mapError(
-              (error) =>
-                new InvalidArgumentsError({
-                  tool: id,
-                  detail: toolInfo.formatValidationError ? toolInfo.formatValidationError(error) : String(error),
-                }),
-            ),
-          )
-          const result = yield* execute(decoded as Schema.Schema.Type<Parameters>, ctx)
-          if (result.metadata.truncated !== undefined) {
-            return result
-          }
-          const agent = yield* agents.get(ctx.agent)
-          const truncated = yield* truncate.output(result.output, {}, agent)
-          return {
-            ...result,
-            output: truncated.content,
-            metadata: {
-              ...result.metadata,
-              truncated: truncated.truncated,
-              ...(truncated.truncated && { outputPath: truncated.outputPath }),
-            },
-          }
+          // TEMP latency diagnostics: tool executions are otherwise invisible in
+          // the log; log each call's start and end so long-running tools stand out.
+          const started = Date.now()
+          yield* Effect.logInfo("[latency] tool start", {
+            "tool.name": id,
+            "session.id": ctx.sessionID,
+            "tool.call_id": ctx.callID,
+          })
+          const exit = yield* Effect.gen(function* () {
+            const decoded = yield* decode(args).pipe(
+              Effect.mapError(
+                (error) =>
+                  new InvalidArgumentsError({
+                    tool: id,
+                    detail: toolInfo.formatValidationError ? toolInfo.formatValidationError(error) : String(error),
+                  }),
+              ),
+            )
+            const result = yield* execute(decoded as Schema.Schema.Type<Parameters>, ctx)
+            if (result.metadata.truncated !== undefined) {
+              return result
+            }
+            const agent = yield* agents.get(ctx.agent)
+            const truncated = yield* truncate.output(result.output, {}, agent)
+            return {
+              ...result,
+              output: truncated.content,
+              metadata: {
+                ...result.metadata,
+                truncated: truncated.truncated,
+                ...(truncated.truncated && { outputPath: truncated.outputPath }),
+              },
+            }
+          }).pipe(Effect.exit)
+          yield* Effect.logInfo("[latency] tool end", {
+            "tool.name": id,
+            "session.id": ctx.sessionID,
+            "tool.call_id": ctx.callID,
+            ms: Date.now() - started,
+            ok: Exit.isSuccess(exit),
+            bytes: Exit.isSuccess(exit) ? exit.value.output.length : 0,
+          })
+          if (Exit.isSuccess(exit)) return exit.value
+          return yield* Effect.failCause(exit.cause)
         }).pipe(Effect.orDie, Effect.withSpan("Tool.execute", { attributes: attrs }))
       }
       return toolInfo

@@ -19,14 +19,31 @@ export const layer = Layer.effect(
     const shareNext = yield* ShareNext.Service
     const run = Effect.gen(function* () {
       const ctx = yield* InstanceState.context
+      const started = Date.now()
       yield* Effect.logInfo("bootstrapping", { directory: ctx.directory })
+      const configStarted = Date.now()
       yield* config.get()
+      yield* Effect.logInfo("[latency] bootstrap config", {
+        directory: ctx.directory,
+        ms: Date.now() - configStarted,
+      })
+      const pluginStarted = Date.now()
       yield* plugin.init()
+      yield* Effect.logInfo("[latency] bootstrap plugin.init", {
+        directory: ctx.directory,
+        ms: Date.now() - pluginStarted,
+      })
+      const initStarted = Date.now()
       yield* Effect.forEach(
         [shareNext, project],
         (s) => s.init().pipe(Effect.catchCause((cause) => Effect.logWarning("init failed", { cause }))),
         { concurrency: "unbounded", discard: true },
       ).pipe(Effect.withSpan("InstanceBootstrap.init"))
+      yield* Effect.logInfo("[latency] bootstrap forked inits", {
+        directory: ctx.directory,
+        ms: Date.now() - initStarted,
+      })
+      yield* Effect.logInfo("[latency] bootstrap done", { directory: ctx.directory, ms: Date.now() - started })
     }).pipe(Effect.withSpan("InstanceBootstrap"))
 
     return Service.of({ run })

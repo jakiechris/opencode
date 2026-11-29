@@ -57,9 +57,16 @@ export const layer = Layer.effect(
     return Service.of({
       environment: Effect.fn("SystemPrompt.environment")(function* (model: Provider.Model) {
         const ctx = yield* InstanceState.context
+        const refsStarted = Date.now()
         const references = yield* Effect.gen(function* () {
           return (yield* (yield* Reference.Service).list()).filter((reference) => reference.description !== undefined)
         }).pipe(Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(ctx.directory) }))))
+        // TEMP latency diagnostics: this is the first call that boots the v2 location layer.
+        yield* Effect.logInfo("[latency] system.environment references", {
+          directory: ctx.directory,
+          count: references.length,
+          ms: Date.now() - refsStarted,
+        })
         return [
           [
             `You are powered by the model named ${model.api.id}. The exact model ID is ${model.providerID}/${model.api.id}`,

@@ -27,6 +27,7 @@ import { errorMessage } from "@/util/error"
 import { PluginLoader } from "./loader"
 import { parsePluginSpecifier, readPluginId, readV1Plugin, resolvePluginId } from "./shared"
 import { registerAdapter } from "@/control-plane/adapters"
+import { stage } from "@/util/latency"
 import type { WorkspaceAdapter } from "@/control-plane/types"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { EventV2Bridge } from "@/event-v2-bridge"
@@ -129,6 +130,7 @@ export const layer = Layer.effect(
 
     const state = yield* InstanceState.make<State>(
       Effect.fn("Plugin.state")(function* (ctx) {
+        const stateStarted = Date.now()
         const hooks: Hooks[] = []
         const bridge = yield* EffectBridge.make()
 
@@ -164,6 +166,7 @@ export const layer = Layer.effect(
         }
 
         for (const plugin of flags.disableDefaultPlugins ? [] : internalPlugins(flags)) {
+          const started = Date.now()
           const init = yield* Effect.tryPromise({
             try: () => plugin(input),
             catch: errorMessage,
@@ -171,14 +174,21 @@ export const layer = Layer.effect(
             Effect.tapError((error) => Effect.logError("failed to load internal plugin", { name: plugin.name, error })),
             Effect.option,
           )
+          // TEMP latency diagnostics: plugin init is otherwise silent on success.
+          yield* Effect.logInfo("[latency] plugin internal", {
+            name: plugin.name,
+            ms: Date.now() - started,
+            ok: init._tag === "Some",
+          })
           if (init._tag === "Some") hooks.push(init.value)
         }
 
         const plugins = flags.pure ? [] : (cfg.plugin_origins ?? [])
         if (flags.pure && cfg.plugin_origins?.length) {
         }
-        if (plugins.length) yield* config.waitForDependencies()
+        if (plugins.length) yield* stage("plugins.waitForDependencies", config.waitForDependencies())
 
+        const loadStarted = Date.now()
         const loaded = yield* Effect.promise(() =>
           PluginLoader.loadExternal({
             items: plugins,
@@ -218,11 +228,18 @@ export const layer = Layer.effect(
             },
           }),
         )
+        // TEMP latency diagnostics: external plugin resolution/install is silent on success.
+        yield* Effect.logInfo("[latency] plugins discovered", {
+          requested: plugins.length,
+          loaded: loaded.filter((item) => item !== undefined).length,
+          ms: Date.now() - loadStarted,
+        })
         for (const load of loaded) {
           if (!load) continue
 
           // Keep plugin execution sequential so hook registration and execution
           // order remains deterministic across plugin runs.
+          const appliedStarted = Date.now()
           const applied = yield* Effect.tryPromise({
             try: () => applyPlugin(load, input, hooks),
             catch: (err) => {
@@ -233,6 +250,11 @@ export const layer = Layer.effect(
             Effect.tapError((error) => Effect.logError("failed to load plugin", { path: load.spec, error })),
             Effect.option,
           )
+          yield* Effect.logInfo("[latency] plugin load", {
+            spec: load.spec,
+            ms: Date.now() - appliedStarted,
+            ok: applied._tag === "Some",
+          })
           if (applied._tag === "Some") {
             console.log(`[Plugin] External plugin loaded: ${load.spec}`)
           } else {
@@ -247,6 +269,7 @@ export const layer = Layer.effect(
         }
 
         // Notify plugins of current config
+        const hooksStarted = Date.now()
         for (const hook of hooks) {
           yield* Effect.tryPromise({
             try: () => Promise.resolve((hook as any).config?.(cfg)),
@@ -256,6 +279,10 @@ export const layer = Layer.effect(
             Effect.ignore,
           )
         }
+        yield* Effect.logInfo("[latency] plugin config hooks", {
+          hooks: hooks.length,
+          ms: Date.now() - hooksStarted,
+        })
 
         const unsubscribe = yield* events.listen((event) => {
           if (event.location?.directory !== ctx.directory) return Effect.void
@@ -282,6 +309,11 @@ export const layer = Layer.effect(
           ),
         )
 
+        yield* Effect.logInfo("[latency] plugin state done", {
+          directory: ctx.directory,
+          hooks: hooks.length,
+          ms: Date.now() - stateStarted,
+        })
         return { hooks }
       }),
     )

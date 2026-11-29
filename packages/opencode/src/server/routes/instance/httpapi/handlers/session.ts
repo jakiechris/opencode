@@ -18,6 +18,7 @@ import { MessageID, PartID, SessionID } from "@/session/schema"
 import { NamedError } from "@opencode-ai/core/util/error"
 import { awaitDisposing } from "@/effect/instance-dispose-signal"
 import { InstanceRef } from "@/effect/instance-ref"
+import { stage } from "@/util/latency"
 import { InstanceState } from "@/effect/instance-state"
 import { importMessagesAt, restoreSessionData } from "@/session/import"
 import { Cause, Effect, Option, Schema, Scope } from "effect"
@@ -381,15 +382,19 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       params: { sessionID: SessionID }
       payload: typeof PromptPayload.Type
     }) {
-      yield* requireSession(ctx.params.sessionID)
-      yield* applyMessageMeta(ctx.params.sessionID)
+      yield* Effect.logInfo("[latency] http prompt enter", { "session.id": ctx.params.sessionID })
+      yield* stage("http.requireSession", requireSession(ctx.params.sessionID))
+      yield* stage("http.applyMessageMeta", applyMessageMeta(ctx.params.sessionID))
       const instanceCtx = yield* InstanceRef
       // Race the LLM run against a dispose signal so that if the instance is
       // torn down mid-request we return 503 instead of dropping the connection.
       const message = yield* Effect.race(
-        promptSvc
-          .prompt({ ...ctx.payload, sessionID: ctx.params.sessionID })
-          .pipe(Effect.mapError(() => new HttpApiError.BadRequest({}))),
+        stage(
+          "http.prompt",
+          promptSvc
+            .prompt({ ...ctx.payload, sessionID: ctx.params.sessionID })
+            .pipe(Effect.mapError(() => new HttpApiError.BadRequest({}))),
+        ),
         instanceCtx
           ? awaitDisposing(instanceCtx.directory).pipe(
               Effect.flatMap(() => Effect.fail(new HttpApiError.ServiceUnavailable({}))),
@@ -405,8 +410,9 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       params: { sessionID: SessionID }
       payload: typeof PromptPayload.Type
     }) {
-      yield* requireSession(ctx.params.sessionID)
-      yield* applyMessageMeta(ctx.params.sessionID)
+      yield* Effect.logInfo("[latency] http promptAsync enter", { "session.id": ctx.params.sessionID })
+      yield* stage("http.requireSession", requireSession(ctx.params.sessionID))
+      yield* stage("http.applyMessageMeta", applyMessageMeta(ctx.params.sessionID))
       yield* promptSvc.prompt({ ...ctx.payload, sessionID: ctx.params.sessionID }).pipe(
         Effect.catchCause((cause) =>
           Effect.gen(function* () {
