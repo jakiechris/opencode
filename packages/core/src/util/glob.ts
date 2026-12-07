@@ -8,6 +8,7 @@ export namespace Glob {
     include?: "file" | "all"
     dot?: boolean
     symlink?: boolean
+    ignore?: string[]
   }
 
   function toGlobOptions(options: Options): GlobOptions {
@@ -16,6 +17,7 @@ export namespace Glob {
       absolute: options.absolute,
       dot: options.dot,
       follow: options.symlink ?? false,
+      ignore: options.ignore,
       nodir: options.include !== "all",
     }
   }

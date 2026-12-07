@@ -353,6 +353,45 @@ describe("EventV2", () => {
     }),
   )
 
+  it.effect("commits a batch of durable events with one sequence", () =>
+    Effect.gen(function* () {
+      const events = yield* EventV2.Service
+      const { db } = yield* Database.Service
+      const aggregateID = EventV2.ID.create()
+
+      const published = yield* events.publishBatch([
+        { definition: SyncMessage, data: { id: aggregateID, text: "first" } },
+        { definition: SyncMessage, data: { id: aggregateID, text: "second" } },
+        { definition: SyncMessage, data: { id: aggregateID, text: "third" } },
+      ])
+      const rows = yield* db
+        .select()
+        .from(EventTable)
+        .where(eq(EventTable.aggregate_id, aggregateID))
+        .all()
+        .pipe(Effect.orDie)
+
+      expect(rows.map((row) => row.seq)).toEqual([0, 1, 2])
+      expect(published.map((event) => event.durable?.seq)).toEqual([0, 1, 2])
+      expect(published.map((event) => (event.data as { text: string }).text)).toEqual(["first", "second", "third"])
+    }),
+  )
+
+  it.effect("rejects batch events from different aggregates", () =>
+    Effect.gen(function* () {
+      const events = yield* EventV2.Service
+
+      const exit = yield* events
+        .publishBatch([
+          { definition: SyncMessage, data: { id: EventV2.ID.create(), text: "first" } },
+          { definition: SyncMessage, data: { id: EventV2.ID.create(), text: "second" } },
+        ])
+        .pipe(Effect.exit)
+
+      expect(Exit.isFailure(exit)).toBe(true)
+    }),
+  )
+
   it.effect("replays durable aggregate events after a sequence and tails new events", () =>
     Effect.gen(function* () {
       const events = yield* EventV2.Service

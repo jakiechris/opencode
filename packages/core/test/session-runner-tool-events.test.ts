@@ -26,6 +26,17 @@ const capture = () => {
         })
         return event
       }),
+    publishBatch: (entries) =>
+      Effect.forEach(entries, (entry) => {
+        const event = { id: EventV2.ID.create(), type: entry.definition.type, data: entry.data } as EventV2.Payload
+        published.push({
+          type: entry.definition.durable
+            ? EventV2.versionedType(entry.definition.type, entry.definition.durable.version)
+            : entry.definition.type,
+          data: entry.data,
+        })
+        return Effect.succeed(event)
+      }),
     subscribe: () => Stream.empty,
     all: () => Stream.empty,
     durable: () => Stream.empty,

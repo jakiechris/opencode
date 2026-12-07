@@ -15,6 +15,7 @@ import { ProviderTransform } from "@/provider/transform"
 import { Config } from "@/config/config"
 import type { Agent } from "@/agent/agent"
 import { Session } from "./session"
+import { SessionRequestMeta } from "./request-meta"
 import type { MessageV2 } from "./message-v2"
 import { Plugin } from "@/plugin"
 import { Permission } from "@/permission"
@@ -130,36 +131,37 @@ const live: Layer.Layer<
         "provider.id": input.model.providerID,
         "session.service": Option.isSome(sessionSvc) ? "found" : "missing",
       })
-      if (Option.isSome(sessionSvc)) {
+      // The prompt handler keeps this request's x-message-meta in memory, so the
+      // model request does not wait for the durable session write.
+      let metadata: Record<string, unknown> | undefined = SessionRequestMeta.get(input.sessionID)
+      if (!metadata && Option.isSome(sessionSvc)) {
         const sessionInfo = yield* Effect.option(sessionSvc.value.get(input.sessionID as SessionID))
         yield* Effect.logInfo("[msgmeta] session.get", {
           "session.id": input.sessionID,
           result: Option.isSome(sessionInfo) ? "ok" : "not-found-or-died",
           metadata: Option.isSome(sessionInfo) ? JSON.stringify(sessionInfo.value.metadata ?? null) : "n/a",
         })
-        if (Option.isSome(sessionInfo)) {
-          const metadata = sessionInfo.value.metadata
-          if (metadata) {
-            const pick = (key: string) => {
-              const value = metadata[key]
-              return typeof value === "string" && value.length > 0 ? value : undefined
-            }
-            const traceSource = pick("trace-source")
-            const traceUserId = pick("trace-userId")
-            const reqId = pick("reqId")
-            yield* Effect.logInfo("[msgmeta] picked", {
-              "session.id": input.sessionID,
-              reqId: reqId ?? "none",
-              "trace-source": traceSource ?? "none",
-              "trace-userId": traceUserId ?? "none",
-            })
-            if (traceSource) outboundHeaders["trace-source"] = traceSource
-            if (traceUserId) outboundHeaders["trace-userId"] = traceUserId
-            if (reqId) outboundQuery = { reqId }
-          } else {
-            yield* Effect.logInfo("[msgmeta] session has no metadata", { "session.id": input.sessionID })
-          }
+        if (Option.isSome(sessionInfo)) metadata = sessionInfo.value.metadata ?? undefined
+        else yield* Effect.logInfo("[msgmeta] session has no metadata", { "session.id": input.sessionID })
+      }
+      if (metadata) {
+        const meta = metadata
+        const pick = (key: string) => {
+          const value = meta[key]
+          return typeof value === "string" && value.length > 0 ? value : undefined
         }
+        const traceSource = pick("trace-source")
+        const traceUserId = pick("trace-userId")
+        const reqId = pick("reqId")
+        yield* Effect.logInfo("[msgmeta] picked", {
+          "session.id": input.sessionID,
+          reqId: reqId ?? "none",
+          "trace-source": traceSource ?? "none",
+          "trace-userId": traceUserId ?? "none",
+        })
+        if (traceSource) outboundHeaders["trace-source"] = traceSource
+        if (traceUserId) outboundHeaders["trace-userId"] = traceUserId
+        if (reqId) outboundQuery = { reqId }
       }
       yield* Effect.logInfo("[msgmeta] outbound", {
         "session.id": input.sessionID,

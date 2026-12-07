@@ -108,6 +108,40 @@ Instructions here.
     ),
   )
 
+  it.live("ignores nested and node_modules SKILL.md", () =>
+    provideTmpdirInstance(
+      (dir) =>
+        Effect.gen(function* () {
+          const write = (rel: string, name: string) =>
+            Bun.write(
+              path.join(dir, ".opencode", "skills", rel, "SKILL.md"),
+              `---
+name: ${name}
+description: Fixture for skill discovery boundaries.
+---
+
+# ${name}
+`,
+            )
+          yield* Effect.promise(() =>
+            Promise.all([
+              write("good", "good"),
+              write("good/nested", "nested"),
+              write("good/node_modules/pkg/skills/dep", "dep"),
+            ]),
+          )
+
+          const skill = yield* Skill.Service
+          const names = (yield* skill.all())
+            .filter((s) => s.location !== "<built-in>")
+            .map((s) => s.name)
+            .sort()
+          expect(names).toEqual(["good"])
+        }),
+      { git: true },
+    ),
+  )
+
   it.live("returns skill directories from Skill.dirs", () =>
     provideTmpdirInstance(
       (dir) =>

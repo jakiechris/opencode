@@ -79,6 +79,22 @@ const languageBaseURL = (language: unknown) => (language as { config: { baseURL:
 
 const it = testEffect(Layer.mergeAll(Provider.defaultLayer, Env.defaultLayer, Plugin.defaultLayer))
 const experimentalModels = testEffect(providerLayer({ enableExperimentalModels: true }))
+const focused = testEffect(
+  Provider.layer.pipe(
+    Layer.provide(FSUtil.defaultLayer),
+    Layer.provide(Env.defaultLayer),
+    Layer.provide(Config.defaultLayer),
+    Layer.provide(Auth.defaultLayer),
+    Layer.provide(Plugin.defaultLayer),
+    Layer.provide(
+      Layer.mock(ModelsDev.Service, {
+        get: () => Effect.die("models.dev catalog must not load"),
+        available: () => Effect.succeed(false),
+      }),
+    ),
+    Layer.provide(RuntimeFlags.layer({})),
+  ),
+)
 
 const alphaProviderConfig = {
   provider: {
@@ -364,6 +380,38 @@ it.instance(
     expect(error._tag).toBe("ProviderNoProvidersError")
   }),
   { config: { enabled_providers: [] } },
+)
+
+focused.instance(
+  "single self-declared provider resolves without loading the models.dev catalog",
+  () =>
+    Effect.gen(function* () {
+      const picked = yield* Provider.use.defaultModel()
+      expect(String(picked.providerID)).toBe("gateway")
+      expect(String(picked.modelID)).toBe("fast-model")
+
+      const model = yield* Provider.use.getModel(picked.providerID, picked.modelID)
+      expect(model.api.npm).toBe("@ai-sdk/openai-compatible")
+      expect(model.api.url).toBe("https://gateway.example/v1")
+
+      const provider = yield* Provider.use.getProvider(picked.providerID)
+      expect(provider.options.apiKey).toBe("test-key")
+      expect(provider.models["fast-model"]).toBeDefined()
+
+      expect(yield* Provider.use.getLanguage(model)).toBeDefined()
+    }),
+  {
+    config: {
+      provider: {
+        gateway: {
+          npm: "@ai-sdk/openai-compatible",
+          api: "https://gateway.example/v1",
+          options: { apiKey: "test-key" },
+          models: { "fast-model": { name: "Fast Model" } },
+        },
+      },
+    },
+  },
 )
 
 it.instance(

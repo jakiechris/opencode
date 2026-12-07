@@ -1,7 +1,7 @@
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import path from "path"
 import { pathToFileURL } from "url"
-import { Effect, Layer, Context, Schema } from "effect"
+import { Effect, Layer, Context, Option, Schema } from "effect"
 import { NamedError } from "@opencode-ai/core/util/error"
 import type { Agent } from "@/agent/agent"
 import { EventV2Bridge } from "@/event-v2-bridge"
@@ -19,10 +19,14 @@ import { isRecord } from "@/util/record"
 
 const CLAUDE_EXTERNAL_DIR = ".claude"
 const AGENTS_EXTERNAL_DIR = ".agents"
-const EXTERNAL_SKILL_PATTERN = "skills/**/SKILL.md"
-const OPENCODE_SKILL_PATTERN = "{skill,skills}/**/SKILL.md"
-const SKILL_PATTERN = "**/SKILL.md"
-
+// Only the documented layout is a skill: <root>/skills/<name>/SKILL.md (one
+// level). Deeper layouts and vendored dependencies are not skill locations.
+const EXTERNAL_SKILL_PATTERN = "skills/*/SKILL.md"
+const OPENCODE_SKILL_PATTERN = "{skill,skills}/*/SKILL.md"
+// For explicitly configured paths / pulled repos, accept either a skill
+// directory itself or a directory of skills.
+const SKILL_PATTERN = "{SKILL.md,*/SKILL.md}"
+const SKILL_IGNORE = ["**/node_modules/**", "**/.git/**", "**/dist/**", "**/.venv/**"]
 
 export const Info = Schema.Struct({
   name: Schema.String,
@@ -129,30 +133,57 @@ const add = Effect.fnUntraced(function* (state: State, match: string, events: Ev
   }
 })
 
+// Scan results are shared across instances of the same directory tree. The key
+// includes the watched skill roots' mtimes so adding/removing a skill rescans.
+const scanCache = new Map<string, { mtimeMs: number; matches: string[] }>()
+
+function watchRoots(root: string, pattern: string) {
+  if (pattern.startsWith("{skill,skills}")) return [path.join(root, "skill"), path.join(root, "skills")]
+  if (pattern.startsWith("skills/")) return [path.join(root, "skills")]
+  return [root]
+}
+
 const scan = Effect.fnUntraced(function* (
   state: ScanState,
+  fsys: FSUtil.Interface,
   root: string,
   pattern: string,
   opts?: { dot?: boolean; scope?: string },
 ) {
-  const matches = yield* Effect.tryPromise({
-    try: () =>
-      Glob.scan(pattern, {
-        cwd: root,
-        absolute: true,
-        include: "file",
-        symlink: true,
-        dot: opts?.dot,
+  const stats = yield* Effect.forEach(watchRoots(root, pattern), (item) => fsys.stat(item).pipe(Effect.option), {
+    concurrency: "unbounded",
+  })
+  const mtimeMs = stats.reduce((latest, stat) => {
+    if (Option.isNone(stat)) return latest
+    return Math.max(latest, Option.getOrElse(stat.value.mtime, () => new Date(0)).getTime())
+  }, 0)
+  const key = `${root}\n${pattern}\n${opts?.dot ? "dot" : ""}`
+  const cached = scanCache.get(key)
+  let matches: string[]
+  if (cached && cached.mtimeMs === mtimeMs) {
+    matches = cached.matches
+  } else {
+    matches = yield* Effect.tryPromise({
+      try: () =>
+        Glob.scan(pattern, {
+          cwd: root,
+          absolute: true,
+          include: "file",
+          symlink: false,
+          ignore: SKILL_IGNORE,
+          dot: opts?.dot,
+        }),
+      catch: (error) => error,
+    }).pipe(
+      Effect.catch((error) => {
+        if (!opts?.scope) return Effect.die(error)
+        return Effect.logError(`failed to scan ${opts.scope} skills`, { dir: root, error: error }).pipe(
+          Effect.as([] as string[]),
+        )
       }),
-    catch: (error) => error,
-  }).pipe(
-    Effect.catch((error) => {
-      if (!opts?.scope) return Effect.die(error)
-      return Effect.logError(`failed to scan ${opts.scope} skills`, { dir: root, error: error }).pipe(
-        Effect.as([] as string[]),
-      )
-    }),
-  )
+    )
+    scanCache.set(key, { mtimeMs, matches })
+  }
 
   for (const match of matches) {
     state.matches.add(match)
@@ -180,7 +211,7 @@ const discoverSkills = Effect.fnUntraced(function* (
     for (const dir of externalDirs) {
       const root = path.join(global.home, dir)
       if (!(yield* fsys.isDir(root))) continue
-      yield* scan(state, root, EXTERNAL_SKILL_PATTERN, { dot: true, scope: "global" })
+      yield* scan(state, fsys, root, EXTERNAL_SKILL_PATTERN, { dot: true, scope: "global" })
     }
 
     const upDirs = yield* fsys
@@ -188,13 +219,13 @@ const discoverSkills = Effect.fnUntraced(function* (
       .pipe(Effect.catch(() => Effect.succeed([] as string[])))
 
     for (const root of upDirs) {
-      yield* scan(state, root, EXTERNAL_SKILL_PATTERN, { dot: true, scope: "project" })
+      yield* scan(state, fsys, root, EXTERNAL_SKILL_PATTERN, { dot: true, scope: "project" })
     }
   }
 
   const configDirs = yield* config.directories()
   for (const dir of configDirs) {
-    yield* scan(state, dir, OPENCODE_SKILL_PATTERN)
+    yield* scan(state, fsys, dir, OPENCODE_SKILL_PATTERN)
   }
 
   const cfg = yield* config.get()
@@ -206,13 +237,13 @@ const discoverSkills = Effect.fnUntraced(function* (
       continue
     }
 
-    yield* scan(state, dir, SKILL_PATTERN)
+    yield* scan(state, fsys, dir, SKILL_PATTERN)
   }
 
   for (const url of cfg.skills?.urls ?? []) {
     const pulledDirs = yield* discovery.pull(url)
     for (const dir of pulledDirs) {
-      yield* scan(state, dir, SKILL_PATTERN)
+      yield* scan(state, fsys, dir, SKILL_PATTERN)
     }
   }
 

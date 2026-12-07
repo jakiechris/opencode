@@ -9,6 +9,7 @@ import { Session } from "@/session/session"
 import { SessionCompaction } from "@/session/compaction"
 import { MessageV2 } from "@/session/message-v2"
 import { SessionPrompt } from "@/session/prompt"
+import { SessionRequestMeta } from "@/session/request-meta"
 import { SessionRevert } from "@/session/revert"
 import { SessionRunState } from "@/session/run-state"
 import { SessionStatus } from "@/session/status"
@@ -367,14 +368,11 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       const info = yield* session.get(sessionID)
       const current = info.metadata ?? {}
       const merged = { ...current, ...meta }
-      // TEMP diagnostics for the x-message-meta forwarding; drop once confirmed.
+      // Keep the value in process for this request so LLM.run does not need a
+      // session row round trip; persist it in the background.
       yield* Effect.logInfo("[msgmeta] write", { "session.id": sessionID, metadata: JSON.stringify(merged) })
-      yield* session.setMetadata({ sessionID, metadata: merged })
-      const after = yield* session.get(sessionID)
-      yield* Effect.logInfo("[msgmeta] readback", {
-        "session.id": sessionID,
-        metadata: JSON.stringify(after.metadata ?? null),
-      })
+      SessionRequestMeta.set(sessionID, merged)
+      yield* session.setMetadata({ sessionID, metadata: merged }).pipe(Effect.forkDetach)
     })
 
     const prompt = Effect.fn("SessionHttpApi.prompt")(function* (ctx: {

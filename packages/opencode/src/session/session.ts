@@ -452,6 +452,11 @@ export interface Interface {
   readonly children: (parentID: SessionID) => Effect.Effect<Info[]>
   readonly remove: (sessionID: SessionID) => Effect.Effect<void, NotFound>
   readonly updateMessage: <T extends SessionV1.Info>(msg: T) => Effect.Effect<T>
+  /** Persist a message and its parts in one durable transaction. */
+  readonly updateMessageWithParts: <T extends SessionV1.Info>(
+    msg: T,
+    parts: SessionV1.Part[],
+  ) => Effect.Effect<{ info: T; parts: SessionV1.Part[] }>
   readonly removeMessage: (input: { sessionID: SessionID; messageID: MessageID }) => Effect.Effect<MessageID>
   readonly removePart: (input: { sessionID: SessionID; messageID: MessageID; partID: PartID }) => Effect.Effect<PartID>
   readonly getPart: (input: {
@@ -644,6 +649,18 @@ export const layer: Layer.Layer<
         })
         return part
       }).pipe(Effect.withSpan("Session.updatePart"))
+
+    const updateMessageWithParts: Interface["updateMessageWithParts"] = (msg, parts) =>
+      Effect.gen(function* () {
+        yield* events.publishBatch([
+          { definition: SessionV1.Event.MessageUpdated, data: { sessionID: msg.sessionID, info: msg } },
+          ...parts.map((part) => ({
+            definition: SessionV1.Event.PartUpdated,
+            data: { sessionID: part.sessionID, part: structuredClone(part), time: Date.now() },
+          })),
+        ])
+        return { info: msg, parts }
+      }).pipe(Effect.withSpan("Session.updateMessageWithParts"))
 
     const getPart: Interface["getPart"] = Effect.fn("Session.getPart")(function* (input) {
       const row = yield* db
@@ -914,6 +931,7 @@ export const layer: Layer.Layer<
       children,
       remove,
       updateMessage,
+      updateMessageWithParts,
       removeMessage,
       removePart,
       updatePart,

@@ -32,6 +32,24 @@ export const layer = Layer.effect(
         })
       })
 
+    const publishBatch: EventV2.Interface["publishBatch"] = (entries) =>
+      Effect.gen(function* () {
+        const ctx = yield* InstanceRef
+        if (!ctx) return yield* events.publishBatch(entries)
+        const workspaceID = yield* WorkspaceRef
+        const location = new Location.Info({
+          directory: AbsolutePath.make(ctx.directory),
+          ...(workspaceID ? { workspaceID } : {}),
+          project: { id: Project.ID.make(ctx.project.id), directory: AbsolutePath.make(ctx.worktree) },
+        })
+        return yield* events.publishBatch(
+          entries.map((entry) => ({
+            ...entry,
+            options: { ...entry.options, location: entry.options?.location ?? location },
+          })),
+        )
+      })
+
     const unsubscribe = yield* events.listen((event) =>
       Effect.gen(function* () {
         const ctx = yield* InstanceRef
@@ -62,7 +80,7 @@ export const layer = Layer.effect(
     )
     yield* Effect.addFinalizer(() => unsubscribe)
 
-    return Service.of({ ...events, publish })
+    return Service.of({ ...events, publish, publishBatch })
   }),
 )
 

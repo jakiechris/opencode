@@ -1440,83 +1440,14 @@ export const layer = Layer.effect(
           }
 
           for (const [modelID, model] of Object.entries(provider.models ?? {})) {
-            const existingModel = parsed.models[model.id ?? modelID]
-            const apiID = model.id ?? existingModel?.api.id ?? modelID
-            const apiNpm =
-              model.provider?.npm ??
-              provider.npm ??
-              existingModel?.api.npm ??
-              modelsDev[providerID]?.npm ??
-              "@ai-sdk/openai-compatible"
-            const name = iife(() => {
-              if (model.name) return model.name
-              if (model.id && model.id !== modelID) return modelID
-              return existingModel?.name ?? modelID
+            parsed.models[modelID] = configModel({
+              providerID,
+              modelID,
+              model,
+              provider,
+              existing: parsed.models[model.id ?? modelID],
+              catalog: modelsDev[providerID],
             })
-            const parsedModel: Model = {
-              id: ModelV2.ID.make(modelID),
-              api: {
-                id: apiID,
-                npm: apiNpm,
-                url: model.provider?.api ?? provider?.api ?? existingModel?.api.url ?? modelsDev[providerID]?.api ?? "",
-              },
-              status: model.status ?? existingModel?.status ?? "active",
-              name,
-              providerID: ProviderV2.ID.make(providerID),
-              capabilities: {
-                temperature: model.temperature ?? existingModel?.capabilities.temperature ?? false,
-                reasoning: model.reasoning ?? existingModel?.capabilities.reasoning ?? false,
-                attachment: model.attachment ?? existingModel?.capabilities.attachment ?? false,
-                toolcall: model.tool_call ?? existingModel?.capabilities.toolcall ?? true,
-                input: {
-                  text: model.modalities?.input?.includes("text") ?? existingModel?.capabilities.input.text ?? true,
-                  audio: model.modalities?.input?.includes("audio") ?? existingModel?.capabilities.input.audio ?? false,
-                  image: model.modalities?.input?.includes("image") ?? existingModel?.capabilities.input.image ?? false,
-                  video: model.modalities?.input?.includes("video") ?? existingModel?.capabilities.input.video ?? false,
-                  pdf: model.modalities?.input?.includes("pdf") ?? existingModel?.capabilities.input.pdf ?? false,
-                },
-                output: {
-                  text: model.modalities?.output?.includes("text") ?? existingModel?.capabilities.output.text ?? true,
-                  audio:
-                    model.modalities?.output?.includes("audio") ?? existingModel?.capabilities.output.audio ?? false,
-                  image:
-                    model.modalities?.output?.includes("image") ?? existingModel?.capabilities.output.image ?? false,
-                  video:
-                    model.modalities?.output?.includes("video") ?? existingModel?.capabilities.output.video ?? false,
-                  pdf: model.modalities?.output?.includes("pdf") ?? existingModel?.capabilities.output.pdf ?? false,
-                },
-                interleaved:
-                  model.interleaved ??
-                  existingModel?.capabilities.interleaved ??
-                  (!existingModel && apiNpm === "@ai-sdk/openai-compatible" && apiID.includes("deepseek")
-                    ? { field: "reasoning_content" }
-                    : false),
-              },
-              cost: {
-                input: model?.cost?.input ?? existingModel?.cost?.input ?? 0,
-                output: model?.cost?.output ?? existingModel?.cost?.output ?? 0,
-                cache: {
-                  read: model?.cost?.cache_read ?? existingModel?.cost?.cache.read ?? 0,
-                  write: model?.cost?.cache_write ?? existingModel?.cost?.cache.write ?? 0,
-                },
-              },
-              options: mergeDeep(existingModel?.options ?? {}, model.options ?? {}),
-              limit: {
-                context: model.limit?.context ?? existingModel?.limit?.context ?? 0,
-                input: model.limit?.input ?? existingModel?.limit?.input,
-                output: model.limit?.output ?? existingModel?.limit?.output ?? 0,
-              },
-              headers: mergeDeep(existingModel?.headers ?? {}, model.headers ?? {}),
-              family: model.family ?? existingModel?.family ?? "",
-              release_date: model.release_date ?? existingModel?.release_date ?? "",
-              variants: {},
-            }
-            const merged = mergeDeep(ProviderTransform.variants(parsedModel), model.variants ?? {})
-            parsedModel.variants = mapValues(
-              pickBy(merged, (v) => !v.disabled),
-              (v) => omit(v, ["disabled"]),
-            )
-            parsed.models[modelID] = parsedModel
           }
           database[providerID] = parsed
         }
@@ -1667,6 +1598,52 @@ export const layer = Layer.effect(
           modelLoaders,
           varsLoaders,
         }
+      }),
+    )
+
+    // Narrow fast path for deployments whose config fully declares one provider
+    // (npm package + models) and models.dev data is not on disk. Building the
+    // full catalog would block the first prompt on a models.dev fetch; the
+    // focused state has the same content the catalog would provide there ({}).
+    const focusedState = yield* InstanceState.make<State | undefined>(() =>
+      Effect.gen(function* () {
+        const cfg = yield* config.get()
+        const entries = Object.entries(cfg.provider ?? {})
+        if (entries.length !== 1) return undefined
+        const [id, provider] = entries[0]!
+        if (!provider.npm || !provider.models) return undefined
+        if (cfg.disabled_providers?.includes(id)) return undefined
+        if (cfg.enabled_providers && !cfg.enabled_providers.includes(id)) return undefined
+        if (yield* modelsDevSvc.available()) return undefined
+        const models = Object.entries(provider.models).flatMap(([modelID, model]) => {
+          if (provider.blacklist?.includes(modelID)) return []
+          if (provider.whitelist && !provider.whitelist.includes(modelID)) return []
+          return [configModel({ providerID: id, modelID, model, provider })]
+        })
+        if (models.length === 0) return undefined
+        const envs = yield* env.all()
+        const envKey = provider.env?.map((item) => envs[item]).find(Boolean)
+        const stored = yield* auth.get(id).pipe(Effect.orDie)
+        const key = stored?.type === "api" ? stored.key : envKey
+        const providerID = ProviderV2.ID.make(id)
+        return {
+          models: new Map<string, LanguageModelV3>(),
+          providers: {
+            [providerID]: {
+              id: providerID,
+              name: provider.name ?? id,
+              source: stored?.type === "api" ? "api" : envKey ? "env" : "config",
+              env: provider.env ?? [],
+              ...(key ? { key } : {}),
+              options: { ...(provider.options ?? {}) },
+              models: Object.fromEntries(models.map((model) => [String(model.id), model])),
+            },
+          },
+          catalog: {},
+          sdk: new Map(),
+          modelLoaders: {},
+          varsLoaders: {},
+        } satisfies State
       }),
     )
 
@@ -1833,11 +1810,25 @@ export const layer = Layer.effect(
       }
     }
 
-    const getProvider = Effect.fn("Provider.getProvider")((providerID: ProviderV2.ID) =>
-      InstanceState.use(state, (s) => s.providers[providerID]),
-    )
+    const getProvider = Effect.fn("Provider.getProvider")(function* (providerID: ProviderV2.ID) {
+      const focus = yield* InstanceState.use(focusedState, (s) => s)
+      const focused = focus?.providers[providerID]
+      if (focused) return focused
+      return yield* InstanceState.use(state, (s) => s.providers[providerID])
+    })
 
     const getModel = Effect.fn("Provider.getModel")(function* (providerID: ProviderV2.ID, modelID: ModelV2.ID) {
+      const focus = yield* InstanceState.use(focusedState, (s) => s)
+      const focused = focus?.providers[providerID]
+      if (focused) {
+        const info = focused.models[modelID]
+        if (info) return info
+        return yield* new ModelNotFoundError({
+          providerID,
+          modelID,
+          suggestions: modelSuggestions(focused, modelID, runtimeFlags.enableExperimentalModels),
+        })
+      }
       const s = yield* InstanceState.get(state)
       const provider = s.providers[providerID]
       if (!provider) {
@@ -1862,7 +1853,8 @@ export const layer = Layer.effect(
     })
 
     const getLanguage = Effect.fn("Provider.getLanguage")(function* (model: Model) {
-      const s = yield* InstanceState.get(state)
+      const focus = yield* InstanceState.use(focusedState, (s) => s)
+      const s = focus?.providers[model.providerID]?.models[model.id] ? focus : yield* InstanceState.get(state)
       const envs = yield* env.all()
       const key = `${model.providerID}/${model.id}`
       if (s.models.has(key)) return s.models.get(key)!
@@ -2017,6 +2009,14 @@ export const layer = Layer.effect(
       const cfg = yield* config.get()
       if (cfg.model) return parseModel(cfg.model)
 
+      const focus = yield* InstanceState.use(focusedState, (s) => s)
+      if (focus) {
+        const provider = Object.values(focus.providers)[0]!
+        const [model] = sort(Object.values(provider.models))
+        if (!model) return yield* new NoModelsError({ providerID: provider.id })
+        return { providerID: provider.id, modelID: model.id }
+      }
+
       const s = yield* InstanceState.get(state)
       const recent = yield* fs.readJson(path.join(Global.Path.state, "model.json")).pipe(
         Effect.map((x): { providerID: ProviderV2.ID; modelID: ModelV2.ID }[] => {
@@ -2079,6 +2079,91 @@ export function parseModel(model: string) {
     providerID: ProviderV2.ID.make(providerID),
     modelID: ModelV2.ID.make(rest.join("/")),
   }
+}
+
+type ConfigProvider = NonNullable<ConfigV1.Info["provider"]>[string]
+type ConfigModel = NonNullable<ConfigProvider["models"]>[string]
+
+function configModel(input: {
+  providerID: string
+  modelID: string
+  model: ConfigModel
+  provider?: ConfigProvider
+  existing?: Model
+  catalog?: ModelsDev.Provider
+}): Model {
+  const modelID = input.modelID
+  const model = input.model
+  const parsed = input.existing
+  const apiID = model.id ?? parsed?.api.id ?? modelID
+  const apiNpm =
+    model.provider?.npm ?? input.provider?.npm ?? parsed?.api.npm ?? input.catalog?.npm ?? "@ai-sdk/openai-compatible"
+  const name = iife(() => {
+    if (model.name) return model.name
+    if (model.id && model.id !== modelID) return modelID
+    return parsed?.name ?? modelID
+  })
+  const parsedModel: Model = {
+    id: ModelV2.ID.make(modelID),
+    api: {
+      id: apiID,
+      npm: apiNpm,
+      url: model.provider?.api ?? input.provider?.api ?? parsed?.api.url ?? input.catalog?.api ?? "",
+    },
+    status: model.status ?? parsed?.status ?? "active",
+    name,
+    providerID: ProviderV2.ID.make(input.providerID),
+    capabilities: {
+      temperature: model.temperature ?? parsed?.capabilities.temperature ?? false,
+      reasoning: model.reasoning ?? parsed?.capabilities.reasoning ?? false,
+      attachment: model.attachment ?? parsed?.capabilities.attachment ?? false,
+      toolcall: model.tool_call ?? parsed?.capabilities.toolcall ?? true,
+      input: {
+        text: model.modalities?.input?.includes("text") ?? parsed?.capabilities.input.text ?? true,
+        audio: model.modalities?.input?.includes("audio") ?? parsed?.capabilities.input.audio ?? false,
+        image: model.modalities?.input?.includes("image") ?? parsed?.capabilities.input.image ?? false,
+        video: model.modalities?.input?.includes("video") ?? parsed?.capabilities.input.video ?? false,
+        pdf: model.modalities?.input?.includes("pdf") ?? parsed?.capabilities.input.pdf ?? false,
+      },
+      output: {
+        text: model.modalities?.output?.includes("text") ?? parsed?.capabilities.output.text ?? true,
+        audio: model.modalities?.output?.includes("audio") ?? parsed?.capabilities.output.audio ?? false,
+        image: model.modalities?.output?.includes("image") ?? parsed?.capabilities.output.image ?? false,
+        video: model.modalities?.output?.includes("video") ?? parsed?.capabilities.output.video ?? false,
+        pdf: model.modalities?.output?.includes("pdf") ?? parsed?.capabilities.output.pdf ?? false,
+      },
+      interleaved:
+        model.interleaved ??
+        parsed?.capabilities.interleaved ??
+        (!parsed && apiNpm === "@ai-sdk/openai-compatible" && apiID.includes("deepseek")
+          ? { field: "reasoning_content" }
+          : false),
+    },
+    cost: {
+      input: model?.cost?.input ?? parsed?.cost?.input ?? 0,
+      output: model?.cost?.output ?? parsed?.cost?.output ?? 0,
+      cache: {
+        read: model?.cost?.cache_read ?? parsed?.cost?.cache.read ?? 0,
+        write: model?.cost?.cache_write ?? parsed?.cost?.cache.write ?? 0,
+      },
+    },
+    options: mergeDeep(parsed?.options ?? {}, model.options ?? {}),
+    limit: {
+      context: model.limit?.context ?? parsed?.limit?.context ?? 0,
+      input: model.limit?.input ?? parsed?.limit?.input,
+      output: model.limit?.output ?? parsed?.limit?.output ?? 0,
+    },
+    headers: mergeDeep(parsed?.headers ?? {}, model.headers ?? {}),
+    family: model.family ?? parsed?.family ?? "",
+    release_date: model.release_date ?? parsed?.release_date ?? "",
+    variants: {},
+  }
+  const merged = mergeDeep(ProviderTransform.variants(parsedModel), model.variants ?? {})
+  parsedModel.variants = mapValues(
+    pickBy(merged, (v) => !v.disabled),
+    (v) => omit(v, ["disabled"]),
+  )
+  return parsedModel
 }
 
 export const node = LayerNode.make(layer, [

@@ -694,29 +694,36 @@ export const layer = Layer.effect(
         format: input.format,
       }
 
-      if (current?.agent !== info.agent) {
-        yield* events.publish(SessionEvent.AgentSwitched, {
-          sessionID: input.sessionID,
-          messageID: SessionMessage.ID.create(),
-          timestamp: DateTime.makeUnsafe(info.time.created),
-          agent: info.agent,
-        })
-      }
-      if (
+      const agentSwitched = current?.agent !== info.agent
+      const modelSwitched =
         current?.model?.providerID !== info.model.providerID ||
         current.model.id !== info.model.modelID ||
         (current.model.variant === "default" ? undefined : current.model.variant) !== info.model.variant
-      ) {
-        yield* events.publish(SessionEvent.ModelSwitched, {
-          sessionID: input.sessionID,
-          messageID: SessionMessage.ID.create(),
-          timestamp: DateTime.makeUnsafe(info.time.created),
-          model: {
-            id: ModelV2.ID.make(info.model.modelID),
-            providerID: ProviderV2.ID.make(info.model.providerID),
-            variant: ModelV2.VariantID.make(info.model.variant ?? "default"),
-          },
-        })
+      if (agentSwitched || modelSwitched) {
+        // UI notifications only; publishing them in the background keeps two
+        // durable commits off the first-prompt path.
+        yield* Effect.gen(function* () {
+          if (agentSwitched) {
+            yield* events.publish(SessionEvent.AgentSwitched, {
+              sessionID: input.sessionID,
+              messageID: SessionMessage.ID.create(),
+              timestamp: DateTime.makeUnsafe(info.time.created),
+              agent: info.agent,
+            })
+          }
+          if (modelSwitched) {
+            yield* events.publish(SessionEvent.ModelSwitched, {
+              sessionID: input.sessionID,
+              messageID: SessionMessage.ID.create(),
+              timestamp: DateTime.makeUnsafe(info.time.created),
+              model: {
+                id: ModelV2.ID.make(info.model.modelID),
+                providerID: ProviderV2.ID.make(info.model.providerID),
+                variant: ModelV2.VariantID.make(info.model.variant ?? "default"),
+              },
+            })
+          }
+        }).pipe(Effect.forkIn(scope))
       }
 
       yield* Effect.addFinalizer(() => instruction.clear(info.id))
@@ -1063,8 +1070,7 @@ if (start === end) {
         })
       }
 
-      yield* sessions.updateMessage(info)
-      for (const part of parts) yield* sessions.updatePart(part)
+      yield* sessions.updateMessageWithParts(info, parts)
       const nextPrompt = parts.reduce(
         (result, part) => {
           if (part.type === "text") {
@@ -1145,7 +1151,8 @@ if (start === end) {
       const session = yield* sessions.get(input.sessionID).pipe(Effect.orDie)
       yield* revert.cleanup(session)
       const message = yield* createUserMessage(input)
-      yield* sessions.touch(input.sessionID)
+      // time.updated only affects list ordering; do not delay the model request.
+      yield* sessions.touch(input.sessionID).pipe(Effect.forkIn(scope))
 
       const permissions: PermissionV1.Rule[] = []
       for (const [t, enabled] of Object.entries(input.tools ?? {})) {
@@ -1343,13 +1350,18 @@ if (start === end) {
 
             yield* plugin.trigger("experimental.chat.messages.transform", {}, { messages: msgs })
 
-            const [skills, env, instructions, mcpInstructions, modelMsgs] = yield* Effect.all([
-              sys.skills(agent),
-              sys.environment(model),
-              instruction.system().pipe(Effect.orDie),
-              sys.mcp(agent, session.permission),
-              MessageV2.toModelMessagesEffect(msgs, model),
-            ])
+            // The five segments are independent; run them concurrently instead of
+            // serializing the cold-turn cost.
+            const [skills, env, instructions, mcpInstructions, modelMsgs] = yield* Effect.all(
+              [
+                sys.skills(agent),
+                sys.environment(model),
+                instruction.system().pipe(Effect.orDie),
+                sys.mcp(agent, session.permission),
+                MessageV2.toModelMessagesEffect(msgs, model),
+              ],
+              { concurrency: "unbounded" },
+            )
             const system = [
               ...env,
               ...instructions,

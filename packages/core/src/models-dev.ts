@@ -115,6 +115,8 @@ declare const OPENCODE_MODELS_DEV: Record<string, Provider> | undefined
 
 export interface Interface {
   readonly get: () => Effect.Effect<Record<string, Provider>>
+  /** Whether the catalog can be loaded without a network round trip. */
+  readonly available: () => Effect.Effect<boolean>
   readonly refresh: (force?: boolean) => Effect.Effect<void>
 }
 
@@ -212,6 +214,14 @@ export const layer = Layer.effect(
 
     const get = (): Effect.Effect<Record<string, Provider>> => cachedGet
 
+    const available = Effect.fnUntraced(function* () {
+      if (yield* loadSnapshot) return true
+      return yield* fs.stat(Flag.OPENCODE_MODELS_PATH ?? filepath).pipe(
+        Effect.as(true),
+        Effect.catch(() => Effect.succeed(false)),
+      )
+    })
+
     const refresh = Effect.fn("ModelsDev.refresh")(function* (force = false) {
       if (!force && (yield* fresh())) return
       yield* Effect.scoped(
@@ -235,7 +245,7 @@ export const layer = Layer.effect(
       yield* Effect.forkScoped(refresh().pipe(Effect.repeat(Schedule.spaced("60 minutes")), Effect.ignore))
     }
 
-    return Service.of({ get, refresh })
+    return Service.of({ get, available, refresh })
   }),
 )
 

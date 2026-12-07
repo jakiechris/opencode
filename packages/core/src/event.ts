@@ -58,12 +58,24 @@ export interface PublishOptions {
   readonly commit?: (seq: number) => Effect.Effect<void>
 }
 
+export type BatchEntry<D extends Definition = Definition> = {
+  readonly definition: D
+  readonly data: Data<D>
+  readonly options?: PublishOptions
+}
+
 export interface Interface {
   readonly publish: <D extends Definition>(
     definition: D,
     data: Data<D>,
     options?: PublishOptions,
   ) => Effect.Effect<Payload<D>>
+  /**
+   * Publish several events at once. Durable entries sharing one aggregate are
+   * committed in a single database transaction so they cost one fsync instead
+   * of one per event. Events are notified in input order after the commit.
+   */
+  readonly publishBatch: (entries: ReadonlyArray<BatchEntry>) => Effect.Effect<ReadonlyArray<Payload>>
   readonly subscribe: <D extends Definition>(definition: D) => Stream.Stream<Payload<D>>
   readonly all: () => Stream.Stream<Payload>
   readonly durable: (input: { readonly aggregateID: string; readonly after?: number }) => Stream.Stream<Payload>
@@ -359,6 +371,145 @@ export const layerWith = (options?: LayerOptions) =>
         })
       }
 
+      function publishBatch(entries: ReadonlyArray<BatchEntry>) {
+        return Effect.gen(function* () {
+          if (entries.length === 0) return []
+          const serviceLocation = Option.getOrUndefined(yield* Effect.serviceOption(Location.Service))
+          const payloads = entries.map((entry) => {
+            const location =
+              entry.options?.location ??
+              (serviceLocation
+                ? { directory: serviceLocation.directory, workspaceID: serviceLocation.workspaceID }
+                : undefined)
+            return {
+              definition: entry.definition,
+              commit: entry.options?.commit,
+              payload: {
+                id: entry.options?.id ?? ID.create(),
+                ...(entry.options?.metadata ? { metadata: entry.options.metadata } : {}),
+                type: entry.definition.type,
+                ...(location ? { location } : {}),
+                data: entry.data,
+              } as Payload,
+            }
+          })
+          const durable = payloads.flatMap((entry, index) =>
+            entry.definition.durable ? [{ ...entry, index, durable: entry.definition.durable }] : [],
+          )
+          const results: Payload[] = payloads.map((entry) => entry.payload)
+          if (durable.length > 0) {
+            if (durable.some((entry) => entry.commit))
+              yield* Effect.die(
+                new InvalidDurableEventError({
+                  type: durable[0]!.definition.type,
+                  message: "Batch commit hooks are not supported",
+                }),
+              )
+            const aggregateID = aggregateOf(durable[0]!.definition, durable[0]!.payload)
+            if (aggregateID === undefined)
+              return yield* Effect.die(
+                new InvalidDurableEventError({
+                  type: durable[0]!.definition.type,
+                  message: `Expected string aggregate field ${durable[0]!.durable.aggregate}`,
+                }),
+              )
+            if (durable.some((entry) => aggregateOf(entry.definition, entry.payload) !== aggregateID))
+              return yield* Effect.die(
+                new InvalidDurableEventError({
+                  type: durable[0]!.definition.type,
+                  message: "Batch durable events must belong to the same aggregate",
+                }),
+              )
+            yield* Effect.uninterruptible(
+              db
+                .transaction(
+                  () =>
+                    Effect.gen(function* () {
+                      const row = yield* db
+                        .select({ seq: EventSequenceTable.seq, ownerID: EventSequenceTable.owner_id })
+                        .from(EventSequenceTable)
+                        .where(eq(EventSequenceTable.aggregate_id, aggregateID))
+                        .get()
+                        .pipe(Effect.orDie)
+                      let latest = row?.seq ?? -1
+                      // The event table references the sequence aggregate, so the
+                      // sequence row must exist before any event row is inserted.
+                      yield* db
+                        .insert(EventSequenceTable)
+                        .values([{ aggregate_id: aggregateID, seq: latest + durable.length, owner_id: row?.ownerID }])
+                        .onConflictDoUpdate({
+                          target: EventSequenceTable.aggregate_id,
+                          set: { seq: latest + durable.length },
+                        })
+                        .run()
+                        .pipe(Effect.orDie)
+                      for (const entry of durable) {
+                        const encoded = Schema.encodeUnknownSync(entry.definition.data)(entry.payload.data) as Record<
+                          string,
+                          unknown
+                        >
+                        const stored = yield* db
+                          .select({ aggregateID: EventTable.aggregate_id, seq: EventTable.seq })
+                          .from(EventTable)
+                          .where(eq(EventTable.id, entry.payload.id))
+                          .get()
+                          .pipe(Effect.orDie)
+                        if (stored)
+                          yield* Effect.die(
+                            new InvalidDurableEventError({
+                              type: entry.definition.type,
+                              message: `Event ${entry.payload.id} already exists at aggregate ${stored.aggregateID} sequence ${stored.seq}`,
+                            }),
+                          )
+                        const seq = latest + 1
+                        latest = seq
+                        const committed = {
+                          ...entry.payload,
+                          durable: { aggregateID, seq, version: entry.durable.version },
+                        } as Payload
+                        for (const projector of projectors.get(entry.definition.type) ?? []) {
+                          yield* projector(committed)
+                        }
+                        yield* db
+                          .insert(EventTable)
+                          .values([
+                            {
+                              id: entry.payload.id,
+                              aggregate_id: aggregateID,
+                              seq,
+                              type: versionedType(entry.definition.type, entry.durable.version),
+                              data: encoded,
+                            },
+                          ])
+                          .run()
+                          .pipe(Effect.orDie)
+                        results[entry.index] = committed
+                      }
+                    }),
+                  { behavior: "immediate" },
+                )
+                .pipe(Effect.orDie),
+            )
+            yield* Effect.uninterruptible(
+              Effect.forEach(pubsub.durable.get(aggregateID) ?? [], (wake) => PubSub.publish(wake, undefined), {
+                discard: true,
+              }),
+            )
+          }
+          for (const [index, entry] of payloads.entries()) {
+            yield* notify(results[index]!, entry.definition.durable !== undefined)
+          }
+          return results
+        })
+      }
+
+      function aggregateOf(definition: Definition, event: Payload): string | undefined {
+        const durable = definition.durable
+        if (!durable) return undefined
+        const aggregateID = (event.data as Record<string, unknown>)[durable.aggregate]
+        return typeof aggregateID === "string" ? aggregateID : undefined
+      }
+
       function replay(
         event: SerializedEvent,
         options?: { readonly publish?: boolean; readonly ownerID?: string; readonly strictOwner?: boolean },
@@ -555,6 +706,7 @@ export const layerWith = (options?: LayerOptions) =>
 
       return Service.of({
         publish,
+        publishBatch,
         subscribe,
         all: streamAll,
         durable,
