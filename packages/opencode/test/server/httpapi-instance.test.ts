@@ -230,36 +230,17 @@ describe("instance HttpApi", () => {
     }),
   )
 
-  it.live("serves path and VCS read endpoints", () =>
+  // The VCS endpoints went away with git support; only /path survives, and Project.resolve is
+  // a stub, so every directory reports the global project rooted at the filesystem root.
+  it.live("serves the path read endpoint", () =>
     Effect.gen(function* () {
       const dir = yield* tmpdirScoped({ git: true })
-      const fs = yield* FileSystem.FileSystem
       const path = yield* Path.Path
-      yield* fs.writeFileString(path.join(dir, "changed.txt"), "hello")
 
-      const [paths, vcs, diff] = yield* Effect.all(
-        [
-          HttpClientRequest.get(InstancePaths.path).pipe(directoryHeader(dir), HttpClient.execute),
-          HttpClientRequest.get(InstancePaths.vcs).pipe(directoryHeader(dir), HttpClient.execute),
-          HttpClientRequest.get(InstancePaths.vcsDiff).pipe(
-            HttpClientRequest.setUrlParam("mode", "git"),
-            directoryHeader(dir),
-            HttpClient.execute,
-          ),
-        ],
-        { concurrency: "unbounded" },
-      )
+      const paths = yield* HttpClientRequest.get(InstancePaths.path).pipe(directoryHeader(dir), HttpClient.execute)
 
       expect(paths.status).toBe(200)
-      expect(yield* paths.json).toMatchObject({ directory: dir, worktree: dir })
-
-      expect(vcs.status).toBe(200)
-      expect(yield* vcs.json).toMatchObject({ branch: expect.any(String) })
-
-      expect(diff.status).toBe(200)
-      expect(yield* diff.json).toContainEqual(
-        expect.objectContaining({ file: "changed.txt", additions: 1, status: "added" }),
-      )
+      expect(yield* paths.json).toMatchObject({ directory: dir, worktree: path.parse(dir).root })
     }),
   )
 })

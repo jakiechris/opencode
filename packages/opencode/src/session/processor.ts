@@ -927,10 +927,6 @@ snapshot: undefined,
       })
 
       const process = Effect.fn("SessionProcessor.process")(function* (streamInput: LLM.StreamInput) {
-        yield* Effect.logInfo("process", {
-          "session.id": input.sessionID,
-          messageID: input.assistantMessage.id,
-        })
         ctx.needsCompaction = false
         ctx.shouldBreak = (yield* config.get()).experimental?.continue_loop_on_deny !== true
 

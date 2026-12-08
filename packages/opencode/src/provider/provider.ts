@@ -31,6 +31,7 @@ import { ModelV2 } from "@opencode-ai/core/model"
 import { ModelStatus } from "./model-status"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { ProviderError } from "./error"
+import { LogBody } from "@opencode-ai/core/observability/body"
 
 const OPENAI_HEADER_TIMEOUT_DEFAULT = 10_000
 
@@ -1649,12 +1650,16 @@ export const layer = Layer.effect(
 
     const list = Effect.fn("Provider.list")(() => InstanceState.use(state, (s) => s.providers))
 
-    // TEMP diagnostics: log the exact fetch call (method + URL + query string + headers) and the
-    // response at INFO. `authorization` is printed verbatim on purpose (gateway debugging); other
-    // credential-bearing headers stay redacted. A non-2xx response logs status + headers + body.
+    // Log model API requests and responses with body content (clamped by OPENCODE_LOG_BODY_LIMIT).
     type ModelRequestLog = {
-      request: (request: { method: string; url: string; headers: Record<string, string> }) => void
-      response: (response: { url: string; response: Response }) => void
+      request: (request: {
+        method: string
+        url: string
+        headers: Record<string, string>
+        body?: unknown
+        model: string
+      }) => void
+      response: (response: { url: string; response: Response; model: string }) => void
     }
 
     async function resolveSDK(
@@ -1761,13 +1766,15 @@ export const layer = Layer.effect(
             method: opts.method ?? "POST",
             url: inputUrl(input),
             headers: headerRecord(opts.headers ?? (input as any)?.headers),
+            body: opts.body,
+            model: model.id,
           })
           const res = await fetchFn(input, {
             ...opts,
             // @ts-ignore see here: https://github.com/oven-sh/bun/issues/16682
             timeout: false,
           }).finally(() => headerTimeoutCtl?.clear())
-          log.response({ url: inputUrl(input), response: res })
+          log.response({ url: inputUrl(input), response: res, model: model.id })
 
           if (!chunkAbortCtl) return res
           return wrapSSE(res, chunkTimeout, chunkAbortCtl)
@@ -1860,41 +1867,26 @@ export const layer = Layer.effect(
       if (s.models.has(key)) return s.models.get(key)!
 
       const provider = s.providers[model.providerID]
-      // TEMP diagnostics: bridge so the SDK fetch wrapper logs through the app logger at INFO.
       const diagBridge = yield* EffectBridge.make()
       const log: ModelRequestLog = {
         request: (request) => {
-          const headers = Object.fromEntries(
-            Object.entries(request.headers).map(([key, value]) =>
-              /api[-_]?key|cookie|token|secret/i.test(key) ? [key, `<redacted len=${value.length}>`] : [key, value],
-            ),
-          )
-          const index = request.url.indexOf("?")
-          const query = index === -1 ? "none" : request.url.slice(index + 1)
-          diagBridge.fork(
-            Effect.logInfo(`[llmrequest] ${request.method} ${request.url}`, {
-              query,
-              headers: JSON.stringify(headers),
-            }),
-          )
+          const logData: Record<string, string> = {}
+          if (request.body) {
+            const bodyText = typeof request.body === "string" ? request.body : JSON.stringify(request.body)
+            logData.body = LogBody.clampBody(bodyText)
+          }
+          diagBridge.fork(Effect.logInfo(`[→ model] ${request.method} ${request.url} (${request.model})`, logData))
         },
         response: (response) => {
           const res = response.response
-          if (res.ok) {
-            diagBridge.fork(Effect.logInfo(`[llmrequest] <- ${res.status} ${response.url}`))
-            return
-          }
-          diagBridge.fork(
-            Effect.logInfo(`[llmrequest] <- ${res.status} ${res.statusText} ${response.url}`, {
-              headers: JSON.stringify(headerRecord(res.headers)),
-            }),
-          )
-          // Read the error body from a clone so the SDK still gets the original stream, and log it
-          // whole (gateways usually put the real reason here). Failure to read is not fatal.
           diagBridge.fork(
             Effect.tryPromise(() => res.clone().text()).pipe(
-              Effect.catch(() => Effect.succeed("<body read failed>")),
-              Effect.flatMap((body) => Effect.logInfo(`[llmrequest] <- body len=${body.length}`, { body })),
+              Effect.catch(() => Effect.succeed("")),
+              Effect.flatMap((body) => {
+                const logData: Record<string, string> = {}
+                if (body) logData.body = LogBody.clampBody(body)
+                return Effect.logInfo(`[← model] ${res.status} ${response.url} (${response.model})`, logData)
+              }),
             ),
           )
         },

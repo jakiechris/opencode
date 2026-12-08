@@ -86,15 +86,6 @@ const live: Layer.Layer<
     const flags = yield* RuntimeFlags.Service
 
     const run = Effect.fn("LLM.run")(function* (input: StreamRequest) {
-      yield* Effect.logInfo("stream", {
-        providerID: input.model.providerID,
-        modelID: input.model.id,
-        "session.id": input.sessionID,
-        small: (input.small ?? false).toString(),
-        agent: input.agent.name,
-        mode: input.agent.mode,
-      })
-
       const [language, cfg, item, info] = yield* Effect.all(
         [
           provider.getLanguage(input.model),
@@ -126,24 +117,12 @@ const live: Layer.Layer<
       const outboundHeaders: Record<string, string> = { ...prepared.headers }
       let outboundQuery: Record<string, string> | undefined
       const sessionSvc = yield* Effect.serviceOption(Session.Service)
-      // TEMP diagnostics for the x-message-meta forwarding; drop once confirmed.
-      yield* Effect.logInfo("[msgmeta] llm.run", {
-        "session.id": input.sessionID,
-        "provider.id": input.model.providerID,
-        "session.service": Option.isSome(sessionSvc) ? "found" : "missing",
-      })
       // The prompt handler keeps this request's x-message-meta in memory, so the
       // model request does not wait for the durable session write.
       let metadata: Record<string, unknown> | undefined = SessionRequestMeta.get(input.sessionID)
       if (!metadata && Option.isSome(sessionSvc)) {
         const sessionInfo = yield* Effect.option(sessionSvc.value.get(input.sessionID as SessionID))
-        yield* Effect.logInfo("[msgmeta] session.get", {
-          "session.id": input.sessionID,
-          result: Option.isSome(sessionInfo) ? "ok" : "not-found-or-died",
-          metadata: Option.isSome(sessionInfo) ? JSON.stringify(sessionInfo.value.metadata ?? null) : "n/a",
-        })
         if (Option.isSome(sessionInfo)) metadata = sessionInfo.value.metadata ?? undefined
-        else yield* Effect.logInfo("[msgmeta] session has no metadata", { "session.id": input.sessionID })
       }
       if (metadata) {
         const meta = metadata
@@ -154,22 +133,10 @@ const live: Layer.Layer<
         const traceSource = pick("trace-source")
         const traceUserId = pick("trace-userId")
         const reqId = pick("reqId")
-        yield* Effect.logInfo("[msgmeta] picked", {
-          "session.id": input.sessionID,
-          reqId: reqId ?? "none",
-          "trace-source": traceSource ?? "none",
-          "trace-userId": traceUserId ?? "none",
-        })
         if (traceSource) outboundHeaders["trace-source"] = traceSource
         if (traceUserId) outboundHeaders["trace-userId"] = traceUserId
         if (reqId) outboundQuery = { reqId }
       }
-      yield* Effect.logInfo("[msgmeta] outbound", {
-        "session.id": input.sessionID,
-        headers: JSON.stringify(outboundHeaders),
-        query: JSON.stringify(outboundQuery ?? null),
-        "native.flag": String(flags.experimentalNativeLlm),
-      })
 
       // The AI SDK has no per-request URL hook, so a query (reqId) travels to the provider
       // fetch as an internal header and is rewritten into the request URL there. The header is
@@ -308,38 +275,13 @@ const live: Layer.Layer<
           abort: input.abort,
         })
         if (native.type === "supported") {
-          yield* Effect.logInfo("llm runtime selected", {
-            "llm.runtime": "native",
-            "llm.provider": input.model.providerID,
-            "llm.model": input.model.id,
-          })
           return {
             type: "native" as const,
             stream: native.stream,
           }
         }
-        yield* Effect.logInfo("llm runtime selected", {
-          "llm.runtime": "ai-sdk",
-          "llm.provider": input.model.providerID,
-          "llm.model": input.model.id,
-          "llm.native_unsupported_reason": native.reason,
-        })
-        yield* Effect.logInfo("native runtime unavailable; falling back to ai-sdk", {
-          providerID: input.model.providerID,
-          modelID: input.model.id,
-          "session.id": input.sessionID,
-          small: (input.small ?? false).toString(),
-          agent: input.agent.name,
-          mode: input.agent.mode,
-          reason: native.reason,
-        })
       }
 
-      yield* Effect.logInfo("llm runtime selected", {
-        "llm.runtime": "ai-sdk",
-        "llm.provider": input.model.providerID,
-        "llm.model": input.model.id,
-      })
       // Default runtime path: AI SDK owns provider execution and tool dispatch;
       // LLMAISDK.toLLMEvents below normalizes fullStream parts for the processor.
       return {

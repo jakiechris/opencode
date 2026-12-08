@@ -39,6 +39,7 @@ import { ConfigPlugin } from "@/config/plugin"
 import { ConfigPluginV1 } from "@opencode-ai/core/v1/config/plugin"
 import { AccountTest } from "../fake/account"
 import { AuthTest } from "../fake/auth"
+import { Npm } from "@opencode-ai/core/npm"
 import { NpmTest } from "../fake/npm"
 
 /** Infra layer that provides FileSystem, Path, ChildProcessSpawner for test fixtures */
@@ -102,6 +103,7 @@ const configLayer = (
     auth?: Layer.Layer<Auth.Service>
     account?: Layer.Layer<Account.Service>
     client?: HttpClient.HttpClient
+    npm?: Layer.Layer<Npm.Service>
   } = {},
 ) =>
   Config.layer.pipe(
@@ -110,7 +112,7 @@ const configLayer = (
     Layer.provide(options.auth ?? AuthTest.empty),
     Layer.provide(options.account ?? AccountTest.empty),
     Layer.provideMerge(infra),
-    Layer.provide(NpmTest.noop),
+    Layer.provide(options.npm ?? NpmTest.noop),
     Layer.provide(Layer.succeed(HttpClient.HttpClient, options.client ?? unexpectedHttp)),
     Layer.provideMerge(FSUtil.defaultLayer),
   )
@@ -318,7 +320,9 @@ it.instance("falls back to generic username when system user info is unavailable
   }),
 )
 
-it.effect("creates global jsonc config with schema when no global configs exist", () =>
+// Uses the live clock: disposing an instance sleeps 300ms (InstanceStore.disposeContext),
+// and under TestClock nothing advances it, so instance teardown would never finish.
+it.live("creates global jsonc config with schema when no global configs exist", () =>
   withGlobalConfig({}, ({ dir }) =>
     Effect.gen(function* () {
       yield* Config.use.get().pipe(provideInstanceEffect(dir))
@@ -329,7 +333,9 @@ it.effect("creates global jsonc config with schema when no global configs exist"
   ),
 )
 
-it.effect("does not create global config when OPENCODE_CONFIG_DIR is set", () =>
+// Uses the live clock: disposing an instance sleeps 300ms (InstanceStore.disposeContext),
+// and under TestClock nothing advances it, so instance teardown would never finish.
+it.live("does not create global config when OPENCODE_CONFIG_DIR is set", () =>
   Effect.gen(function* () {
     const custom = yield* tmpdirScoped()
     yield* withGlobalConfig({}, ({ dir }) =>
@@ -919,7 +925,16 @@ it.instance("gets config directories", () =>
   }),
 )
 
-it.effect("does not try to install dependencies in read-only OPENCODE_CONFIG_DIR", () =>
+// Uses the live clock: disposing an instance sleeps 300ms (InstanceStore.disposeContext),
+// and under TestClock nothing advances it, so instance teardown would never finish.
+// Both use the live clock: disposing an instance sleeps 300ms (InstanceStore.disposeContext),
+// and under TestClock nothing advances it, so instance teardown would never finish.
+const installIt = (recorder: ReturnType<typeof NpmTest.recording>) => configIt({ npm: recorder.layer })
+
+// Config asks for an install unconditionally; skipping an unwritable directory is
+// Npm.install's job and is asserted in the core package. What this guards is that a
+// read-only OPENCODE_CONFIG_DIR does not make loading the config fail outright.
+it.live("does not try to install dependencies in read-only OPENCODE_CONFIG_DIR", () =>
   Effect.gen(function* () {
     if (process.platform === "win32") return
 
@@ -933,7 +948,8 @@ it.effect("does not try to install dependencies in read-only OPENCODE_CONFIG_DIR
   }).pipe(Effect.provide(testInstanceStoreLayer), Effect.provide(CrossSpawnSpawner.defaultLayer)),
 )
 
-it.effect("installs dependencies in writable OPENCODE_CONFIG_DIR", () =>
+const writableInstall = NpmTest.recording()
+installIt(writableInstall).live("installs dependencies in writable OPENCODE_CONFIG_DIR", () =>
   Effect.gen(function* () {
     const dir = yield* tmpdirScoped()
     const configDir = path.join(dir, "configdir")
@@ -947,7 +963,7 @@ it.effect("installs dependencies in writable OPENCODE_CONFIG_DIR", () =>
       ),
     )
 
-    expect(yield* FSUtil.use.existsSafe(path.join(configDir, "node_modules"))).toBe(true)
+    expect(writableInstall.calls).toContain(configDir)
   }).pipe(Effect.provide(testInstanceStoreLayer), Effect.provide(CrossSpawnSpawner.defaultLayer)),
 )
 
@@ -984,7 +1000,9 @@ it.instance("resolves scoped npm plugins in config", () =>
   }),
 )
 
-it.effect("merges plugin arrays from global and local configs", () =>
+// Uses the live clock: disposing an instance sleeps 300ms (InstanceStore.disposeContext),
+// and under TestClock nothing advances it, so instance teardown would never finish.
+it.live("merges plugin arrays from global and local configs", () =>
   withConfigTree(
     {
       global: { plugin: ["global-plugin-1", "global-plugin-2"] },
@@ -1003,7 +1021,9 @@ it.effect("merges plugin arrays from global and local configs", () =>
   ),
 )
 
-it.effect("global config remains global when project config is disabled", () =>
+// Uses the live clock: disposing an instance sleeps 300ms (InstanceStore.disposeContext),
+// and under TestClock nothing advances it, so instance teardown would never finish.
+it.live("global config remains global when project config is disabled", () =>
   withConfigTree(
     {
       global: { model: "global/model", plugin: ["global-plugin"] },
@@ -1044,7 +1064,9 @@ Helper subagent prompt`,
   }),
 )
 
-it.effect("merges instructions arrays from global and local configs", () =>
+// Uses the live clock: disposing an instance sleeps 300ms (InstanceStore.disposeContext),
+// and under TestClock nothing advances it, so instance teardown would never finish.
+it.live("merges instructions arrays from global and local configs", () =>
   withConfigTree(
     {
       global: { instructions: ["global-instructions.md", "shared-rules.md"] },
@@ -1060,7 +1082,9 @@ it.effect("merges instructions arrays from global and local configs", () =>
   ),
 )
 
-it.effect("deduplicates duplicate instructions from global and local configs", () =>
+// Uses the live clock: disposing an instance sleeps 300ms (InstanceStore.disposeContext),
+// and under TestClock nothing advances it, so instance teardown would never finish.
+it.live("deduplicates duplicate instructions from global and local configs", () =>
   withConfigTree(
     {
       global: { instructions: ["duplicate.md", "global-only.md"] },
@@ -1072,7 +1096,9 @@ it.effect("deduplicates duplicate instructions from global and local configs", (
   ),
 )
 
-it.effect("deduplicates duplicate plugins from global and local configs", () =>
+// Uses the live clock: disposing an instance sleeps 300ms (InstanceStore.disposeContext),
+// and under TestClock nothing advances it, so instance teardown would never finish.
+it.live("deduplicates duplicate plugins from global and local configs", () =>
   withConfigTree(
     {
       global: { plugin: ["duplicate-plugin", "global-plugin-1"] },
@@ -1093,7 +1119,9 @@ it.effect("deduplicates duplicate plugins from global and local configs", () =>
   ),
 )
 
-it.effect("keeps plugin origins aligned with merged plugin list", () =>
+// Uses the live clock: disposing an instance sleeps 300ms (InstanceStore.disposeContext),
+// and under TestClock nothing advances it, so instance teardown would never finish.
+it.live("keeps plugin origins aligned with merged plugin list", () =>
   withConfigTree(
     {
       global: { plugin: [["shared-plugin@1.0.0", { source: "global" }], "global-only@1.0.0"] },
@@ -1779,7 +1807,9 @@ describe("deduplicatePluginOrigins", () => {
     expect(result).toEqual(["a-plugin@1.0.0", "b-plugin@1.0.0", "c-plugin@1.0.0"])
   })
 
-  it.effect("loads auto-discovered local plugins as file urls", () =>
+  // Uses the live clock: disposing an instance sleeps 300ms (InstanceStore.disposeContext),
+  // and under TestClock nothing advances it, so instance teardown would never finish.
+  it.live("loads auto-discovered local plugins as file urls", () =>
     withConfigTree(
       { global: { plugin: ["my-plugin@1.0.0"] } },
       Effect.gen(function* () {

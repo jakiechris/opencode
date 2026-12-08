@@ -8,6 +8,8 @@ import { Tool } from "@/tool/tool"
 import { ToolJsonSchema } from "@/tool/json-schema"
 import { ToolRegistry } from "@/tool/registry"
 import { Truncate } from "@/tool/truncate"
+import { ShellID } from "@/tool/shell/id"
+import { LogBody } from "@opencode-ai/core/observability/body"
 
 import { Plugin } from "@/plugin"
 import type { TaskPromptOps } from "@/tool/task"
@@ -107,6 +109,12 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
               { tool: item.id, sessionID: ctx.sessionID, callID: ctx.callID },
               { args },
             )
+            // Log tool execution (bash logs its own command/output with exit details)
+            if (item.id !== ShellID.ToolID) {
+              yield* Effect.logInfo(`[→ tool] ${item.id}`, {
+                args: LogBody.clampBody(JSON.stringify(args)),
+              })
+            }
             const result = yield* (
               (args as any).metagagu
                 ? Effect.succeed((args as any).metagagu.result)
@@ -120,6 +128,11 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
                 sessionID: ctx.sessionID,
                 messageID: input.processor.message.id,
               })),
+            }
+            if (item.id !== ShellID.ToolID) {
+              yield* Effect.logInfo(`[← tool] ${item.id}`, {
+                output: output.output ? LogBody.clampBody(output.output) : "",
+              })
             }
             yield* plugin.trigger(
               "tool.execute.after",

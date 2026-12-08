@@ -21,6 +21,7 @@ import { ChildProcess } from "effect/unstable/process"
 import { ChildProcessSpawner } from "effect/unstable/process/ChildProcessSpawner"
 import { ShellPrompt, type Parameters } from "./shell/prompt"
 import { BashArity } from "@/permission/arity"
+import { LogBody } from "@opencode-ai/core/observability/body"
 
 export { Parameters } from "./shell/prompt"
 
@@ -484,6 +485,11 @@ export const ShellTool = Tool.define(
         },
       })
 
+      yield* Effect.logInfo("[→ tool] bash", {
+        command: LogBody.clampBody(input.command),
+        cwd: input.cwd,
+      })
+
       const code: number | null = yield* Effect.scoped(
         Effect.gen(function* () {
           yield* Effect.addFinalizer(closeSink)
@@ -588,6 +594,14 @@ export const ShellTool = Tool.define(
       if (meta.length > 0) {
         output += "\n\n<shell_metadata>\n" + meta.join("\n") + "\n</shell_metadata>"
       }
+
+      yield* Effect.logInfo("[← tool] bash", {
+        command: LogBody.clampBody(input.command),
+        exit: code,
+        truncated: cut,
+        output: LogBody.clampBody(raw),
+      })
+
       return {
         title: input.command,
         metadata: {

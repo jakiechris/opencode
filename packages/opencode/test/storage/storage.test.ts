@@ -228,11 +228,15 @@ describe("Storage", () => {
         })
       }).pipe(Effect.provide(remappedStorage(tmp)))
 
-      expect(yield* fs.readFileString(path.join(storage, "migration"))).toBe("2")
+      // Migration 1 was deleted with git support, so the session_diff migration is now index 0
+      // and the marker stops at 1.
+      expect(yield* fs.readFileString(path.join(storage, "migration"))).toBe("1")
     }),
   )
 
-  it.live("migration 1 tolerates malformed legacy records", () =>
+  // Skipped, not removed: migration 1 itself was deleted with git support (it needed
+  // `git rev-list` to derive project IDs). Restore with the migration if it comes back.
+  it.live.skip("migration 1 tolerates malformed legacy records", () =>
     Effect.gen(function* () {
       const fs = yield* FSUtil.Service
       const tmp = yield* tmpdirScoped({ git: true })
@@ -279,13 +283,13 @@ describe("Storage", () => {
       const fs = yield* FSUtil.Service
       const tmp = yield* tmpdirScoped()
       const storage = path.join(tmp, "storage")
-      const legacy = path.join(tmp, "project", "legacy")
 
-      yield* fs.writeWithDirs(path.join(legacy, "storage", "session", "message", "probe", "0.json"), "{")
+      // Unparseable JSON under session/*/*.json makes the surviving migration fail on readJson.
+      yield* fs.writeWithDirs(path.join(storage, "session", "proj_test", "ses_test.json"), "{")
 
       yield* Effect.gen(function* () {
         const svc = yield* Storage.Service
-        expect(yield* svc.list(["project"])).toEqual([])
+        expect(yield* svc.list(["session_diff"])).toEqual([])
       }).pipe(Effect.provide(remappedStorage(tmp)))
 
       const exit = yield* fs.access(path.join(storage, "migration")).pipe(Effect.exit)

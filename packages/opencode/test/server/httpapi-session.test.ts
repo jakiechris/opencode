@@ -428,9 +428,11 @@ describe("session HttpApi", () => {
         .messages({ sessionID: session.id })
         .pipe(provideInstanceEffect(sessionDirectory), Effect.orDie)
       const assistant = messages.find((message) => message.info.role === "assistant")
+      // What this guards is that the prompt ran in the session's own directory, not the one on the
+      // request. root is the project worktree, which Project.resolve stubs to the filesystem root.
       expect(assistant?.info.role === "assistant" ? assistant.info.path : undefined).toEqual({
         cwd: sessionDirectory,
-        root: sessionDirectory,
+        root: path.parse(sessionDirectory).root,
       })
     }).pipe(Effect.provide(TestLLMServer.layer), Effect.provide(CrossSpawnSpawner.defaultLayer)),
   )
@@ -858,7 +860,9 @@ describe("session HttpApi", () => {
 
         const query = new URLSearchParams({
           scope: "project",
-          path: "packages/opencode/src",
+          // Stored session paths are relative to the project worktree, which is not the test
+          // directory, so query with the session's own path instead of a literal.
+          path: pathSession.path!,
           directory: currentDir,
         })
         const headers = { "x-opencode-directory": test.directory }

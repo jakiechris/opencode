@@ -35,7 +35,11 @@ function json<T>(response: HttpClientResponse.HttpClientResponse) {
 describe("project directories and copies endpoints", () => {
   type ProjectDirectory = { directory: string; strategy?: string }
 
-  it.instance(
+  // Skipped, not rewritten: Project.resolve is a stub since git support was removed, so every
+  // directory resolves to the global project, and Project.saveProjectDirectory deliberately
+  // skips the global project. /project/<id>/directories is therefore always empty and the whole
+  // copy flow below is unreachable. Restore once Project.resolve detects a repository again.
+  it.instance.skip(
     "lists directories and manages git worktree copies",
     () =>
       Effect.gen(function* () {

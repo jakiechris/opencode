@@ -56,10 +56,8 @@ describe("file HttpApi", () => {
     await using tmp = await tmpdir({ git: true })
     await Bun.write(path.join(tmp.path, "hello.txt"), "needle")
 
-    const [text, symbols] = await Promise.all([
-      request(FilePaths.findText, tmp.path, { pattern: "needle" }),
-      request(FilePaths.findSymbol, tmp.path, { query: "hello" }),
-    ])
+    // Symbol search went away with LSP (commit 06d3857658), so only text and file search remain.
+    const text = await request(FilePaths.findText, tmp.path, { pattern: "needle" })
     const files = await Effect.runPromise(
       pollWithTimeout(
         Effect.promise(async () => {
@@ -77,7 +75,5 @@ describe("file HttpApi", () => {
     expect(files.response.status).toBe(200)
     expect(files.body).toContain("hello.txt")
 
-    expect(symbols.status).toBe(200)
-    expect(await symbols.json()).toEqual([])
   })
 })

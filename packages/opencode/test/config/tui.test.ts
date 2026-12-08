@@ -305,6 +305,9 @@ it.instance("skips migration when tui.json already exists", () =>
 it.instance("continues loading tui config when legacy source cannot be stripped", () =>
   withCleanState(
     Effect.gen(function* () {
+      // chmod cannot make a file unwritable for uid 0, so the strip would succeed and the
+      // premise of this case would not hold. Skip rather than assert the opposite behavior.
+      if (process.getuid?.() === 0) return
       const fs = yield* FSUtil.Service
       const test = yield* TestInstance
       const source = path.join(test.directory, "opencode.json")

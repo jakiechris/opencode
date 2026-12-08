@@ -15,7 +15,7 @@ import { InstanceRef, WorkspaceRef } from "../../src/effect/instance-ref"
 import { InstanceLayer } from "../../src/project/instance-layer"
 import { Project } from "../../src/project/project"
 import { Session } from "../../src/session/session"
-import { disposeMiddleware, markInstanceForDisposal } from "../../src/server/routes/instance/httpapi/lifecycle"
+import { markInstanceForDisposal } from "../../src/server/routes/instance/httpapi/lifecycle"
 import {
   InstanceContextMiddleware,
   instanceContextLayer,
@@ -148,10 +148,10 @@ const waitDisposedEvent = waitGlobalBusEvent({
   predicate: (event) => event.payload.type === "server.instance.disposed",
 }).pipe(Effect.map((event) => ({ directory: event.directory, workspace: event.workspace })))
 
+// Disposal no longer needs a middleware: markInstanceForDisposal appends a pre-response
+// handler, so the dispose probe serves the same routes as every other case here.
 const serveDisposeProbe = () =>
-  HttpRouter.serve(probeRoutes, { middleware: disposeMiddleware, disableListenLog: true, disableLogger: true }).pipe(
-    Layer.build,
-  )
+  HttpRouter.serve(probeRoutes, { disableListenLog: true, disableLogger: true }).pipe(Layer.build)
 
 describe("HttpApi instance context middleware", () => {
   it.live("provides instance context from the routed directory", () =>

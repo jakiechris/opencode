@@ -1,4 +1,5 @@
 import { describe, expect } from "bun:test"
+import path from "path"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { Deferred, Effect, Fiber, Layer } from "effect"
 import { InstanceRef } from "../../src/effect/instance-ref"
@@ -43,7 +44,9 @@ describe("InstanceStore", () => {
       const ctx = yield* store.load({ directory: dir })
 
       expect(ctx.directory).toBe(dir)
-      expect(ctx.worktree).toBe(dir)
+      // Project.resolve is a stub since git support was removed: every directory resolves to
+      // the global project, whose worktree is the filesystem root.
+      expect(ctx.worktree).toBe(path.parse(dir).root)
     }),
   )
 

@@ -70,7 +70,6 @@ export const layer = Layer.effect(
     const w = watcher()
     if (!w) return Service.of({})
 
-    yield* Effect.logInfo("watcher backend", { directory: location.directory, platform: process.platform, backend })
     const events = yield* EventV2.Service
     const fs = yield* FSUtil.Service
     const context = yield* Effect.context()

@@ -48,7 +48,8 @@ describe("plugin.openai.ws", () => {
         url: server.wsUrl,
         headers: {},
       }),
-    ).rejects.toThrow("Expected 101 status code")
+      // ws reports the refused upgrade by status now, not as "Expected 101 status code".
+    ).rejects.toThrow("Unexpected server response: 401")
   })
 
   test("enforces websocket send idle timeout", async () => {

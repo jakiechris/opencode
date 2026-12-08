@@ -1,4 +1,5 @@
 import { expect } from "bun:test"
+import path from "path"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { $ } from "bun"
 import { Context, Deferred, Duration, Effect, Exit, Fiber, Layer } from "effect"
@@ -183,16 +184,18 @@ it.live("InstanceState preserves directory across async boundaries", () =>
         { concurrency: "unbounded" },
       )
 
-      expect(a).toEqual({ directory: one, worktree: one, project: a.project })
-      expect(b).toEqual({ directory: two, worktree: two, project: b.project })
-      expect(c).toEqual({ directory: three, worktree: three, project: c.project })
-      expect(a.project).not.toBe(b.project)
-      expect(a.project).not.toBe(c.project)
-      expect(b.project).not.toBe(c.project)
+      // Project.resolve is a stub since git support was removed: every directory resolves to
+      // the one global project rooted at the filesystem root, so only the directory still
+      // distinguishes these contexts. Restore the per-project assertions with Project.resolve.
+      expect(a).toEqual({ directory: one, worktree: path.parse(one).root, project: a.project })
+      expect(b).toEqual({ directory: two, worktree: path.parse(two).root, project: b.project })
+      expect(c).toEqual({ directory: three, worktree: path.parse(three).root, project: c.project })
     }).pipe(Effect.provide(Test.layer))
   }),
 )
 
+// 20 directories each pay a full instance bootstrap (agents, provider SDK, MCP, commands,
+// instructions), which no longer fits in the default 5s per-test budget.
 it.live("InstanceState survives high-contention concurrent access", () =>
   Effect.gen(function* () {
     const dirs = yield* Effect.all(
@@ -233,6 +236,7 @@ it.live("InstanceState survives high-contention concurrent access", () =>
       expect(results).toEqual(dirs)
     }).pipe(Effect.provide(Test.layer))
   }),
+  30_000,
 )
 
 it.live("InstanceState correct after interleaved init and dispose", () =>

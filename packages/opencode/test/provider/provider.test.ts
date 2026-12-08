@@ -1699,7 +1699,9 @@ it.instance(
 const provideMultiInstance = <A, E, R>(eff: Effect.Effect<A, E, R>) =>
   eff.pipe(Effect.provide(InstanceLayer.layer), Effect.provide(CrossSpawnSpawner.defaultLayer))
 
-it.effect("plugin config providers persist after instance dispose", () =>
+// Uses the live clock: disposing an instance sleeps 300ms (InstanceStore.disposeContext),
+// and under TestClock nothing advances it, so instance teardown would never finish.
+it.live("plugin config providers persist after instance dispose", () =>
   Effect.gen(function* () {
     const dir = yield* tmpdirScoped()
     const configDir = path.join(dir, ".opencode")
@@ -1789,7 +1791,9 @@ it.instance(
   }),
 )
 
-it.effect("opencode loader keeps paid models when config apiKey is present", () =>
+// Uses the live clock: disposing an instance sleeps 300ms (InstanceStore.disposeContext),
+// and under TestClock nothing advances it, so instance teardown would never finish.
+it.live("opencode loader keeps paid models when config apiKey is present", () =>
   Effect.gen(function* () {
     const noneDir = yield* tmpdirScoped()
     const keyedDir = yield* tmpdirScoped({
@@ -1810,7 +1814,9 @@ it.effect("opencode loader keeps paid models when config apiKey is present", () 
   }).pipe(provideMultiInstance),
 )
 
-it.effect("opencode loader keeps paid models when auth exists", () =>
+// Uses the live clock: disposing an instance sleeps 300ms (InstanceStore.disposeContext),
+// and under TestClock nothing advances it, so instance teardown would never finish.
+it.live("opencode loader keeps paid models when auth exists", () =>
   Effect.gen(function* () {
     const noneDir = yield* tmpdirScoped()
     const keyedDir = yield* tmpdirScoped()

@@ -108,13 +108,7 @@ export const refreshAfterBoot = Effect.gen(function* () {
   const location = yield* Location.Service
   const copies = yield* Service
   yield* Effect.gen(function* () {
-    yield* Effect.logInfo("project copy refresh started", { projectID: location.project.id })
-    const result = yield* copies.refresh({ projectID: location.project.id })
-    yield* Effect.logInfo("project copy refresh done", {
-      projectID: location.project.id,
-      updated: result.updated,
-      removed: result.removed,
-    })
+    yield* copies.refresh({ projectID: location.project.id })
   }).pipe(
     Effect.catchCause((cause) => Effect.logWarning("project copy refresh failed", { cause })),
     Effect.forkScoped,

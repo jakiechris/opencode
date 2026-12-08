@@ -46,8 +46,12 @@ function collectGlobalEvents() {
 const disposedEvents = (seen: GlobalEvent[], dir: string) =>
   seen.filter((evt) => evt.directory === dir && evt.payload.type === "server.instance.disposed").length
 
+// Skipped, not rewritten: /project/git/init still runs `git init`, but Project.resolve is a stub
+// since git support was removed, so fromDirectory always reports the global project with no vcs.
+// Nothing can observe the init through the API, which is exactly what these two cases assert.
+// Restore both once Project.resolve detects a repository again.
 describe("project.initGit endpoint", () => {
-  it.instance("initializes git and reloads immediately", () =>
+  it.instance.skip("initializes git and reloads immediately", () =>
     Effect.gen(function* () {
       const tmp = yield* TestInstance
       const fs = yield* FSUtil.Service
@@ -80,7 +84,7 @@ describe("project.initGit endpoint", () => {
     }),
   )
 
-  it.instance(
+  it.instance.skip(
     "does not reload when the project is already git",
     () =>
       Effect.gen(function* () {

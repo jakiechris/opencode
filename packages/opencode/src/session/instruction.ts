@@ -154,7 +154,6 @@ export const layer: Layer.Layer<
         }
       }
 
-      yield* Effect.logInfo("[Instruction] systemPaths result", { paths: [...paths] })
       return paths
     })
 

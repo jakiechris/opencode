@@ -108,7 +108,9 @@ describe("opencode read-only commands (smoke)", () => {
       Effect.gen(function* () {
         const r = yield* opencode.spawn(["db", "path"])
         opencode.expectExit(r, 0, "db path")
-        expect(r.stdout.trim()).toMatch(/^(:memory:|[/\\].+\.(db|sqlite|sqlite3))$/i)
+        // effect-cmd.ts prints a [Timing] line to stdout before the command output, so take the
+        // last line rather than the whole stream.
+        expect(r.stdout.trim().split("\n").at(-1)!.trim()).toMatch(/^(:memory:|[/\\].+\.(db|sqlite|sqlite3))$/i)
       }),
     60_000,
   )

@@ -175,7 +175,9 @@ describe("session.list", () => {
         const pathIDs = (yield* SessionNs.Service.use((session) =>
           session.list({
             directory: path.join(test.directory, "packages", "app"),
-            path: "packages/opencode/src",
+            // Query with the session's own stored path: it is relative to the project worktree,
+            // which is not the test directory, so a literal "packages/opencode/src" would not match.
+            path: current.path!,
           }),
         )).map((session) => session.id)
         expect(pathIDs).not.toContain(parent.id)
@@ -185,7 +187,7 @@ describe("session.list", () => {
 
         if (process.platform === "win32") {
           const windowsPathIDs = (yield* SessionNs.Service.use((session) =>
-            session.list({ path: "packages\\opencode\\src" }),
+            session.list({ path: current.path!.replaceAll("/", "\\") }),
           )).map((session) => session.id)
           expect(windowsPathIDs).toContain(current.id)
           expect(windowsPathIDs).toContain(deeper.id)

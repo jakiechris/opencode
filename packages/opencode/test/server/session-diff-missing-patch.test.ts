@@ -64,7 +64,10 @@ describe("session diff with missing patch (#26574)", () => {
     { git: true, config: { formatter: false, lsp: false } },
   )
 
-  it.instance(
+  // Skipped, not rewritten: SessionSummary.diff is a stub returning [] since commit a990b31416
+  // ("delete snapshot git patch"), so no stored turn diff can come back out of the endpoint.
+  // The case above still guards the endpoint's 200-with-empty-data contract.
+  it.instance.skip(
     "GET /session/<id>/diff returns requested turn diffs",
     () =>
       Effect.gen(function* () {

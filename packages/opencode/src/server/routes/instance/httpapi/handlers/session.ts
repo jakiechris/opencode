@@ -352,8 +352,6 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     const messageMeta = Effect.fn("SessionHttpApi.messageMeta")(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest
       const raw = request.headers["x-message-meta"]
-      // TEMP diagnostics for the x-message-meta forwarding; drop once confirmed.
-      yield* Effect.logInfo("[msgmeta] inbound header", { raw: typeof raw === "string" ? raw : "absent" })
       if (typeof raw !== "string") return undefined
       const parsed = yield* tryParseJson(raw)
       if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
@@ -370,7 +368,6 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       const merged = { ...current, ...meta }
       // Keep the value in process for this request so LLM.run does not need a
       // session row round trip; persist it in the background.
-      yield* Effect.logInfo("[msgmeta] write", { "session.id": sessionID, metadata: JSON.stringify(merged) })
       SessionRequestMeta.set(sessionID, merged)
       yield* session.setMetadata({ sessionID, metadata: merged }).pipe(Effect.forkDetach)
     })

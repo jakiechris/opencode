@@ -263,7 +263,8 @@ const loadSkills = Effect.fnUntraced(function* (
     discard: true,
   })
 
-  yield* Effect.logInfo("init", { count: Object.keys(state.skills).length })
+  const skillNames = Object.keys(state.skills).sort()
+  yield* Effect.logInfo("init", { count: skillNames.length, names: skillNames.join(", ") })
 })
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Skill") {}

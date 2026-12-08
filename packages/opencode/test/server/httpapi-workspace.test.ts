@@ -193,11 +193,9 @@ describe("workspace HttpApi", () => {
       ])
 
       expect(adapters.status).toBe(200)
-      expect(yield* adapters.json).toContainEqual({
-        type: "worktree",
-        name: "Worktree",
-        description: "Create a git worktree",
-      })
+      // The builtin worktree adapter went away with git support, so the BUILTIN table in
+      // src/control-plane/adapters/index.ts is empty and only plugin-registered adapters show up.
+      expect(yield* adapters.json).toEqual([])
 
       expect(workspaces.status).toBe(200)
       expect(yield* workspaces.json).toEqual([])
@@ -306,7 +304,9 @@ describe("workspace HttpApi", () => {
     }),
   )
 
-  it.live("creates a real git worktree workspace via the builtin adapter", () =>
+  // Skipped, not rewritten: there is no builtin worktree adapter left to exercise. Restore this
+  // once a git-backed adapter is registered in BUILTIN again.
+  it.live.skip("creates a real git worktree workspace via the builtin adapter", () =>
     Effect.gen(function* () {
       Flag.OPENCODE_EXPERIMENTAL_WORKSPACES = true
       const dir = yield* tmpdirScoped({ git: true })
