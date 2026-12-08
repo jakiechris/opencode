@@ -84,17 +84,18 @@ export function buildLayer<A, E>(node: Node<A, E>, options?: { readonly replacem
 
   const visit = (input: AnyNode): RuntimeLayer => {
     const node = replacements.get(input) ?? input
-    const cached = cache.get(node)
-    if (cached) return cached
+    // The cycle check has to precede the cache lookup: a node is cached only once it is
+    // fully built, so a node reached again while still on the stack is a cycle, not a hit.
     if (visiting.has(node)) {
       const start = stack.indexOf(node)
       const cycle = [...stack.slice(start), node].map((item) => `${item.kind}#${ids.get(item)}`).join(" -> ")
       throw new Error(`Cycle detected in app graph: ${cycle}`)
     }
+    const cached = cache.get(node)
+    if (cached) return cached
     if (!ids.has(node)) ids.set(node, ids.size + 1)
     visiting.add(node)
     stack.push(node)
-    cache.set(node, Layer.empty)
     try {
       const dependencies = node.dependencies.map(visit)
       const nonEmpty = dependencies as [RuntimeLayer, ...RuntimeLayer[]]

@@ -58,7 +58,6 @@ import { eq } from "drizzle-orm"
 import { SessionTable } from "@opencode-ai/core/session/sql"
 import { SessionReminders } from "./reminders"
 import { SessionTools } from "./tools"
-import { LLMEvent } from "@opencode-ai/llm"
 
 // @ts-ignore
 globalThis.AI_SDK_LOG_WARNINGS = false
@@ -138,7 +137,6 @@ export const layer = Layer.effect(
     const revert = yield* SessionRevert.Service
     const summary = yield* SessionSummary.Service
     const sys = yield* SystemPrompt.Service
-    const llm = yield* LLM.Service
     const events = yield* EventV2Bridge.Service
     const flags = yield* RuntimeFlags.Service
     const database = yield* Database.Service
@@ -169,17 +167,24 @@ export const layer = Layer.effect(
           if (seen.has(name)) return
           seen.add(name)
 
-          const filepath = name.startsWith("~/")
-            ? path.join(os.homedir(), name.slice(2))
-            : path.resolve(ctx.worktree, name)
+          // A relative mention is resolved against the session directory first and
+          // the worktree second: without version control the worktree collapses to
+          // the filesystem root, where nothing a user types would ever be found.
+          const candidates = name.startsWith("~/")
+            ? [path.join(os.homedir(), name.slice(2))]
+            : [...new Set([path.resolve(ctx.directory, name), path.resolve(ctx.worktree, name)])]
 
-          const info = yield* fsys.stat(filepath).pipe(Effect.option)
-          if (Option.isNone(info)) {
+          const stats = yield* Effect.forEach(candidates, (candidate) => fsys.stat(candidate).pipe(Effect.option), {
+            concurrency: "unbounded",
+          })
+          const hit = stats.findIndex(Option.isSome)
+          if (hit === -1) {
             const found = yield* agents.get(name)
             if (found) parts.push({ type: "agent", name: found.name })
             return
           }
-          const stat = info.value
+          const filepath = candidates[hit]!
+          const stat = Option.getOrThrow(stats[hit]!)
           parts.push({
             type: "file",
             url: pathToFileURL(filepath).href,
@@ -192,11 +197,12 @@ export const layer = Layer.effect(
       return parts
     })
 
+    // The session title is taken from the creation request. When the caller did
+    // not give one, it is derived from the first user message locally: a whole
+    // extra provider round trip just to name a session is pure latency.
     const title = Effect.fn("SessionPrompt.ensureTitle")(function* (input: {
       session: Session.Info
       history: SessionV1.WithParts[]
-      providerID: ProviderV2.ID
-      modelID: ModelV2.ID
     }) {
       if (input.session.parentID) return
       if (!Session.isDefaultTitle(input.session.title)) return
@@ -207,51 +213,22 @@ export const layer = Layer.effect(
       if (idx === -1) return
       if (input.history.filter(real).length !== 1) return
 
-      const context = input.history.slice(0, idx + 1)
-      const firstUser = context[idx]
+      const firstUser = input.history[idx]
       if (!firstUser || firstUser.info.role !== "user") return
-      const firstInfo = firstUser.info
 
-      const subtasks = firstUser.parts.filter((p): p is SessionV1.SubtaskPart => p.type === "subtask")
-      const onlySubtasks = subtasks.length > 0 && firstUser.parts.every((p) => p.type === "subtask")
+      const texts = firstUser.parts.flatMap((p) =>
+        p.type === "text" && !("synthetic" in p && p.synthetic) ? [p.text] : [],
+      )
+      const subtasks = firstUser.parts.flatMap((p) => (p.type === "subtask" ? [p.prompt] : []))
+      const line = (texts.length > 0 ? texts : subtasks)
+        .flatMap((item) => item.split("\n"))
+        .map((item) => item.trim())
+        .find((item) => item.length > 0)
+      if (!line) return
 
-      const ag = yield* agents.get("title")
-      if (!ag) return
-      const mdl = ag.model
-        ? yield* provider.getModel(ag.model.providerID, ag.model.modelID)
-        : ((yield* provider.getSmallModel(input.providerID)) ??
-          (yield* provider.getModel(input.providerID, input.modelID)))
-      const msgs = onlySubtasks
-        ? [{ role: "user" as const, content: subtasks.map((p) => p.prompt).join("\n") }]
-        : yield* MessageV2.toModelMessagesEffect(context, mdl)
-      const text = yield* llm
-        .stream({
-          agent: ag,
-          user: firstInfo,
-          system: [],
-          small: true,
-          tools: {},
-          model: mdl,
-          sessionID: input.session.id,
-          retries: 2,
-          messages: [{ role: "user", content: "Generate a title for this conversation:\n" }, ...msgs],
-        })
-        .pipe(
-          Stream.filter(LLMEvent.is.textDelta),
-          Stream.map((e) => e.text),
-          Stream.mkString,
-          Effect.orDie,
-        )
-      const cleaned = text
-        .replace(/<think>[\s\S]*?<\/think>\s*/g, "")
-        .split("\n")
-        .map((line) => line.trim())
-        .find((line) => line.length > 0)
-      if (!cleaned) return
-      const t = cleaned.length > 100 ? cleaned.substring(0, 97) + "..." : cleaned
       yield* sessions
-        .setTitle({ sessionID: input.session.id, title: t })
-        .pipe(Effect.catchCause((cause) => Effect.logError("failed to generate title", { error: Cause.squash(cause) })))
+        .setTitle({ sessionID: input.session.id, title: line.length > 100 ? line.slice(0, 97) + "..." : line })
+        .pipe(Effect.catchCause((cause) => Effect.logError("failed to set title", { error: Cause.squash(cause) })))
     })
 
     const handleSubtask = Effect.fn("SessionPrompt.handleSubtask")(function* (input: {
@@ -873,7 +850,7 @@ export const layer = Layer.effect(
                   const filePathURI = part.url.split("?")[0]
                   let start = parseInt(range.start)
                   let end = range.end ? parseInt(range.end) : undefined
-if (start === end) {
+                  if (start === end) {
                     offset = Math.max(start, 1)
                   }
                   if (end) limit = end - (offset - 1)
@@ -1227,13 +1204,7 @@ if (start === end) {
           }
 
           step++
-          if (step === 1)
-            yield* title({
-              session,
-              modelID: lastUser.model.modelID,
-              providerID: lastUser.model.providerID,
-              history: msgs,
-            }).pipe(Effect.ignore, Effect.forkIn(scope))
+          if (step === 1) yield* title({ session, history: msgs }).pipe(Effect.ignore, Effect.forkIn(scope))
 
           const model = yield* getModel(lastUser.model.providerID, lastUser.model.modelID, sessionID)
           const task = tasks.pop()
@@ -1354,10 +1325,10 @@ if (start === end) {
             // serializing the cold-turn cost.
             const [skills, env, instructions, mcpInstructions, modelMsgs] = yield* Effect.all(
               [
-                sys.skills(agent),
-                sys.environment(model),
-                instruction.system().pipe(Effect.orDie),
-                sys.mcp(agent, session.permission),
+                sys.skills(agent, session.promptProfile),
+                sys.environment(model, session.promptProfile),
+                instruction.system(session.promptProfile).pipe(Effect.orDie),
+                sys.mcp(agent, session.permission, session.promptProfile),
                 MessageV2.toModelMessagesEffect(msgs, model),
               ],
               { concurrency: "unbounded" },
@@ -1374,6 +1345,7 @@ if (start === end) {
               user: lastUser,
               agent,
               permission: session.permission,
+              promptProfile: session.promptProfile,
               sessionID,
               parentSessionID: session.parentID,
               system,
@@ -1449,9 +1421,7 @@ if (start === end) {
       // stay stuck busy/retry in /session/status. idle is idempotent, so this
       // only ever fires when ensureRunning actually forks THIS work (an already
       // running session awaits the existing run and never executes it here).
-      const work = runLoop(input.sessionID).pipe(
-        Effect.ensuring(status.set(input.sessionID, { type: "idle" })),
-      )
+      const work = runLoop(input.sessionID).pipe(Effect.ensuring(status.set(input.sessionID, { type: "idle" })))
       return yield* state.ensureRunning(input.sessionID, lastAssistant(input.sessionID), work)
     })
 

@@ -6,7 +6,6 @@ import { useSync } from "../../context/sync"
 import { useToast } from "../../ui/toast"
 import { errorMessage } from "../../util/error"
 import {
-  confirmWorkspaceFileChanges,
   openWorkspaceSelect,
   warpWorkspaceSession,
   type WorkspaceSelection,
@@ -66,8 +65,6 @@ export function usePromptWorkspace(sessionID?: string) {
       return
     }
     const sourceWorkspaceID = project.workspace.current()
-    const copyChanges = await confirmWorkspaceFileChanges({ dialog, sdk, sourceWorkspaceID })
-    if (copyChanges === undefined) return
     setSelection(selection)
     dialog.clear()
 
@@ -88,7 +85,7 @@ export function usePromptWorkspace(sessionID?: string) {
       sourceWorkspaceID,
       workspaceID: workspace.id,
       sessionID,
-      copyChanges,
+      copyChanges: false,
     })
     if (warped) showNotice(workspace.name)
   }

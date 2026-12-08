@@ -109,13 +109,6 @@ function stateApi(sync: ReturnType<typeof useSync>): TuiPluginApi["state"] {
     get path() {
       return sync.path
     },
-    get vcs() {
-      if (!sync.data.vcs) return
-      return {
-        branch: sync.data.vcs.branch,
-        default_branch: sync.data.vcs.default_branch,
-      }
-    },
     session: {
       count() {
         return sync.data.session.length
@@ -146,9 +139,6 @@ function stateApi(sync: ReturnType<typeof useSync>): TuiPluginApi["state"] {
     },
     part(messageID) {
       return sync.data.part[messageID] ?? []
-    },
-    lsp() {
-      return sync.data.lsp.map((item) => ({ id: item.id, root: item.root, status: item.status }))
     },
     mcp() {
       return Object.entries(sync.data.mcp)

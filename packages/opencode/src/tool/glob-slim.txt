@@ -1,0 +1,1 @@
+Find files, not directories, whose path matches a glob pattern. Returns up to 100 paths in modification-time order; a larger result keeps the first 100 and reports where the full list was saved.

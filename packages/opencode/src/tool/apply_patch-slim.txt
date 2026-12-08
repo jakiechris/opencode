@@ -1,0 +1,14 @@
+Edit files with a file-oriented diff. Each operation needs one of three headers: `*** Add File: <path>` (every following line is a `+` line), `*** Delete File: <path>` (nothing follows), or `*** Update File: <path>` (optionally followed by `*** Move to: <path>`).
+
+```
+*** Begin Patch
+*** Add File: hello.txt
++Hello world
+*** Update File: src/app.py
+*** Move to: src/main.py
+@@ def greet():
+-print("Hi")
++print("Hello, world!")
+*** Delete File: obsolete.txt
+*** End Patch
+```

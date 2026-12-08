@@ -4,6 +4,7 @@ import * as path from "path"
 import * as Tool from "./tool"
 import { FSUtil } from "@opencode-ai/core/fs-util"
 import DESCRIPTION from "./read.txt"
+import DESCRIPTION_SLIM from "./read-slim.txt"
 import { InstanceState } from "@/effect/instance-state"
 import { assertExternalDirectoryEffect } from "./external-directory"
 import { Instruction } from "../session/instruction"
@@ -289,7 +290,7 @@ export const ReadTool = Tool.define<
         }
       }
 
-      const loaded = yield* instruction.resolve(ctx.messages, filepath, ctx.messageID)
+      const loaded = yield* instruction.resolve(ctx.messages, filepath, ctx.messageID, ctx.promptProfile)
       const sample = yield* readSample(filepath, Number(stat.size), SAMPLE_BYTES)
 
       const mime = sniffAttachmentMime(sample, FSUtil.mimeType(filepath))
@@ -368,6 +369,10 @@ export const ReadTool = Tool.define<
 
     return {
       description: DESCRIPTION,
+      slim: {
+        description: DESCRIPTION_SLIM,
+        parameters: { filePath: "", offset: "", limit: "" },
+      },
       parameters: Parameters,
       execute: (params: Schema.Schema.Type<typeof Parameters>, ctx: Tool.Context<Metadata>) =>
         run(params, ctx).pipe(Effect.orDie),

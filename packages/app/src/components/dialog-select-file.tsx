@@ -48,7 +48,6 @@ type DialogSelectFileMode = "all" | "files"
 const ENTRY_LIMIT = 5
 const COMMON_COMMAND_IDS = [
   "session.new",
-  "workspace.new",
   "session.previous",
   "session.next",
   "terminal.toggle",
@@ -309,11 +308,9 @@ export function DialogSelectFile(props: { mode?: DialogSelectFileMode; onOpenFil
       current && directory === current.worktree
         ? language.t("workspace.type.local")
         : language.t("workspace.type.sandbox")
-    const [store] = serverSync().child(directory, { bootstrap: false })
     const home = homedir()
     const path = home ? directory.replace(home, "~") : directory
-    const name = store.vcs?.branch ?? getFilename(directory)
-    return `${kind} : ${name || path}`
+    return `${kind} : ${getFilename(directory) || path}`
   }
 
   const { sessions } = createSessionEntries({ workspaces, label, serverSDK: serverSDK(), language })

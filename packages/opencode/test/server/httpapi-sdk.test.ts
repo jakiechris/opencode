@@ -28,6 +28,7 @@ import { ProviderV2 } from "@opencode-ai/core/provider"
 import { ModelV2 } from "@opencode-ai/core/model"
 import { Database } from "@opencode-ai/core/database/database"
 import { httpApiLayer } from "./httpapi-layer"
+import { serverAddress } from "../lib/server-address"
 
 const noopBootstrap = Layer.succeed(InstanceBootstrap.Service, InstanceBootstrap.Service.of({ run: Effect.void }))
 const it = testEffect(
@@ -91,7 +92,7 @@ function serverFetch(
       void serverPath
       Flag.OPENCODE_SERVER_PASSWORD = input?.password
       Flag.OPENCODE_SERVER_USERNAME = input?.username
-      const baseUrl = HttpServer.formatAddress(server.address)
+      const baseUrl = serverAddress(server.address)
       return Object.assign(
         async (request: RequestInfo | URL, init?: RequestInit) => {
           const source = request instanceof Request ? request : new Request(request, init)
@@ -530,9 +531,6 @@ describe("HttpApi SDK", () => {
         const agents = yield* capture(() => sdk.app.agents())
         const skills = yield* capture(() => sdk.app.skills())
         const tools = yield* capture(() => sdk.tool.ids())
-        const vcs = yield* capture(() => sdk.vcs.get())
-        const formatter = yield* capture(() => sdk.formatter.status())
-        const lsp = yield* capture(() => sdk.lsp.status())
 
         return {
           statuses: statuses({
@@ -549,9 +547,6 @@ describe("HttpApi SDK", () => {
             agents,
             skills,
             tools,
-            vcs,
-            formatter,
-            lsp,
           }),
           project: { worktreeSelected: record(project.data).worktree === directory },
           paths: { directorySelected: record(paths.data).directory === directory },
@@ -560,7 +555,6 @@ describe("HttpApi SDK", () => {
           foundFile: JSON.stringify(findFiles.data).includes("hello.txt"),
           foundText: JSON.stringify(findText.data ?? null).includes("sdk-parity"),
           listedFile: JSON.stringify(files.data).includes("hello.txt"),
-          vcs: { hasBranch: typeof record(vcs.data).branch === "string" },
         }
       }),
     ),

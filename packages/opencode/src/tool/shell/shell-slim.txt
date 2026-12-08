@@ -1,0 +1,8 @@
+Execute a ${shell} command and return its stdout/stderr. OS: ${os}.
+
+- Each call runs in the session shell; pass `workdir` instead of `cd`. Use `${tmp}` for scratch work outside the workspace.
+- Output over ${maxLines} lines or ${maxBytes} bytes is truncated to its tail; the full output is saved to a file whose path is reported.
+- `timeout` is in milliseconds; default ${defaultTimeoutMs}ms.
+- Quote paths containing spaces. Before any delete or move, verify the resolved absolute target is the intended one. An unset variable expands to an empty string, so guard it with `${VAR:?}`.
+- A permission denial is final: do not retry the same command another way.
+- Only commit, push, or create PRs when explicitly asked.

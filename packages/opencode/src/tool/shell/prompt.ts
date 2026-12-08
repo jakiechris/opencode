@@ -1,5 +1,6 @@
 import { Schema } from "effect"
 import DESCRIPTION from "./shell.txt"
+import DESCRIPTION_SLIM from "./shell-slim.txt"
 import { PositiveInt } from "@opencode-ai/core/schema"
 import { Global } from "@opencode-ai/core/global"
 import { ShellID } from "./id"
@@ -273,6 +274,17 @@ function profile(name: string, platform: NodeJS.Platform, limits: Limits, defaul
 export function render(name: string, platform: NodeJS.Platform, limits: Limits, defaultTimeoutMs: number) {
   const selected = profile(name, platform, limits, defaultTimeoutMs)
   return {
+    slim: {
+      description: renderPrompt(DESCRIPTION_SLIM, {
+        os: platform,
+        shell: name,
+        tmp: Global.Path.tmp,
+        maxLines: limits.maxLines.toString(),
+        maxBytes: limits.maxBytes.toString(),
+        defaultTimeoutMs: defaultTimeoutMs.toString(),
+      }),
+      parameters: { command: "", timeout: "", workdir: "" },
+    },
     description: renderPrompt(DESCRIPTION, {
       intro: selected.intro,
       os: platform,

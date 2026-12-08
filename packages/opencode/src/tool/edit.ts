@@ -8,6 +8,7 @@ import { Effect, Schema, Semaphore } from "effect"
 import * as Tool from "./tool"
 import { createTwoFilesPatch, diffLines } from "diff"
 import DESCRIPTION from "./edit.txt"
+import DESCRIPTION_SLIM from "./edit-slim.txt"
 import { FileSystem } from "@opencode-ai/core/filesystem"
 import { Watcher } from "@opencode-ai/core/filesystem/watcher"
 import { EventV2Bridge } from "@/event-v2-bridge"
@@ -60,6 +61,14 @@ export const EditTool = Tool.define(
 
     return {
       description: DESCRIPTION,
+      slim: {
+        description: DESCRIPTION_SLIM,
+        parameters: {
+          filePath: "",
+          oldString: "",
+          newString: "The replacement text. Use an empty string to delete the matched text.",
+        },
+      },
       parameters: Parameters,
       execute: (params: Schema.Schema.Type<typeof Parameters>, ctx: Tool.Context) =>
         Effect.gen(function* () {

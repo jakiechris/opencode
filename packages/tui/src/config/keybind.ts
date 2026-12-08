@@ -70,7 +70,6 @@ export const Definitions = {
   diff_previous_file: keybind("p", "Jump to previous diff file"),
   diff_toggle_file_tree: keybind("b", "Toggle diff viewer file tree"),
   diff_single_patch: keybind("s", "Toggle single patch view"),
-  diff_switch_source: keybind("d", "Switch diff viewer source"),
   diff_toggle_view: keybind("v", "Toggle diff viewer split or unified view"),
   diff_help: keybind("?", "Show more diff viewer shortcuts"),
 
@@ -278,7 +277,6 @@ export const CommandMap = {
   diff_previous_file: "diff.previous_file",
   diff_toggle_file_tree: "diff.toggle_file_tree",
   diff_single_patch: "diff.single_patch",
-  diff_switch_source: "diff.switch_source",
   diff_toggle_view: "diff.toggle_view",
   diff_help: "diff.help",
   editor_open: "prompt.editor",

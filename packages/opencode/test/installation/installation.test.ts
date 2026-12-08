@@ -86,7 +86,9 @@ describe("installation", () => {
       Effect.gen(function* () {
         const result = yield* Installation.use.latest("npm")
         expect(result).toBe("1.5.0")
-        expect(npmCalls).toContain(`https://registry.npmjs.org/opencode-ai/${InstallationChannel}`)
+        // The registry host comes from the machine's npm config, so assert the route shape
+        // that distinguishes this path from the GitHub releases one, not a fixed host.
+        expect(npmCalls.some((url) => url.endsWith(`/opencode-ai/${InstallationChannel}`))).toBe(true)
       }),
     )
 
@@ -100,7 +102,9 @@ describe("installation", () => {
       Effect.gen(function* () {
         const result = yield* Installation.use.latest("bun")
         expect(result).toBe("1.6.0")
-        expect(bunCalls).toContain(`https://registry.npmjs.org/opencode-ai/${InstallationChannel}`)
+        // The registry host comes from the machine's npm config, so assert the route shape
+        // that distinguishes this path from the GitHub releases one, not a fixed host.
+        expect(bunCalls.some((url) => url.endsWith(`/opencode-ai/${InstallationChannel}`))).toBe(true)
       }),
     )
 
@@ -114,7 +118,9 @@ describe("installation", () => {
       Effect.gen(function* () {
         const result = yield* Installation.use.latest("pnpm")
         expect(result).toBe("1.7.0")
-        expect(pnpmCalls).toContain(`https://registry.npmjs.org/opencode-ai/${InstallationChannel}`)
+        // The registry host comes from the machine's npm config, so assert the route shape
+        // that distinguishes this path from the GitHub releases one, not a fixed host.
+        expect(pnpmCalls.some((url) => url.endsWith(`/opencode-ai/${InstallationChannel}`))).toBe(true)
       }),
     )
 

@@ -173,7 +173,7 @@ function PromptInputWithOpenDock() {
       sessionKey="story-session"
       sessionID="story-session"
       controls={inputControls}
-      promptInput={{ ...input, ref: () => {}, newSessionWorktree: "", onNewSessionWorktreeReset: () => {} }}
+      promptInput={{ ...input, ref: () => {}, newSessionWorktree: "" }}
       todo={{
         collapsed: controls.todoCollapsed,
         onToggle: () => setControls("todoCollapsed", (collapsed) => !collapsed),

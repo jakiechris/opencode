@@ -7,6 +7,7 @@ import { Permission } from "../../src/permission"
 import { SystemPrompt } from "../../src/session/system"
 import { MCP } from "../../src/mcp"
 import { LocationServiceMap } from "@opencode-ai/core/location-layer"
+import { FSUtil } from "@opencode-ai/core/fs-util"
 import { testEffect } from "../lib/effect"
 
 const skills: Skill.Info[] = [
@@ -45,6 +46,7 @@ const build: Agent.Info = {
 const it = testEffect(
   SystemPrompt.layer.pipe(
     Layer.provide(LocationServiceMap.layer),
+    Layer.provide(FSUtil.defaultLayer),
     Layer.provide(
       Layer.mock(MCP.Service, {
         instructions: () =>
@@ -116,6 +118,45 @@ describe("session.system", () => {
           '  <server name="tool-server">',
           "    Prefer search before update.",
           "  </server>",
+          "</mcp_instructions>",
+        ].join("\n"),
+      )
+    }),
+  )
+
+  it.effect("slim skills output drops the XML wrapper and the skill locations", () =>
+    Effect.gen(function* () {
+      const prompt = yield* SystemPrompt.Service
+      const output = yield* prompt.skills(build, "slim")
+      const full = yield* prompt.skills(build)
+
+      expect(output).toBe(
+        [
+          "Skills (complete list; load one with the skill tool by name, do not search for more):",
+          "- alpha-skill: Alpha skill.",
+          "- middle-skill: Middle skill.",
+          "- zeta-skill: Zeta skill.",
+        ].join("\n"),
+      )
+      expect(output).not.toContain("manual-skill")
+      expect(full).not.toBe(output)
+    }),
+  )
+
+  it.effect("slim MCP output drops the per-line indentation", () =>
+    Effect.gen(function* () {
+      const prompt = yield* SystemPrompt.Service
+      const output = yield* prompt.mcp(build, undefined, "slim")
+
+      expect(output).toBe(
+        [
+          "<mcp_instructions>",
+          '<server name="guide-server">',
+          "Use lookup before mutate.",
+          "</server>",
+          '<server name="tool-server">',
+          "Prefer search before update.",
+          "</server>",
           "</mcp_instructions>",
         ].join("\n"),
       )

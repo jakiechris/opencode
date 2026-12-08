@@ -36,6 +36,7 @@ import { resetDatabase } from "../fixture/db"
 import { workspaceLayerWithRuntimeFlags } from "../fixture/workspace"
 import { tmpdirScoped } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
+import { serverAddress } from "../lib/server-address"
 
 const testStateLayer = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -77,7 +78,7 @@ const workspaceRoutingTestLayer = workspaceRoutingLayer.pipe(
   Layer.provide([Socket.layerWebSocketConstructorGlobal, FetchHttpClient.layer]),
 )
 
-const serverUrl = HttpServer.HttpServer.use((server) => Effect.succeed(HttpServer.formatAddress(server.address)))
+const serverUrl = HttpServer.HttpServer.use((server) => Effect.succeed(serverAddress(server.address)))
 
 const requestURL = (request: { readonly url: string }) => new URL(request.url, "http://localhost")
 
@@ -86,7 +87,7 @@ const listenAdditionalServer = <E, R>(handler: TestHandler<E, R>) =>
     const context = yield* Layer.build(NodeHttpServer.layer(Http.createServer, { host: "127.0.0.1", port: 0 }))
     const server = Context.get(context, HttpServer.HttpServer)
     yield* server.serve(HttpServerRequest.HttpServerRequest.use(handler))
-    return HttpServer.formatAddress(server.address)
+    return serverAddress(server.address)
   })
 
 const localAdapter = (directory: string): WorkspaceAdapter => ({

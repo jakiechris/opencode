@@ -1,6 +1,7 @@
 import type { JSONSchema7 } from "@ai-sdk/provider"
 import { JsonSchema, Schema } from "effect"
 import type * as Tool from "./tool"
+import type { SessionV1 } from "@opencode-ai/core/v1/session"
 
 type JsonObject = Record<string, unknown>
 const cache = new WeakMap<Schema.Top, JSONSchema7>()
@@ -21,8 +22,62 @@ export function fromSchema(schema: Schema.Top): JSONSchema7 {
   return inlined
 }
 
-export function fromTool(tool: Tool.Def): JSONSchema7 {
-  return tool.jsonSchema ?? fromSchema(tool.parameters as Schema.Top)
+export function fromTool(tool: Tool.Def, profile?: SessionV1.PromptProfile): JSONSchema7 {
+  const base = tool.jsonSchema ?? fromSchema(tool.parameters as Schema.Top)
+  // `fromSchema` caches the expensive part; the slim pass is a walk over a
+  // handful of small nodes, so it runs per turn rather than holding a second
+  // cache that would have to be keyed by both schema and override set.
+  return profile === "slim" ? slim(base, tool.slim) : base
+}
+
+/**
+ * Strips the machine noise that no provider needs — the `$schema` declaration
+ * and the safe-integer bounds Effect Schema adds to every unbounded integer —
+ * then applies the tool's own slim prose overrides.
+ */
+export function slim(schema: JSONSchema7, overrides?: Tool.Slim): JSONSchema7 {
+  const { $schema: _, ...rest } = schema
+  const stripped = dropIntegerBounds(rest)
+  if (!isJsonSchema(stripped)) throw new Error("tool JSON Schema helper produced a non-schema value")
+  for (const [path, description] of Object.entries(overrides?.parameters ?? {})) {
+    describeAt(stripped, path.split("."), description)
+  }
+  return stripped
+}
+
+function dropIntegerBounds(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(dropIntegerBounds)
+  if (!isRecord(value)) return value
+  const entries = Object.entries(value).map(([key, item]) => [key, dropIntegerBounds(item)] as const)
+  const result = Object.fromEntries(entries)
+  if (result.type === "integer") {
+    if (result.maximum === Number.MAX_SAFE_INTEGER) delete result.maximum
+    if (result.minimum === Number.MIN_SAFE_INTEGER) delete result.minimum
+  }
+  return result
+}
+
+// Walks `properties` / array `items` so a path like `questions.options.preview`
+// reaches a property nested inside two arrays of objects.
+function resolveParent(schema: unknown, path: string[]): JsonObject | undefined {
+  let node: unknown = schema
+  for (const segment of path.slice(0, -1)) {
+    while (isRecord(node) && node.properties === undefined && node.items !== undefined) node = node.items
+    if (!isRecord(node) || !isRecord(node.properties)) return undefined
+    node = node.properties[segment]
+  }
+  while (isRecord(node) && node.properties === undefined && node.items !== undefined) node = node.items
+  if (!isRecord(node) || !isRecord(node.properties)) return undefined
+  return node
+}
+
+function describeAt(schema: unknown, path: string[], description: string) {
+  const parent = resolveParent(schema, path)
+  if (!parent || !isRecord(parent.properties)) return
+  const target = parent.properties[path[path.length - 1]]
+  if (!isRecord(target)) return
+  if (description === "") delete target.description
+  else target.description = description
 }
 
 function normalize(value: unknown, options: { stripNull?: boolean } = {}): unknown {

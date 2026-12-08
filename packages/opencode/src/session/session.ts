@@ -2,6 +2,7 @@ import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { PermissionV1 } from "@opencode-ai/core/v1/permission"
 import { Slug } from "@opencode-ai/core/util/slug"
 import { SessionV1 } from "@opencode-ai/core/v1/session"
+import { FileDiff } from "@opencode-ai/schema/file-diff"
 import { serviceUse } from "@opencode-ai/core/effect/service-use"
 import path from "path"
 import { BackgroundJob } from "@/background/job"
@@ -109,6 +110,7 @@ export function fromRow(row: SessionRow): Info {
     metadata: row.metadata ?? undefined,
     revert,
     permission: row.permission ? [...row.permission] : undefined,
+    promptProfile: row.prompt_profile ?? undefined,
     time: {
       created: row.time_created,
       updated: row.time_updated,
@@ -152,6 +154,7 @@ export function toRow(info: Info) {
         }
       : null,
     permission: info.permission,
+    prompt_profile: info.promptProfile,
     time_created: info.time.created,
     time_updated: info.time.updated,
     time_compacting: info.time.compacting,
@@ -177,13 +180,10 @@ const Summary = Schema.Struct({
   additions: Schema.Finite,
   deletions: Schema.Finite,
   files: Schema.Finite,
-  diffs: optionalOmitUndefined(Schema.Array(Schema.Struct({
-    file: Schema.optional(Schema.String),
-    patch: Schema.optional(Schema.String),
-    additions: Schema.Finite,
-    deletions: Schema.Finite,
-    status: Schema.optional(Schema.String),
-  }))),
+  // Reuse the shared diff schema so the generated OpenAPI keeps the $ref to
+  // SnapshotFileDiff. An inline copy here loses the status enum, and the SDK
+  // then produces a Session type that is incompatible with the shared one.
+  diffs: optionalOmitUndefined(Schema.Array(FileDiff.Info)),
 })
 
 const Tokens = Schema.Struct({
@@ -248,6 +248,7 @@ export const Info = Schema.Struct({
   time: Time,
   permission: optionalOmitUndefined(PermissionV1.Ruleset),
   revert: optionalOmitUndefined(Revert),
+  promptProfile: optionalOmitUndefined(SessionV1.PromptProfile),
 }).annotate({ identifier: "Session" })
 export type Info = Types.DeepMutable<Schema.Schema.Type<typeof Info>>
 
@@ -272,6 +273,7 @@ export const CreateInput = Schema.optional(
     model: Schema.optional(Model),
     metadata: Schema.optional(Metadata),
     permission: Schema.optional(PermissionV1.Ruleset),
+    promptProfile: Schema.optional(SessionV1.PromptProfile),
     workspaceID: Schema.optional(WorkspaceV2.ID),
   }),
 )
@@ -429,6 +431,7 @@ export interface Interface {
     model?: Schema.Schema.Type<typeof Model>
     metadata?: typeof Metadata.Type
     permission?: PermissionV1.Ruleset
+    promptProfile?: SessionV1.PromptProfile
     workspaceID?: WorkspaceV2.ID
   }) => Effect.Effect<Info>
   readonly fork: (input: { sessionID: SessionID; messageID?: MessageID }) => Effect.Effect<Info, NotFound>
@@ -515,6 +518,7 @@ export const layer: Layer.Layer<
       path?: string
       metadata?: typeof Metadata.Type
       permission?: PermissionV1.Ruleset
+      promptProfile?: SessionV1.PromptProfile
     }) {
       const ctx = yield* InstanceState.context
       const result: Info = {
@@ -531,6 +535,7 @@ export const layer: Layer.Layer<
         model: input.model,
         metadata: input.metadata,
         permission: input.permission ? [...input.permission] : undefined,
+        promptProfile: input.promptProfile,
         cost: 0,
         tokens: EmptyTokens,
         time: {
@@ -691,6 +696,7 @@ export const layer: Layer.Layer<
       model?: Schema.Schema.Type<typeof Model>
       metadata?: typeof Metadata.Type
       permission?: PermissionV1.Ruleset
+      promptProfile?: SessionV1.PromptProfile
       workspaceID?: WorkspaceV2.ID
     }) {
       const ctx = yield* InstanceState.context
@@ -704,6 +710,7 @@ export const layer: Layer.Layer<
         model: input?.model,
         metadata: input?.metadata,
         permission: input?.permission,
+        promptProfile: input?.promptProfile,
         workspaceID: input?.workspaceID ?? workspace,
       })
     })

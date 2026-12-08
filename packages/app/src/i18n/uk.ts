@@ -46,6 +46,7 @@ export const dict = {
   "command.language.set": "Використати мову: {{language}}",
 
   "command.session.new": "Нова сесія",
+  "command.session.newSlim": "Нова спрощена сесія",
   "command.file.open": "Відкрити файл",
   "command.tab.close": "Закрити вкладку",
   "command.context.addSelection": "Додати виділення до контексту",
@@ -289,7 +290,6 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "Сюди можна прикріплювати лише зображення, PDF або текстові файли.",
   "prompt.toast.modelAgentRequired.title": "Виберіть агента та модель",
   "prompt.toast.modelAgentRequired.description": "Виберіть агента та модель перед надсиланням запиту.",
-  "prompt.toast.worktreeCreateFailed.title": "Не вдалося створити робоче дерево",
   "prompt.toast.sessionCreateFailed.title": "Не вдалося створити сесію",
   "prompt.toast.shellSendFailed.title": "Не вдалося надіслати команду термінала",
   "prompt.toast.commandSendFailed.title": "Не вдалося надіслати команду",
@@ -300,7 +300,6 @@ export const dict = {
   "dialog.mcp.description": "{{enabled}} з {{total}} увімкнено",
   "dialog.mcp.empty": "MCP не налаштовано",
 
-  "dialog.lsp.empty": "LSP автоматично виявлені за типами файлів",
   "dialog.plugins.empty": "Плагіни налаштовані в opencode.json",
 
   "mcp.status.connected": "підключено",
@@ -491,7 +490,6 @@ export const dict = {
   "error.serverSync.connectFailed": "Не вдалося підключитися до сервера. Чи працює сервер за адресою `{{url}}`?",
   "error.serverSDK.noServerAvailable": "Сервер недоступний",
   "error.serverSDK.serverNotAvailable": "Сервер недоступний",
-  "error.childStore.persistedCacheCreateFailed": "Не вдалося створити постійний кеш",
   "error.childStore.persistedProjectMetadataCreateFailed": "Не вдалося створити постійні метадані проєкту",
   "error.childStore.persistedProjectIconCreateFailed": "Не вдалося створити постійну іконку проєкту",
   "error.childStore.storeCreateFailed": "Не вдалося створити сховище",
@@ -541,7 +539,6 @@ export const dict = {
   "session.review.filesChanged": "Змінено файлів: {{count}}",
   "session.review.change.one": "Зміна",
   "session.review.change.other": "Зміни",
-  "session.review.loadingChanges": "Завантаження змін...",
   "session.review.empty": "У цій сесії ще немає змін",
   "session.review.noVcs": "Систему контролю версій Git не виявлено, зміни не відображаються",
   "session.review.noVcs.createGit.title": "Створити Git-репозиторій",
@@ -550,8 +547,6 @@ export const dict = {
   "session.review.noVcs.createGit.action": "Створити Git-репозиторій",
   "session.review.noSnapshot": "Відстеження знімків вимкнено в конфігурації, тому зміни сесії недоступні",
   "session.review.noChanges": "Немає змін",
-  "session.review.noUncommittedChanges": "Ще немає незафіксованих змін",
-  "session.review.noBranchChanges": "Ще немає змін у гілці",
 
   "session.files.selectToOpen": "Виберіть файл для відкриття",
   "session.files.all": "Усі файли",
@@ -584,8 +579,6 @@ export const dict = {
 
   "session.new.title": "Створити що завгодно",
   "session.new.worktree.main": "Основна гілка",
-  "session.new.worktree.mainWithBranch": "Основна гілка ({{branch}})",
-  "session.new.worktree.create": "Створити нове робоче дерево",
   "session.new.lastModified": "Востаннє змінено",
 
   "session.header.search.placeholder": "Пошук {{project}}",
@@ -616,7 +609,6 @@ export const dict = {
   "status.popover.ariaLabel": "Конфігурації серверів",
   "status.popover.tab.servers": "Сервери",
   "status.popover.tab.mcp": "MCP",
-  "status.popover.tab.lsp": "LSP",
   "status.popover.tab.plugins": "Плагіни",
   "status.popover.action.manageServers": "Керувати серверами",
 
@@ -633,9 +625,6 @@ export const dict = {
   "session.share.action.view": "Переглянути",
   "session.share.copy.copied": "Скопійовано",
   "session.share.copy.copyLink": "Копіювати посилання",
-
-  "lsp.tooltip.none": "Немає серверів LSP",
-  "lsp.label.connected": "{{count}} LSP",
 
   "prompt.loading": "Завантаження запиту...",
   "terminal.loading": "Завантаження термінала...",
@@ -654,7 +643,6 @@ export const dict = {
   "common.moreOptions": "Більше опцій",
   "common.learnMore": "Дізнатися більше",
   "common.rename": "Перейменувати",
-  "common.reset": "Скинути",
   "common.archive": "Архівувати",
   "common.delete": "Видалити",
   "common.close": "Закрити",
@@ -940,29 +928,6 @@ export const dict = {
   "session.delete.confirm": 'Видалити сесію "{{name}}"?',
   "session.delete.button": "Видалити сесію",
 
-  "workspace.new": "Нова робоча область",
   "workspace.type.local": "локальна",
   "workspace.type.sandbox": "пісочниця",
-  "workspace.create.failed.title": "Не вдалося створити робочу область",
-  "workspace.delete.failed.title": "Не вдалося видалити робочу область",
-  "workspace.resetting.title": "Скидання робочої області",
-  "workspace.resetting.description": "Це може зайняти хвилину.",
-  "workspace.reset.failed.title": "Не вдалося скинути робочу область",
-  "workspace.reset.success.title": "Робочу область скинуто",
-  "workspace.reset.success.description": "Робоча область тепер відповідає гілці за замовчуванням.",
-  "workspace.error.stillPreparing": "Робоча область все ще готується",
-  "workspace.status.checking": "Перевірка незлитих змін...",
-  "workspace.status.error": "Не вдалося перевірити статус git.",
-  "workspace.status.clean": "Незлитих змін не виявлено.",
-  "workspace.status.dirty": "Виявлено незлиті зміни в цій робочій області.",
-  "workspace.delete.title": "Видалити робочу область",
-  "workspace.delete.confirm": 'Видалити робочу область "{{name}}"?',
-  "workspace.delete.button": "Видалити робочу область",
-  "workspace.reset.title": "Скинути робочу область",
-  "workspace.reset.confirm": 'Скинути робочу область "{{name}}"?',
-  "workspace.reset.button": "Скинути робочу область",
-  "workspace.reset.archived.none": "Жодна активна сесія не буде заархівована.",
-  "workspace.reset.archived.one": "1 сесію буде заархівовано.",
-  "workspace.reset.archived.many": "{{count}} сесій буде заархівовано.",
-  "workspace.reset.note": "Це скине робочу область, щоб вона відповідала гілці за замовчуванням.",
 }

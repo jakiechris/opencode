@@ -6,9 +6,10 @@ import { FetchHttpClient, HttpClient, HttpServer, HttpServerRequest, HttpServerR
 import * as Socket from "effect/unstable/socket/Socket"
 import { HttpApiProxy } from "../../src/server/routes/instance/httpapi/middleware/proxy"
 import { testEffect } from "../lib/effect"
+import { serverAddress } from "../lib/server-address"
 
 function serverUrl() {
-  return HttpServer.HttpServer.use((server) => Effect.succeed(HttpServer.formatAddress(server.address)))
+  return HttpServer.HttpServer.use((server) => Effect.succeed(serverAddress(server.address)))
 }
 
 const testServerLayer = Layer.mergeAll(
@@ -37,7 +38,7 @@ function listenTestServer<E, R>(handler: TestHandler<E, R>) {
     const context = yield* Layer.build(NodeHttpServer.layer(Http.createServer, { host: "127.0.0.1", port: 0 }))
     const server = Context.get(context, HttpServer.HttpServer)
     yield* server.serve(HttpServerRequest.HttpServerRequest.use(handler))
-    return HttpServer.formatAddress(server.address)
+    return serverAddress(server.address)
   })
 }
 

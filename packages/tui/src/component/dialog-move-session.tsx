@@ -15,7 +15,7 @@ import { useToast } from "../ui/toast"
 import { useCommandShortcut } from "../keymap"
 import { useProject } from "../context/project"
 import { Spinner } from "./spinner"
-import { DialogWorkspaceFileChanges } from "./dialog-workspace-file-changes"
+import { DialogConfirm } from "../ui/dialog-confirm"
 import type { ProjectDirectories } from "@opencode-ai/sdk/v2"
 import { useRoute } from "../context/route"
 
@@ -233,12 +233,12 @@ export function DialogMoveSession(props: DialogMoveSessionProps) {
       setRemoving(undefined)
       setWorking(false)
       if ("data" in result.error && result.error.data.forceRequired) {
-        const status = await sdk.client.vcs?.status({ directory: selected.directory }).catch(() => undefined)
-        const choice = await DialogWorkspaceFileChanges.show(dialog, status?.data ?? [], {
-          title: "Delete working copy?",
-          message: "This working copy has file changes. Do you want to delete it anyway?",
-        })
-        if (choice !== "yes") {
+        const confirmed = await DialogConfirm.show(
+          dialog,
+          "Delete working copy?",
+          "This working copy has file changes. Do you want to delete it anyway?",
+        )
+        if (!confirmed) {
           reopen()
           return
         }

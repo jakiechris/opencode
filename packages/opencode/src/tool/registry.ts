@@ -47,9 +47,15 @@ import { BackgroundJob } from "@/background/job"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { ModelV2 } from "@opencode-ai/core/model"
+import { SessionV1 } from "@opencode-ai/core/v1/session"
 
 export function webSearchEnabled(providerID: ProviderV2.ID, flags = { exa: false, parallel: false }) {
   return providerID === ProviderV2.ID.opencode || flags.exa || flags.parallel
+}
+
+// MCP servers and plugins own their own description text, so slim can only cap it.
+function clampDescription(text: string, max: number) {
+  return text.length <= max ? text : text.slice(0, max).trimEnd() + "..."
 }
 
 type TaskDef = Tool.InferDef<typeof TaskTool>
@@ -70,6 +76,7 @@ export interface Interface {
     providerID: ProviderV2.ID
     modelID: ModelV2.ID
     agent: Agent.Info
+    promptProfile?: SessionV1.PromptProfile
   }) => Effect.Effect<Tool.Def[]>
 }
 
@@ -238,22 +245,33 @@ export const layer = Layer.effect(
       return (yield* all()).map((tool) => tool.id)
     })
 
-    const describeTask = Effect.fn("ToolRegistry.describeTask")(function* (agent: Agent.Info) {
+    const describeTask = Effect.fn("ToolRegistry.describeTask")(function* (
+      agent: Agent.Info,
+      profile?: SessionV1.PromptProfile,
+    ) {
       const items = (yield* agents.list()).filter((item) => item.mode !== "primary")
       const filtered = items.filter(
         (item) => Permission.evaluate("task", item.name, agent.permission).action !== "deny",
       )
       const list = filtered.toSorted((a, b) => a.name.localeCompare(b.name))
+      const fallback = "This subagent should only be called manually by the user."
       const description = list
-        .map(
-          (item) =>
-            `- ${item.name}: ${item.description ?? "This subagent should only be called manually by the user."}`,
-        )
+        .map((item) => {
+          const text = item.description ?? fallback
+          return `- ${item.name}: ${profile === "slim" ? clampDescription(text, 100) : text}`
+        })
         .join("\n")
-      return ["Available agent types and the tools they have access to:", description].join("\n")
+      return [
+        profile === "slim" ? "Agent types:" : "Available agent types and the tools they have access to:",
+        description,
+      ].join("\n")
     })
 
     const tools: Interface["tools"] = Effect.fn("ToolRegistry.tools")(function* (input) {
+      const slim = input.promptProfile === "slim"
+      // `invalid` stays registered in both profiles: `activeTools` already keeps
+      // it off the wire on the ai-sdk runtime, and experimental_repairToolCall
+      // retargets unknown tool calls to it (session/llm.ts:377).
       const filtered = (yield* all()).filter((tool) => {
         if (tool.id === WebSearchTool.id) {
           return webSearchEnabled(input.providerID, { exa: flags.enableExa, parallel: flags.enableParallel })
@@ -271,7 +289,7 @@ export const layer = Layer.effect(
         filtered,
         Effect.fnUntraced(function* (tool: Tool.Def) {
           const output = {
-            description: tool.description,
+            description: slim ? (tool.slim?.description ?? clampDescription(tool.description, 300)) : tool.description,
             parameters: tool.parameters,
             jsonSchema: tool.jsonSchema,
           }
@@ -282,11 +300,15 @@ export const layer = Layer.effect(
               : undefined
           return {
             id: tool.id,
-            description: [output.description, tool.id === TaskTool.id ? yield* describeTask(input.agent) : undefined]
+            description: [
+              output.description,
+              tool.id === TaskTool.id ? yield* describeTask(input.agent, input.promptProfile) : undefined,
+            ]
               .filter(Boolean)
               .join("\n"),
             parameters: output.parameters,
             jsonSchema,
+            slim: tool.slim,
             execute: tool.execute,
             formatValidationError: tool.formatValidationError,
           }

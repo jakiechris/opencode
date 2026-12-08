@@ -4,9 +4,7 @@ import fs from "fs/promises"
 import { Cause, Deferred, Effect, Exit, Fiber, Layer } from "effect"
 import { EditTool } from "../../src/tool/edit"
 import { disposeAllInstances, TestInstance } from "../fixture/fixture"
-import { LSP } from "@/lsp/lsp"
 import { FSUtil } from "@opencode-ai/core/fs-util"
-import { Format } from "../../src/format"
 import { Agent } from "../../src/agent/agent"
 import { EventV2Bridge } from "../../src/event-v2-bridge"
 import { Truncate } from "@/tool/truncate"
@@ -31,9 +29,7 @@ afterEach(async () => {
 })
 
 const layer = Layer.mergeAll(
-  LSP.defaultLayer,
   FSUtil.defaultLayer,
-  Format.defaultLayer,
   EventV2Bridge.defaultLayer,
   Truncate.defaultLayer,
   Agent.defaultLayer,
@@ -154,7 +150,7 @@ describe("tool.edit", () => {
 
         const result = yield* run({ filePath: filepath, oldString: "old content", newString: "new content" })
 
-        expect(result.output).toContain("Edit applied successfully")
+        expect(result.output).toContain("Edited file")
         expect(yield* load(filepath)).toBe("new content here")
       }),
     )

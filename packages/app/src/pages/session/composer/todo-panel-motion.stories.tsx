@@ -289,7 +289,6 @@ export const Playground = {
                       submission: { abort: () => {}, handleSubmit: (event) => event.preventDefault() },
                       ref: () => {},
                       newSessionWorktree: "",
-                      onNewSessionWorktreeReset: () => {},
                     }}
                     todo={{ collapsed: collapsed(), onToggle: () => setCollapsed(!collapsed()) }}
                     ready

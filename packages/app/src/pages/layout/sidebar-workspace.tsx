@@ -12,7 +12,6 @@ import { Icon } from "@opencode-ai/ui/icon"
 import { IconButton } from "@opencode-ai/ui/icon-button"
 import { IconButtonV2 } from "@opencode-ai/ui/v2/icon-button-v2"
 import { Icon as IconV2 } from "@opencode-ai/ui/v2/icon"
-import { Spinner } from "@opencode-ai/ui/spinner"
 import { Tooltip } from "@opencode-ai/ui/tooltip"
 import { type Session } from "@opencode-ai/sdk/v2/client"
 import { type LocalProject } from "@/context/layout"
@@ -42,27 +41,23 @@ export type WorkspaceSidebarContext = {
   clearHoverProjectSoon: () => void
   prefetchSession: (session: Session, priority?: "high" | "low") => void
   archiveSession: (session: Session) => Promise<void>
-  workspaceName: (directory: string, projectId?: string, branch?: string) => string | undefined
-  renameWorkspace: (directory: string, next: string, projectId?: string, branch?: string) => void
+  workspaceName: (directory: string) => string | undefined
+  renameWorkspace: (directory: string, next: string) => void
   editorOpen: (id: string) => boolean
   openEditor: (id: string, value: string) => void
   closeEditor: () => void
   setEditor: (key: "value", value: string) => void
   InlineEditor: InlineEditorComponent
-  isBusy: (directory: string) => boolean
   workspaceExpanded: (directory: string, local: boolean) => boolean
   setWorkspaceExpanded: (directory: string, value: boolean) => void
-  showResetWorkspaceDialog: (root: string, directory: string) => void
-  showDeleteWorkspaceDialog: (root: string, directory: string) => void
   setScrollContainerRef: (el: HTMLDivElement | undefined, mobile?: boolean) => void
 }
 
 export const WorkspaceDragOverlay = (props: {
   sidebarProject: Accessor<LocalProject | undefined>
   activeWorkspace: Accessor<string | undefined>
-  workspaceLabel: (directory: string, branch?: string, projectId?: string) => string
+  workspaceLabel: (directory: string) => string
 }): JSX.Element => {
-  const serverSync = useServerSync()
   const language = useLanguage()
   const label = createMemo(() => {
     const project = props.sidebarProject()
@@ -70,11 +65,9 @@ export const WorkspaceDragOverlay = (props: {
     const directory = props.activeWorkspace()
     if (!directory) return
 
-    const [workspaceStore] = serverSync().child(directory, { bootstrap: false })
     const kind =
       directory === project.worktree ? language.t("workspace.type.local") : language.t("workspace.type.sandbox")
-    const name = props.workspaceLabel(directory, workspaceStore.vcs?.branch, project.id)
-    return `${kind} : ${name}`
+    return `${kind} : ${props.workspaceLabel(directory)}`
   })
 
   return (
@@ -86,34 +79,25 @@ export const WorkspaceDragOverlay = (props: {
 
 const WorkspaceHeader = (props: {
   local: Accessor<boolean>
-  busy: Accessor<boolean>
   open: Accessor<boolean>
   directory: string
   language: ReturnType<typeof useLanguage>
-  branch: Accessor<string | undefined>
   workspaceValue: Accessor<string>
   workspaceEditActive: Accessor<boolean>
   InlineEditor: WorkspaceSidebarContext["InlineEditor"]
   renameWorkspace: WorkspaceSidebarContext["renameWorkspace"]
   setEditor: WorkspaceSidebarContext["setEditor"]
-  projectId?: string
 }): JSX.Element => (
   <div class="flex items-center gap-1 min-w-0 flex-1">
     <div class="flex items-center justify-center shrink-0 size-6">
-      <Show when={props.busy()} fallback={<Icon name="branch" size="small" />}>
-        <Spinner class="size-[15px]" />
-      </Show>
+      <Icon name="branch" size="small" />
     </div>
     <span class="text-14-medium text-text-base shrink-0">
       {props.local() ? props.language.t("workspace.type.local") : props.language.t("workspace.type.sandbox")} :
     </span>
     <Show
       when={!props.local()}
-      fallback={
-        <span class="text-14-medium text-text-base min-w-0 truncate">
-          {props.branch() ?? getFilename(props.directory)}
-        </span>
-      }
+      fallback={<span class="text-14-medium text-text-base min-w-0 truncate">{getFilename(props.directory)}</span>}
     >
       <props.InlineEditor
         id={`workspace:${props.directory}`}
@@ -121,7 +105,7 @@ const WorkspaceHeader = (props: {
         onSave={(next) => {
           const trimmed = next.trim()
           if (!trimmed) return
-          props.renameWorkspace(props.directory, trimmed, props.projectId, props.branch())
+          props.renameWorkspace(props.directory, trimmed)
           props.setEditor("value", props.workspaceValue())
         }}
         class="text-14-medium text-text-base min-w-0 truncate"
@@ -140,7 +124,6 @@ const WorkspaceHeader = (props: {
 const WorkspaceActions = (props: {
   directory: string
   local: Accessor<boolean>
-  busy: Accessor<boolean>
   menuOpen: Accessor<boolean>
   pendingRename: Accessor<boolean>
   setMenuOpen: (open: boolean) => void
@@ -150,9 +133,6 @@ const WorkspaceActions = (props: {
   language: ReturnType<typeof useLanguage>
   workspaceValue: Accessor<string>
   openEditor: WorkspaceSidebarContext["openEditor"]
-  showResetWorkspaceDialog: WorkspaceSidebarContext["showResetWorkspaceDialog"]
-  showDeleteWorkspaceDialog: WorkspaceSidebarContext["showDeleteWorkspaceDialog"]
-  root: string
   clearHoverProjectSoon: WorkspaceSidebarContext["clearHoverProjectSoon"]
   navigateToNewSession: () => void
 }): JSX.Element => (
@@ -198,18 +178,6 @@ const WorkspaceActions = (props: {
             }}
           >
             <DropdownMenu.ItemLabel>{props.language.t("common.rename")}</DropdownMenu.ItemLabel>
-          </DropdownMenu.Item>
-          <DropdownMenu.Item
-            disabled={props.local() || props.busy()}
-            onSelect={() => props.showResetWorkspaceDialog(props.root, props.directory)}
-          >
-            <DropdownMenu.ItemLabel>{props.language.t("common.reset")}</DropdownMenu.ItemLabel>
-          </DropdownMenu.Item>
-          <DropdownMenu.Item
-            disabled={props.local() || props.busy()}
-            onSelect={() => props.showDeleteWorkspaceDialog(props.root, props.directory)}
-          >
-            <DropdownMenu.ItemLabel>{props.language.t("common.delete")}</DropdownMenu.ItemLabel>
           </DropdownMenu.Item>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
@@ -315,17 +283,14 @@ export const SortableWorkspace = (props: {
   const sessions = createMemo(() => sortedRootSessions(workspaceStore, props.sortNow()))
   const local = createMemo(() => props.directory === props.project.worktree)
   const active = createMemo(() => pathKey(props.ctx.currentDir()) === pathKey(props.directory))
-  const workspaceValue = createMemo(() => {
-    const branch = workspaceStore.vcs?.branch
-    const name = branch ?? getFilename(props.directory)
-    return props.ctx.workspaceName(props.directory, props.project.id, branch) ?? name
-  })
+  const workspaceValue = createMemo(
+    () => props.ctx.workspaceName(props.directory) ?? getFilename(props.directory),
+  )
   const open = createMemo(() => props.ctx.workspaceExpanded(props.directory, local()))
   const boot = createMemo(() => open() || active())
   const count = createMemo(() => sessions()?.length ?? 0)
   const hasMore = createMemo(() => workspaceStore.sessionTotal > count())
   const fetching = useIsFetching(() => queryOptions().sessions(pathKey(props.directory)))
-  const busy = createMemo(() => props.ctx.isBusy(props.directory))
   const loading = () => fetching() > 0 && count() === 0
   const touch = createMediaQuery("(hover: none)")
   const showNew = createMemo(() => !loading() && (touch() || count() === 0 || (active() && !params.id)))
@@ -338,17 +303,14 @@ export const SortableWorkspace = (props: {
   const header = () => (
     <WorkspaceHeader
       local={local}
-      busy={busy}
       open={open}
       directory={props.directory}
       language={language}
-      branch={() => workspaceStore.vcs?.branch}
       workspaceValue={workspaceValue}
       workspaceEditActive={workspaceEditActive}
       InlineEditor={props.ctx.InlineEditor}
       renameWorkspace={props.ctx.renameWorkspace}
       setEditor={props.ctx.setEditor}
-      projectId={props.project.id}
     />
   )
 
@@ -369,7 +331,6 @@ export const SortableWorkspace = (props: {
       use:sortable
       classList={{
         "opacity-30": sortable.isActiveDraggable,
-        "opacity-50 pointer-events-none": busy(),
       }}
     >
       <Collapsible variant="ghost" open={open()} class="shrink-0" onOpenChange={openWrapper}>
@@ -405,7 +366,6 @@ export const SortableWorkspace = (props: {
               <WorkspaceActions
                 directory={props.directory}
                 local={local}
-                busy={busy}
                 menuOpen={() => menu.open}
                 pendingRename={() => menu.pendingRename}
                 setMenuOpen={(open) => setMenu("open", open)}
@@ -415,9 +375,6 @@ export const SortableWorkspace = (props: {
                 language={language}
                 workspaceValue={workspaceValue}
                 openEditor={props.ctx.openEditor}
-                showResetWorkspaceDialog={props.ctx.showResetWorkspaceDialog}
-                showDeleteWorkspaceDialog={props.ctx.showDeleteWorkspaceDialog}
-                root={props.project.worktree}
                 clearHoverProjectSoon={props.ctx.clearHoverProjectSoon}
                 navigateToNewSession={() => navigate(`/${slug()}/session`)}
               />

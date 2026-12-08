@@ -11,7 +11,7 @@ import type {
   SnapshotFileDiff,
   Todo,
 } from "@opencode-ai/sdk/v2/client"
-import type { State, VcsCache } from "./types"
+import type { State } from "./types"
 import { trimSessions } from "./session-trim"
 import { dropSessionCaches } from "./session-cache"
 import { diffs as list, message as clean } from "@/utils/diffs"
@@ -118,8 +118,6 @@ export function applyDirectoryEvent(input: {
   setStore: SetStoreFunction<State>
   push: (directory: string) => void
   directory: string
-  loadLsp: () => void
-  vcsCache?: VcsCache
   setSessionTodo?: (sessionID: string, todos: Todo[] | undefined) => void
   retainedLimit?: number
   sessionContent?: boolean
@@ -326,14 +324,6 @@ export function applyDirectoryEvent(input: {
       )
       break
     }
-    case "vcs.branch.updated": {
-      const props = event.properties as { branch?: string }
-      if (input.store.vcs?.branch === props.branch) break
-      const next = { ...input.store.vcs, branch: props.branch }
-      input.setStore("vcs", next)
-      if (input.vcsCache) input.vcsCache.setStore("value", next)
-      break
-    }
     case "permission.asked": {
       const permission = event.properties as PermissionRequest
       const permissions = input.store.permission[permission.sessionID]
@@ -405,10 +395,6 @@ export function applyDirectoryEvent(input: {
           draft.splice(result.index, 1)
         }),
       )
-      break
-    }
-    case "lsp.updated": {
-      input.loadLsp()
       break
     }
   }

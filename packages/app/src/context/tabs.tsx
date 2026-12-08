@@ -23,6 +23,9 @@ export type DraftTab = {
   server: ServerConnection.Key
   directory: string
   worktree?: string
+  // Carried from the button that opened the draft to the session.create call
+  // that promotes it, since the profile is fixed at creation time.
+  promptProfile?: Session["promptProfile"]
 }
 
 export type Tab = SessionTab | DraftTab

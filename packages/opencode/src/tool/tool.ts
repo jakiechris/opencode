@@ -48,6 +48,7 @@ export type Context<M extends Metadata = Metadata> = {
    * write lock held while the session loop is running.
    */
   sessionMetadata?: Record<string, any>
+  promptProfile?: SessionV1.PromptProfile
   metadata(input: { title?: string; metadata?: M }): Effect.Effect<void>
   ask(input: Omit<PermissionV1.Request, "id" | "sessionID" | "tool">): Effect.Effect<void>
 }
@@ -59,12 +60,29 @@ export interface ExecuteResult<M extends Metadata = Metadata> {
   attachments?: Omit<SessionV1.FilePart, "id" | "sessionID" | "messageID">[]
 }
 
+/**
+ * What a tool advertises under the `slim` prompt profile. Parameter names,
+ * types and required lists stay identical to the full profile so a session can
+ * be switched between profiles without invalidating historical tool calls —
+ * only prose and omittable optional fields differ.
+ */
+export type Slim = {
+  description: string
+  /**
+   * Replaces a parameter's `description`. An empty string drops it. Keys are
+   * dotted paths into the advertised JSON schema, walking transparently
+   * through object properties and array items (e.g. `questions.options.label`).
+   */
+  parameters?: Record<string, string>
+}
+
 export interface Def<
   Parameters extends Schema.Decoder<unknown> = Schema.Decoder<unknown>,
   M extends Metadata = Metadata,
 > {
   id: string
   description: string
+  slim?: Slim
   parameters: Parameters
   jsonSchema?: JSONSchema7
   execute(args: Schema.Schema.Type<Parameters>, ctx: Context): Effect.Effect<ExecuteResult<M>>

@@ -1,0 +1,3 @@
+Create or fully replace a text file, overwriting any existing file at that path.
+
+- Read an existing file before replacing it, or this call fails.

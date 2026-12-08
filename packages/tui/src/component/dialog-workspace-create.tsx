@@ -9,7 +9,6 @@ import { errorMessage } from "../util/error"
 import { useSDK } from "../context/sdk"
 import { useToast } from "../ui/toast"
 import { DialogAlert } from "../ui/dialog-alert"
-import { DialogWorkspaceFileChanges } from "./dialog-workspace-file-changes"
 
 type Adapter = ExperimentalWorkspaceAdapterListResponse[number]
 
@@ -113,15 +112,6 @@ export async function warpWorkspaceSession(input: {
     return false
   }
   if (!result?.data) {
-    if (result?.error && "name" in result.error && result.error.name === "VcsApplyError") {
-      await DialogAlert.show(
-        input.dialog,
-        "Unable to Warp Session",
-        "Unable to apply file changes to this workspace. It has existing changes that conflict or is based off a different branch. Session has not been warped.",
-      )
-      return false
-    }
-
     input.toast.show({
       title: "Failed to warp session",
       message: errorMessage(result?.error ?? "no response"),
@@ -160,19 +150,6 @@ export async function warpWorkspaceSession(input: {
   }
   input.dialog.clear()
   return true
-}
-
-export async function confirmWorkspaceFileChanges(input: {
-  dialog: ReturnType<typeof useDialog>
-  sdk: ReturnType<typeof useSDK>
-  sourceWorkspaceID?: string
-}) {
-  const status = await input.sdk.client.vcs?.status({ workspace: input.sourceWorkspaceID }).catch(() => undefined)
-  const fileChangeChoice = status?.data?.length
-    ? await DialogWorkspaceFileChanges.show(input.dialog, status.data)
-    : "no"
-  if (!fileChangeChoice) return
-  return fileChangeChoice === "yes"
 }
 
 export function DialogWorkspaceSelect(props: {

@@ -611,6 +611,7 @@ export const ShellTool = Tool.define(
 
         return {
           description: prompt.description,
+          slim: prompt.slim,
           parameters: prompt.parameters,
           execute: (params: Parameters, ctx: Tool.Context) =>
             Effect.gen(function* () {

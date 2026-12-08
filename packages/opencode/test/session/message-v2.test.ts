@@ -312,7 +312,7 @@ describe("session.message-v2.toModelMessage", () => {
             filename: "img.png",
             data: "https://example.com/img.png",
           },
-          { type: "text", text: "我们刚才做了什么？" },
+          { type: "text", text: "继续执行未完成的任务." },
           { type: "text", text: "The following tool was executed by the user" },
         ],
       },

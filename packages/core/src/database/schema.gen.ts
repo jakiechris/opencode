@@ -203,6 +203,7 @@ export default {
           \`tokens_cache_write\` integer DEFAULT 0 NOT NULL,
           \`revert\` text,
           \`permission\` text,
+          \`prompt_profile\` text,
           \`agent\` text,
           \`model\` text,
           \`time_created\` integer NOT NULL,

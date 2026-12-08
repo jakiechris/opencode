@@ -4,6 +4,7 @@ import { Ripgrep } from "@opencode-ai/core/ripgrep"
 import { Skill } from "../skill"
 import * as Tool from "./tool"
 import DESCRIPTION from "./skill.txt"
+import DESCRIPTION_SLIM from "./skill-slim.txt"
 
 export const Parameters = Schema.Struct({
   name: Schema.String.annotate({ description: "The name of the skill from available_skills" }),
@@ -17,6 +18,7 @@ export const SkillTool = Tool.define(
 
     return {
       description: DESCRIPTION,
+      slim: { description: DESCRIPTION_SLIM, parameters: { name: "" } },
       parameters: Parameters,
       execute: (params: Schema.Schema.Type<typeof Parameters>, ctx: Tool.Context) =>
         Effect.gen(function* () {

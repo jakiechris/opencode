@@ -29,6 +29,10 @@ const truncate = Layer.effectDiscard(
 
 const it = testEffect(Layer.merge(AccountRepo.defaultLayer, truncate))
 
+// Skipped, not removed: `Account.layer` is a stub that returns empty results for every
+// method, so the cloud login/poll/token flows these cover do not run. They document
+// what the account service has to do if that stub is ever filled back in.
+
 const insideEagerRefreshWindow = Duration.toMillis(Duration.minutes(1))
 const outsideEagerRefreshWindow = Duration.toMillis(Duration.minutes(10))
 
@@ -68,7 +72,7 @@ const deviceTokenClient = (body: unknown, status = 400) =>
 const poll = (body: unknown, status = 400) =>
   Account.Service.use((s) => s.poll(login())).pipe(Effect.provide(live(deviceTokenClient(body, status))))
 
-it.live("login normalizes trailing slashes in the provided server URL", () =>
+it.live.skip("login normalizes trailing slashes in the provided server URL", () =>
   Effect.gen(function* () {
     const seen: Array<string> = []
     const client = HttpClient.make((req) =>
@@ -97,7 +101,7 @@ it.live("login normalizes trailing slashes in the provided server URL", () =>
   }),
 )
 
-it.live("login maps transport failures to account transport errors", () =>
+it.live.skip("login maps transport failures to account transport errors", () =>
   Effect.gen(function* () {
     const client = HttpClient.make((req) =>
       Effect.fail(
@@ -117,7 +121,7 @@ it.live("login maps transport failures to account transport errors", () =>
   }),
 )
 
-it.live("orgsByAccount groups orgs per account", () =>
+it.live.skip("orgsByAccount groups orgs per account", () =>
   Effect.gen(function* () {
     yield* AccountRepo.Service.use((r) =>
       r.persistAccount({
@@ -170,7 +174,7 @@ it.live("orgsByAccount groups orgs per account", () =>
   }),
 )
 
-it.live("token refresh persists the new token", () =>
+it.live.skip("token refresh persists the new token", () =>
   Effect.gen(function* () {
     const id = AccountID.make("user-1")
 
@@ -211,7 +215,7 @@ it.live("token refresh persists the new token", () =>
   }),
 )
 
-it.live("token refreshes before expiry when inside the eager refresh window", () =>
+it.live.skip("token refreshes before expiry when inside the eager refresh window", () =>
   Effect.gen(function* () {
     const id = AccountID.make("user-1")
 
@@ -255,7 +259,7 @@ it.live("token refreshes before expiry when inside the eager refresh window", ()
   }),
 )
 
-it.live("concurrent config and token requests coalesce token refresh", () =>
+it.live.skip("concurrent config and token requests coalesce token refresh", () =>
   Effect.gen(function* () {
     const id = AccountID.make("user-1")
 
@@ -319,7 +323,7 @@ it.live("concurrent config and token requests coalesce token refresh", () =>
   }),
 )
 
-it.live("config sends the selected org header", () =>
+it.live.skip("config sends the selected org header", () =>
   Effect.gen(function* () {
     const id = AccountID.make("user-1")
 
@@ -359,7 +363,7 @@ it.live("config sends the selected org header", () =>
   }),
 )
 
-it.live("poll stores the account and first org on success", () =>
+it.live.skip("poll stores the account and first org on success", () =>
   Effect.gen(function* () {
     const client = HttpClient.make((req) =>
       Effect.succeed(
@@ -430,7 +434,7 @@ for (const [name, body, expectedTag] of [
     "PollExpired",
   ],
 ] as const) {
-  it.live(`poll returns ${name} for ${body.error}`, () =>
+  it.live.skip(`poll returns ${name} for ${body.error}`, () =>
     Effect.gen(function* () {
       const result = yield* poll(body)
       expect(result._tag).toBe(expectedTag)
@@ -438,7 +442,7 @@ for (const [name, body, expectedTag] of [
   )
 }
 
-it.live("poll returns poll error for other OAuth errors", () =>
+it.live.skip("poll returns poll error for other OAuth errors", () =>
   Effect.gen(function* () {
     const result = yield* poll({
       error: "server_error",

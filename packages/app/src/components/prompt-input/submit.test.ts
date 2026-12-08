@@ -267,7 +267,6 @@ describe("prompt submit worktree selection", () => {
       setMode: () => undefined,
       setPopover: () => undefined,
       newSessionWorktree: () => selected,
-      onNewSessionWorktreeReset: () => undefined,
       onSubmit: () => undefined,
     })
 
@@ -305,7 +304,6 @@ describe("prompt submit worktree selection", () => {
       setMode: () => undefined,
       setPopover: () => undefined,
       newSessionWorktree: () => selected,
-      onNewSessionWorktreeReset: () => undefined,
       onSubmit: () => undefined,
     })
 
@@ -334,7 +332,6 @@ describe("prompt submit worktree selection", () => {
       setMode: () => undefined,
       setPopover: () => undefined,
       newSessionWorktree: () => selected,
-      onNewSessionWorktreeReset: () => undefined,
       onSubmit: () => undefined,
     })
 
@@ -395,7 +392,6 @@ describe("prompt submit worktree selection", () => {
       setMode: () => undefined,
       setPopover: () => undefined,
       newSessionWorktree: () => selected,
-      onNewSessionWorktreeReset: () => undefined,
       onSubmit: () => undefined,
     })
 

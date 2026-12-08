@@ -1,5 +1,4 @@
 import { createEffect, createMemo, onMount, untrack } from "solid-js"
-import { createStore } from "solid-js/store"
 import { useSearchParams } from "@solidjs/router"
 import { NewSessionDesignView } from "@/components/session"
 import { useComments } from "@/context/comments"
@@ -37,12 +36,7 @@ export default function NewSessionPage() {
     queryOptions: serverSync().queryOptions,
   })
 
-  const [store, setStore] = createStore({
-    worktree: "main",
-  })
-
   const newSessionWorktree = createMemo(() => {
-    if (store.worktree === "create") return "create"
     const project = sync().project
     if (project && sdk().directory !== project.worktree) return sdk().directory
     return "main"
@@ -78,7 +72,6 @@ export default function NewSessionPage() {
                     inputRef = el
                   },
                   newSessionWorktree: newSessionWorktree(),
-                  onNewSessionWorktreeReset: () => setStore("worktree", "main"),
                   onSubmit: () => comments.clear(),
                 }}
                 todo={{ collapsed: false, onToggle: () => {} }}

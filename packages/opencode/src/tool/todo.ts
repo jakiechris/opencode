@@ -1,6 +1,7 @@
 import { Effect, Schema } from "effect"
 import * as Tool from "./tool"
 import DESCRIPTION_WRITE from "./todowrite.txt"
+import DESCRIPTION_WRITE_SLIM from "./todowrite-slim.txt"
 import { Todo } from "../session/todo"
 
 // Todo.Info is still a zod schema (session/todo.ts). Inline the field shape
@@ -29,6 +30,7 @@ export const TodoWriteTool = Tool.define<typeof Parameters, Metadata, Todo.Servi
 
     return {
       description: DESCRIPTION_WRITE,
+      slim: { description: DESCRIPTION_WRITE_SLIM },
       parameters: Parameters,
       execute: (params: Schema.Schema.Type<typeof Parameters>, ctx: Tool.Context<Metadata>) =>
         Effect.gen(function* () {

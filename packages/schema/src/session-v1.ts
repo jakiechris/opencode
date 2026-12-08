@@ -540,6 +540,11 @@ const SessionModel = Schema.Struct({
   variant: optionalOmitUndefined(Schema.String),
 })
 
+// Selects how much prompt scaffolding a session injects. Absent means "full",
+// so existing sessions keep byte-identical prompts.
+export const PromptProfile = Schema.Literals(["full", "slim"]).annotate({ identifier: "SessionPromptProfile" })
+export type PromptProfile = typeof PromptProfile.Type
+
 export const SessionInfo = Schema.Struct({
   id: SessionID,
   slug: Schema.String,
@@ -565,6 +570,7 @@ export const SessionInfo = Schema.Struct({
   }),
   permission: optionalOmitUndefined(PermissionV1.Ruleset),
   revert: optionalOmitUndefined(SessionRevert),
+  promptProfile: optionalOmitUndefined(PromptProfile),
 }).annotate({ identifier: "Session" })
 export type SessionInfo = typeof SessionInfo.Type
 

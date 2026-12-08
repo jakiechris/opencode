@@ -1,0 +1,5 @@
+Edit an existing text file by replacing literal text.
+
+- Read the file in this conversation first, or this call fails.
+- `oldString` must match byte-for-byte including indentation; strip the `<line>: ` prefix that read adds.
+- `oldString` must appear exactly once unless `replaceAll` is true.

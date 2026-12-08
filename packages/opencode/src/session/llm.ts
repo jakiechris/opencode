@@ -41,6 +41,7 @@ export type StreamInput = {
   model: Provider.Model
   agent: Agent.Info
   permission?: PermissionV1.Ruleset
+  promptProfile?: SessionV1.PromptProfile
   system: string[]
   messages: ModelMessage[]
   small?: boolean

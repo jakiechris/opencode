@@ -5,6 +5,7 @@ import { FSUtil } from "@opencode-ai/core/fs-util"
 import { Ripgrep } from "@opencode-ai/core/ripgrep"
 import { assertExternalDirectoryEffect } from "./external-directory"
 import DESCRIPTION from "./grep.txt"
+import DESCRIPTION_SLIM from "./grep-slim.txt"
 import * as Tool from "./tool"
 
 export const Parameters = Schema.Struct({
@@ -24,6 +25,15 @@ export const GrepTool = Tool.define(
     const ripgrep = yield* Ripgrep.Service
     return {
       description: DESCRIPTION,
+      slim: {
+        description: DESCRIPTION_SLIM,
+        parameters: {
+          pattern: "",
+          path: "Directory to search in; defaults to the working directory.",
+          include:
+            'One glob filter for which files to search (e.g. "*.ts", "*.{js,jsx}"). Not a list; negation is not supported.',
+        },
+      },
       parameters: Parameters,
       execute: (params: { pattern: string; path?: string; include?: string }, ctx: Tool.Context) =>
         Effect.gen(function* () {

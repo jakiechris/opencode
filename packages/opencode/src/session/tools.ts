@@ -62,6 +62,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     agent: input.agent.name,
     messages: input.messages,
     sessionMetadata: input.session.metadata,
+    promptProfile: input.session.promptProfile,
     metadata: (val) =>
       input.processor.updateToolCall(options.toolCallId, (match) => {
         if (!["running", "pending"].includes(match.state.status)) return match
@@ -91,8 +92,9 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     modelID: ModelV2.ID.make(input.model.api.id),
     providerID: input.model.providerID,
     agent: input.agent,
+    promptProfile: input.session.promptProfile,
   })) {
-    const schema = ProviderTransform.schema(input.model, ToolJsonSchema.fromTool(item))
+    const schema = ProviderTransform.schema(input.model, ToolJsonSchema.fromTool(item, input.session.promptProfile))
     tools[item.id] = tool({
       description: item.description,
       inputSchema: jsonSchema(schema),
@@ -393,6 +395,10 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     const schema = yield* Effect.promise(() => Promise.resolve(asSchema(item.inputSchema).jsonSchema))
     const transformed = ProviderTransform.schema(input.model, { ...schema, properties: schema.properties ?? {} })
     item.inputSchema = jsonSchema(transformed)
+    // The server owns this text, so slim can only cap what it costs per turn.
+    if (input.session.promptProfile === "slim" && item.description && item.description.length > 300) {
+      item.description = item.description.slice(0, 300).trimEnd() + "..."
+    }
     item.execute = (args, opts) =>
       run.promise(
         Effect.gen(function* () {

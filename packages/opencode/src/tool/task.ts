@@ -1,5 +1,6 @@
 import * as Tool from "./tool"
 import DESCRIPTION from "./task.txt"
+import DESCRIPTION_SLIM from "./task-slim.txt"
 import { ToolJsonSchema } from "./json-schema"
 import { SessionV1 } from "@opencode-ai/core/v1/session"
 import { BackgroundJob } from "@/background/job"
@@ -345,6 +346,11 @@ export const TaskTool = Tool.define(
       description: flags.experimentalBackgroundSubagents
         ? [DESCRIPTION, BACKGROUND_DESCRIPTION].join("\n\n")
         : DESCRIPTION,
+      slim: {
+        description: flags.experimentalBackgroundSubagents
+          ? [DESCRIPTION_SLIM, BACKGROUND_DESCRIPTION].join("\n\n")
+          : DESCRIPTION_SLIM,
+      },
       parameters: Parameters,
       jsonSchema: flags.experimentalBackgroundSubagents ? undefined : ToolJsonSchema.fromSchema(BaseParameters),
       execute: (params: Schema.Schema.Type<typeof Parameters>, ctx: Tool.Context) =>

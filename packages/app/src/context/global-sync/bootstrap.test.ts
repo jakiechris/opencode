@@ -4,7 +4,7 @@ import { QueryClient } from "@tanstack/solid-query"
 import type { Config, OpencodeClient, Project } from "@opencode-ai/sdk/v2/client"
 import type { NormalizedProviderListResponse } from "@opencode-ai/session-ui/context"
 import { bootstrapDirectory, loadPathQuery, loadProvidersQuery } from "./bootstrap"
-import type { State, VcsCache } from "./types"
+import type { State } from "./types"
 import { ServerScope } from "@/utils/server-scope"
 
 const provider = { all: new Map(), connected: [], default: {} } satisfies NormalizedProviderListResponse
@@ -35,9 +35,6 @@ describe("bootstrapDirectory", () => {
       question: {},
       mcp_ready: true,
       mcp: {},
-      lsp_ready: true,
-      lsp: [],
-      vcs: undefined,
       limit: 5,
       message: {},
       part: {},
@@ -58,7 +55,6 @@ describe("bootstrapDirectory", () => {
         app: { agents: async () => ({ data: [{ name: "build", mode: "primary" }] }) },
         config: { get: async () => ({ data: {} }) },
         session: { status: async () => ({ data: {} }) },
-        vcs: { get: async () => ({ data: undefined }) },
         command: {
           list: async () => {
             mcpReads.push("command")
@@ -77,7 +73,6 @@ describe("bootstrapDirectory", () => {
       } as unknown as OpencodeClient,
       store,
       setStore,
-      vcsCache: { setStore() {} } as unknown as VcsCache,
       loadSessions() {},
       translate: (key) => key,
       queryClient: new QueryClient(),

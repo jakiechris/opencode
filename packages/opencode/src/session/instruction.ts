@@ -14,6 +14,9 @@ import { Global } from "@opencode-ai/core/global"
 import type { MessageV2 } from "./message-v2"
 import type { MessageID } from "./schema"
 
+// Cap for a slim-profile instruction body attached to a read result.
+const SLIM_MAX_CHARS = 2400
+
 function extract(messages: SessionV1.WithParts[]) {
   const paths = new Set<string>()
   for (const msg of messages) {
@@ -34,12 +37,13 @@ function extract(messages: SessionV1.WithParts[]) {
 export interface Interface {
   readonly clear: (messageID: MessageID) => Effect.Effect<void>
   readonly systemPaths: () => Effect.Effect<Set<string>, FSUtil.Error>
-  readonly system: () => Effect.Effect<string[], FSUtil.Error>
+  readonly system: (profile?: SessionV1.PromptProfile) => Effect.Effect<string[], FSUtil.Error>
   readonly find: (dir: string) => Effect.Effect<string | undefined, FSUtil.Error>
   readonly resolve: (
     messages: SessionV1.WithParts[],
     filepath: string,
     messageID: MessageID,
+    profile?: SessionV1.PromptProfile,
   ) => Effect.Effect<{ filepath: string; content: string }[], FSUtil.Error>
 }
 
@@ -154,9 +158,28 @@ export const layer: Layer.Layer<
       return paths
     })
 
-    const system = Effect.fn("Instruction.system")(function* () {
+    const system = Effect.fn("Instruction.system")(function* (profile?: SessionV1.PromptProfile) {
       const config = yield* cfg.get()
       const paths = yield* systemPaths()
+      if (profile === "slim") {
+        // A bare path makes the model shell out to read it on the very first turn, which
+        // costs an extra provider round trip and interrupts the user for bash permission.
+        // Inlining a small rules file is cheaper than that hunt; oversized ones stay paths
+        // and Instruction.resolve still attaches them when a file under that directory is read.
+        const globals = new Set(globalFiles.map((item) => path.resolve(item)))
+        const project = [...paths].filter((item) => !globals.has(item))
+        if (project.length === 0) return []
+        const bodies = yield* Effect.forEach(project, read, { concurrency: 8 })
+        const oversized = project.filter((_, index) => (bodies[index]?.length ?? 0) > SLIM_MAX_CHARS)
+        return [
+          ...project.flatMap((item, index) =>
+            bodies[index] && bodies[index]!.length <= SLIM_MAX_CHARS
+              ? [`Project rules from: ${item}\n${bodies[index]}`]
+              : [],
+          ),
+          ...(oversized.length === 0 ? [] : [`Project rules, read before editing: ${oversized.join(" ")}`]),
+        ]
+      }
       const urls = (config.instructions ?? []).filter(
         (item) => item.startsWith("https://") || item.startsWith("http://"),
       )
@@ -182,6 +205,7 @@ export const layer: Layer.Layer<
       messages: SessionV1.WithParts[],
       filepath: string,
       messageID: MessageID,
+      profile?: SessionV1.PromptProfile,
     ) {
       const sys = yield* systemPaths()
       const already = extract(messages)
@@ -191,11 +215,18 @@ export const layer: Layer.Layer<
 
       const target = path.resolve(filepath)
       let current = path.dirname(target)
+      // slim keeps instruction bodies out of the system prompt, so the ones the
+      // system prompt only points at have to arrive here instead: the walk
+      // reaches the root and no longer skips those files, capped so a long
+      // AGENTS.md cannot blow up a single read. `already` makes it once per
+      // session, since it reads the paths off the transcript.
+      const slim = profile === "slim"
 
       // Walk upward from the file being read and attach nearby instruction files once per message.
-      while (current.startsWith(root) && current !== root) {
+      while (current.startsWith(root) && (slim || current !== root)) {
         const found = yield* find(current)
-        if (!found || found === target || sys.has(found) || already.has(found)) {
+        if (!found || found === target || (!slim && sys.has(found)) || already.has(found)) {
+          if (current === root) break
           current = path.dirname(current)
           continue
         }
@@ -206,6 +237,7 @@ export const layer: Layer.Layer<
           s.claims.set(messageID, set)
         }
         if (set.has(found)) {
+          if (current === root) break
           current = path.dirname(current)
           continue
         }
@@ -213,9 +245,11 @@ export const layer: Layer.Layer<
         set.add(found)
         const content = yield* read(found)
         if (content) {
-          results.push({ filepath: found, content: `Instructions from: ${found}\n${content}` })
+          const body = slim && content.length > SLIM_MAX_CHARS ? content.slice(0, SLIM_MAX_CHARS).trimEnd() : content
+          results.push({ filepath: found, content: `Instructions from: ${found}\n${body}` })
         }
 
+        if (current === root) break
         current = path.dirname(current)
       }
 

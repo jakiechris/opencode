@@ -52,6 +52,7 @@ export const dict = {
   "command.language.set": "使用语言：{{language}}",
 
   "command.session.new": "新建会话",
+  "command.session.newSlim": "新建 slim 会话",
 
   "command.file.open": "打开文件",
 
@@ -301,7 +302,6 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "此处仅能附加图片、PDF 或文本文件。",
   "prompt.toast.modelAgentRequired.title": "请选择智能体和模型",
   "prompt.toast.modelAgentRequired.description": "发送提示前请先选择智能体和模型。",
-  "prompt.toast.worktreeCreateFailed.title": "创建工作树失败",
   "prompt.toast.sessionCreateFailed.title": "创建会话失败",
   "prompt.toast.shellSendFailed.title": "发送 shell 命令失败",
   "prompt.toast.commandSendFailed.title": "发送命令失败",
@@ -311,8 +311,6 @@ export const dict = {
   "dialog.mcp.title": "MCPs",
   "dialog.mcp.description": "已启用 {{enabled}} / {{total}}",
   "dialog.mcp.empty": "未配置 MCPs",
-
-  "dialog.lsp.empty": "已从文件类型自动检测到 LSPs",
 
   "dialog.plugins.empty": "在 opencode.json 中配置的插件",
 
@@ -523,7 +521,6 @@ export const dict = {
   "session.review.filesChanged": "{{count}} 个文件变更",
   "session.review.change.one": "更改",
   "session.review.change.other": "更改",
-  "session.review.loadingChanges": "正在加载更改...",
   "session.review.empty": "此会话暂无更改",
   "session.review.noVcs": "未检测到 Git 版本控制系统，无法显示更改",
   "session.review.noSnapshot": "配置中已禁用快照跟踪，因此会话更改不可用",
@@ -554,8 +551,6 @@ export const dict = {
   "session.revertDock.restore": "恢复消息",
   "session.new.title": "构建任何东西",
   "session.new.worktree.main": "主分支",
-  "session.new.worktree.mainWithBranch": "主分支（{{branch}}）",
-  "session.new.worktree.create": "创建新的 worktree",
   "session.new.lastModified": "最后修改",
   "session.header.search.placeholder": "搜索 {{project}}",
   "session.header.searchFiles": "搜索文件",
@@ -569,7 +564,6 @@ export const dict = {
   "status.popover.ariaLabel": "服务器配置",
   "status.popover.tab.servers": "服务器",
   "status.popover.tab.mcp": "MCP",
-  "status.popover.tab.lsp": "LSP",
   "status.popover.tab.plugins": "插件",
   "status.popover.action.manageServers": "管理服务器",
 
@@ -584,9 +578,6 @@ export const dict = {
   "session.share.action.view": "查看",
   "session.share.copy.copied": "已复制",
   "session.share.copy.copyLink": "复制链接",
-
-  "lsp.tooltip.none": "没有 LSP 服务器",
-  "lsp.label.connected": "{{count}} LSP",
 
   "prompt.loading": "正在加载提示...",
 
@@ -603,7 +594,6 @@ export const dict = {
   "common.moreOptions": "更多选项",
   "common.learnMore": "了解更多",
   "common.rename": "重命名",
-  "common.reset": "重置",
   "common.archive": "归档",
   "common.delete": "删除",
   "common.close": "关闭",
@@ -819,31 +809,8 @@ export const dict = {
   "session.delete.confirm": '删除会话 "{{name}}"？',
   "session.delete.button": "删除会话",
 
-  "workspace.new": "新建工作区",
   "workspace.type.local": "本地",
   "workspace.type.sandbox": "沙盒",
-  "workspace.create.failed.title": "创建工作区失败",
-  "workspace.delete.failed.title": "删除工作区失败",
-  "workspace.resetting.title": "正在重置工作区",
-  "workspace.resetting.description": "这可能需要一点时间。",
-  "workspace.reset.failed.title": "重置工作区失败",
-  "workspace.reset.success.title": "工作区已重置",
-  "workspace.reset.success.description": "工作区已与默认分支保持一致。",
-  "workspace.error.stillPreparing": "工作区仍在准备中",
-  "workspace.status.checking": "正在检查未合并的更改...",
-  "workspace.status.error": "无法验证 git 状态。",
-  "workspace.status.clean": "未检测到未合并的更改。",
-  "workspace.status.dirty": "检测到未合并的更改。",
-  "workspace.delete.title": "删除工作区",
-  "workspace.delete.confirm": '删除工作区 "{{name}}"？',
-  "workspace.delete.button": "删除工作区",
-  "workspace.reset.title": "重置工作区",
-  "workspace.reset.confirm": '重置工作区 "{{name}}"？',
-  "workspace.reset.button": "重置工作区",
-  "workspace.reset.archived.none": "不会归档任何活跃会话。",
-  "workspace.reset.archived.one": "将归档 1 个会话。",
-  "workspace.reset.archived.many": "将归档 {{count}} 个会话。",
-  "workspace.reset.note": "这将把工作区重置为与默认分支一致。",
   "common.open": "打开",
   "dialog.releaseNotes.action.getStarted": "开始",
   "dialog.releaseNotes.action.next": "下一步",
@@ -926,7 +893,6 @@ export const dict = {
   "error.page.circular": "[循环]",
   "error.serverSDK.noServerAvailable": "无可用服务器",
   "error.serverSDK.serverNotAvailable": "服务器不可用",
-  "error.childStore.persistedCacheCreateFailed": "创建持久化缓存失败",
   "error.childStore.persistedProjectMetadataCreateFailed": "创建持久化项目元数据失败",
   "error.childStore.persistedProjectIconCreateFailed": "创建持久化项目图标失败",
   "error.childStore.storeCreateFailed": "创建存储失败",

@@ -24,7 +24,7 @@ import { createMediaQuery } from "@solid-primitives/media"
 import { readSessionTabsRemovedDetail, SESSION_TABS_REMOVED_EVENT } from "@/components/titlebar-session-events"
 import { useGlobal } from "@/context/global"
 import { ServerConnection, useServer } from "@/context/server"
-import { tabKey, useTabs } from "@/context/tabs"
+import { tabKey, useTabs, type DraftTab } from "@/context/tabs"
 import "./titlebar.css"
 import { newTabTooltipKeybind } from "./command-tooltip-keybind"
 
@@ -311,17 +311,20 @@ export function Titlebar(props: { update?: TitlebarUpdate }) {
               tabsStoreActions.removeSessions(detail)
             })
 
-            const openNewTab = () => {
+            const openNewTab = (promptProfile?: DraftTab["promptProfile"]) => {
               const route = layout.route()
               const activeSession = session()
               if (route.type === "session" && activeSession) {
-                tabs.newDraft({ server: route.server ?? server.key, directory: activeSession.directory }, "")
+                tabs.newDraft(
+                  { server: route.server ?? server.key, directory: activeSession.directory, promptProfile },
+                  "",
+                )
                 return
               }
 
               const current = layout.projects.list()[0]
               if (current) {
-                tabs.newDraft({ server: server.key, directory: current.worktree }, "")
+                tabs.newDraft({ server: server.key, directory: current.worktree, promptProfile }, "")
                 return
               }
 
@@ -331,7 +334,7 @@ export function Titlebar(props: { update?: TitlebarUpdate }) {
               })[0]
               if (!fallback) return
 
-              tabs.newDraft({ server: fallback.server, directory: fallback.project.worktree }, "")
+              tabs.newDraft({ server: fallback.server, directory: fallback.project.worktree, promptProfile }, "")
             }
             const toggleHome = () => tabs.toggleHome({ home: layout.route().type === "home", current: currentTab() })
 
@@ -356,7 +359,14 @@ export function Titlebar(props: { update?: TitlebarUpdate }) {
                   title: language.t("command.session.new"),
                   keybind: "mod+t",
                   hidden: true,
-                  onSelect: openNewTab,
+                  onSelect: () => openNewTab(),
+                },
+                {
+                  id: "tab.new.slim",
+                  category: "tab",
+                  title: language.t("command.session.newSlim"),
+                  hidden: true,
+                  onSelect: () => openNewTab("slim"),
                 },
                 current && {
                   id: "tab.close",
@@ -476,8 +486,19 @@ export function Titlebar(props: { update?: TitlebarUpdate }) {
                       size="large"
                       class="shrink-0"
                       icon={<IconV2 name="plus" />}
-                      onClick={openNewTab}
+                      onClick={() => openNewTab()}
                       aria-label={language.t("command.session.new")}
+                    />
+                  </TooltipV2>
+                  <TooltipV2 placement="bottom" value={language.t("command.session.newSlim")}>
+                    <IconButtonV2
+                      type="button"
+                      variant="ghost-muted"
+                      size="large"
+                      class="shrink-0"
+                      icon={<IconV2 name="bolt" />}
+                      onClick={() => openNewTab("slim")}
+                      aria-label={language.t("command.session.newSlim")}
                     />
                   </TooltipV2>
                 </Show>

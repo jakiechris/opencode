@@ -13,6 +13,7 @@ import { HttpApiApp } from "../../src/server/routes/instance/httpapi/server"
 import { resetDatabase } from "../fixture/db"
 import { disposeAllInstances, tmpdir, tmpdirScoped } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
+import { serverAddress } from "../lib/server-address"
 
 const context = Context.empty() as Context.Context<unknown>
 const testPty = process.platform === "win32" ? test.skip : test
@@ -55,7 +56,7 @@ const effectIt = testEffect(
 
 const directoryHeader = (dir: string) => HttpClientRequest.setHeader("x-opencode-directory", dir)
 
-const serverUrl = () => HttpServer.HttpServer.use((server) => Effect.succeed(HttpServer.formatAddress(server.address)))
+const serverUrl = () => HttpServer.HttpServer.use((server) => Effect.succeed(serverAddress(server.address)))
 
 afterEach(async () => {
   await disposeAllInstances()

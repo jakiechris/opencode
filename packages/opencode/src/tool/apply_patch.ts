@@ -10,6 +10,7 @@ import { assertExternalDirectoryEffect } from "./external-directory"
 import { trimDiff } from "./edit"
 import { FSUtil } from "@opencode-ai/core/fs-util"
 import DESCRIPTION from "./apply_patch.txt"
+import DESCRIPTION_SLIM from "./apply_patch-slim.txt"
 import { FileSystem } from "@opencode-ai/core/filesystem"
 import * as Bom from "@/util/bom"
 
@@ -280,6 +281,7 @@ export const ApplyPatchTool = Tool.define(
 
     return {
       description: DESCRIPTION,
+      slim: { description: DESCRIPTION_SLIM },
       parameters: Parameters,
       execute: (params: Schema.Schema.Type<typeof Parameters>, ctx: Tool.Context) =>
         run(params, ctx).pipe(Effect.orDie),

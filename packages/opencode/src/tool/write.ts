@@ -4,6 +4,7 @@ import { Effect } from "effect"
 import * as Tool from "./tool"
 import { createTwoFilesPatch } from "diff"
 import DESCRIPTION from "./write.txt"
+import DESCRIPTION_SLIM from "./write-slim.txt"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { FileSystem } from "@opencode-ai/core/filesystem"
 import { Watcher } from "@opencode-ai/core/filesystem/watcher"
@@ -28,6 +29,7 @@ export const WriteTool = Tool.define(
 
     return {
       description: DESCRIPTION,
+      slim: { description: DESCRIPTION_SLIM, parameters: { filePath: "", content: "" } },
       parameters: Parameters,
       execute: (params: { content: string; filePath: string }, ctx: Tool.Context) =>
         Effect.gen(function* () {

@@ -1,0 +1,6 @@
+Read a text file or a directory and return line-numbered content as `<line>: <content>`.
+
+- `filePath` must be absolute.
+- Returns up to 2000 lines from `offset` (1-indexed); lines over 2000 chars are truncated.
+- Images and PDFs are returned as attachments.
+- A directory lists entries one per line, with a trailing `/` for subdirectories.

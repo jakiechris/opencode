@@ -22,6 +22,7 @@ export {
   Part,
   PartID,
   PatchPart,
+  PromptProfile,
   Range,
   ReasoningPart,
   ResourceSource,

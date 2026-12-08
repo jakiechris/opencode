@@ -1,0 +1,6 @@
+Launch a subagent to handle an open-ended, multi-step task autonomously.
+
+- Use it for exploration whose scope you cannot name up front. For a known path, class, or 2-3 known files, use read / glob / grep directly.
+- Launch independent subagents in one message. Once delegated, do not redo that work yourself.
+- The subagent starts with a fresh context and returns one message you must relay; pass `task_id` to continue an earlier one.
+- Say in the prompt whether it should write code or only research, and exactly what to report back.

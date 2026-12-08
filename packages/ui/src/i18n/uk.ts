@@ -1,7 +1,5 @@
 export const dict: Record<string, string> = {
   "ui.sessionReview.title": "Зміни сесії",
-  "ui.sessionReview.title.git": "Зміни Git",
-  "ui.sessionReview.title.branch": "Зміни гілки",
   "ui.sessionReview.title.lastTurn": "Зміни останнього кроку",
   "ui.sessionReview.diffStyle.unified": "Об'єднаний",
   "ui.sessionReview.diffStyle.split": "Розділений",

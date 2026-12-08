@@ -8,7 +8,6 @@ import { Mark } from "@opencode-ai/ui/logo"
 import { getDirectory, getFilename } from "@opencode-ai/core/util/path"
 
 const MAIN_WORKTREE = "main"
-const CREATE_WORKTREE = "create"
 const ROOT_CLASS = "size-full flex flex-col"
 
 interface NewSessionViewProps {
@@ -21,29 +20,15 @@ export function NewSessionView(props: NewSessionViewProps) {
   const language = useLanguage()
 
   const sandboxes = createMemo(() => sync().project?.sandboxes ?? [])
-  const options = createMemo(() => [MAIN_WORKTREE, ...sandboxes(), CREATE_WORKTREE])
+  const options = createMemo(() => [MAIN_WORKTREE, ...sandboxes()])
   const current = createMemo(() => {
     const selection = props.worktree
     if (options().includes(selection)) return selection
     return MAIN_WORKTREE
   })
   const projectRoot = createMemo(() => sync().project?.worktree ?? sdk().directory)
-  const isWorktree = createMemo(() => {
-    const project = sync().project
-    if (!project) return false
-    return sdk().directory !== project.worktree
-  })
-
   const label = (value: string) => {
-    if (value === MAIN_WORKTREE) {
-      if (isWorktree()) return language.t("session.new.worktree.main")
-      const branch = sync().data.vcs?.branch
-      if (branch) return language.t("session.new.worktree.mainWithBranch", { branch })
-      return language.t("session.new.worktree.main")
-    }
-
-    if (value === CREATE_WORKTREE) return language.t("session.new.worktree.create")
-
+    if (value === MAIN_WORKTREE) return language.t("session.new.worktree.main")
     return getFilename(value)
   }
 

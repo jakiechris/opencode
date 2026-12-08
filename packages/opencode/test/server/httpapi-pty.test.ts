@@ -11,6 +11,7 @@ import * as Socket from "effect/unstable/socket/Socket"
 import { HttpApiApp } from "../../src/server/routes/instance/httpapi/server"
 import { Pty } from "@opencode-ai/core/pty"
 import { testEffect } from "../lib/effect"
+import { serverAddress } from "../lib/server-address"
 
 const testPty = process.platform === "win32" ? test.skip : test
 
@@ -47,7 +48,7 @@ function app() {
 }
 
 function serverUrl() {
-  return HttpServer.HttpServer.use((server) => Effect.succeed(HttpServer.formatAddress(server.address)))
+  return HttpServer.HttpServer.use((server) => Effect.succeed(serverAddress(server.address)))
 }
 
 const directoryHeader = (dir: string) => HttpClientRequest.setHeader("x-opencode-directory", dir)

@@ -233,6 +233,23 @@ describe("Session", () => {
     }),
   )
 
+  it.instance("persists promptProfile and defaults it to absent", () =>
+    Effect.gen(function* () {
+      const session = yield* SessionNs.Service
+      const slim = yield* Effect.acquireRelease(session.create({ title: "slim", promptProfile: "slim" }), (info) =>
+        session.remove(info.id).pipe(Effect.ignore),
+      )
+      const full = yield* Effect.acquireRelease(session.create({ title: "full" }), (info) =>
+        session.remove(info.id).pipe(Effect.ignore),
+      )
+
+      expect(slim.promptProfile).toBe("slim")
+      expect((yield* session.get(slim.id)).promptProfile).toBe("slim")
+      expect(full.promptProfile).toBeUndefined()
+      expect((yield* session.get(full.id)).promptProfile).toBeUndefined()
+    }),
+  )
+
   it.instance("omits metadata when not provided", () =>
     Effect.gen(function* () {
       const session = yield* SessionNs.Service

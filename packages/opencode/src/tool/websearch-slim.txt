@@ -1,0 +1,3 @@
+Search the web and return content from the most relevant pages. Use it for anything past your knowledge cutoff.
+
+The current year is {{year}}; include it when searching for recent information (search "AI news {{year}}", not an earlier year).
