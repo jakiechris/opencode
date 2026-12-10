@@ -152,6 +152,23 @@ describe("session.system", () => {
     }),
   )
 
+  it.effect("slim-cn skills output uses the Chinese header and full descriptions", () =>
+    Effect.gen(function* () {
+      const prompt = yield* SystemPrompt.Service
+      const output = yield* prompt.skills(build, "slim-cn")
+
+      expect(output).toBe(
+        [
+          "技能（完整列表；需要时用 skill 工具按名称加载，不要再搜索）：",
+          "- alpha-skill: Alpha skill.",
+          "- long-skill: " + "Trigger condition. ".repeat(15) + "Trailing clause without a period",
+          "- middle-skill: Middle skill.",
+          "- zeta-skill: Zeta skill.",
+        ].join("\n"),
+      )
+    }),
+  )
+
   it.effect("slim MCP output drops the per-line indentation", () =>
     Effect.gen(function* () {
       const prompt = yield* SystemPrompt.Service

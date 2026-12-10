@@ -167,18 +167,25 @@ export const layerWith = (options?: LayerOptions) =>
                 )
               }
               const list = projectors.get(event.type) ?? []
+              // Per-statement timings for one durable commit. A durable commit is one
+              // transaction, so the gap between `duration` and the step sums is the
+              // SQLite commit (fsync), which dominates on slow filesystems.
+              const started = Date.now()
+              const step = { read: 0, project: 0, sequence: 0, record: 0 }
               return yield* Effect.uninterruptible(
                 Effect.gen(function* () {
                   const committed = yield* db
                     .transaction(
                       () =>
                         Effect.gen(function* () {
+                          const at = Date.now()
                           const row = yield* db
                             .select({ seq: EventSequenceTable.seq, ownerID: EventSequenceTable.owner_id })
                             .from(EventSequenceTable)
                             .where(eq(EventSequenceTable.aggregate_id, aggregateID))
                             .get()
                             .pipe(Effect.orDie)
+                          step.read = Date.now() - at
                           const latest = row?.seq ?? -1
                           const encoded = Schema.encodeUnknownSync(definition.data)(event.data) as Record<
                             string,
@@ -250,10 +257,13 @@ export const layerWith = (options?: LayerOptions) =>
                             ...event,
                             durable: { aggregateID, seq, version: durable.version },
                           } as Payload
+                          const projectStarted = Date.now()
                           for (const projector of list) {
                             yield* projector(committed)
                           }
+                          step.project = Date.now() - projectStarted
                           if (commit) yield* commit(seq)
+                          const sequenceStarted = Date.now()
                           yield* db
                             .insert(EventSequenceTable)
                             .values([{ aggregate_id: aggregateID, seq, owner_id: input?.ownerID }])
@@ -266,6 +276,8 @@ export const layerWith = (options?: LayerOptions) =>
                             })
                             .run()
                             .pipe(Effect.orDie)
+                          step.sequence = Date.now() - sequenceStarted
+                          const recordStarted = Date.now()
                           yield* db
                             .insert(EventTable)
                             .values([
@@ -279,11 +291,13 @@ export const layerWith = (options?: LayerOptions) =>
                             ])
                             .run()
                             .pipe(Effect.orDie)
+                          step.record = Date.now() - recordStarted
                           return { aggregateID, seq }
                         }),
                       { behavior: "immediate" },
                     )
                     .pipe(Effect.orDie)
+                  const wakeStarted = Date.now()
                   if (committed) {
                     yield* Effect.forEach(
                       pubsub.durable.get(committed.aggregateID) ?? [],
@@ -291,6 +305,16 @@ export const layerWith = (options?: LayerOptions) =>
                       { discard: true },
                     )
                   }
+                  yield* Effect.logInfo("[event] durable commit", {
+                    type: event.type,
+                    aggregateID,
+                    duration: Date.now() - started,
+                    read: step.read,
+                    project: step.project,
+                    sequence: step.sequence,
+                    record: step.record,
+                    wake: Date.now() - wakeStarted,
+                  })
                   return committed
                 }),
               )

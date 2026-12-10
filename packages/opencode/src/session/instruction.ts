@@ -160,7 +160,7 @@ export const layer: Layer.Layer<
     const system = Effect.fn("Instruction.system")(function* (profile?: SessionV1.PromptProfile) {
       const config = yield* cfg.get()
       const paths = yield* systemPaths()
-      if (profile === "slim") {
+      if (profile === "slim" || profile === "slim-cn") {
         // A bare path makes the model shell out to read it on the very first turn, which
         // costs an extra provider round trip and interrupts the user for bash permission.
         // Inlining a small rules file is cheaper than that hunt; oversized ones stay paths
@@ -170,13 +170,16 @@ export const layer: Layer.Layer<
         if (project.length === 0) return []
         const bodies = yield* Effect.forEach(project, read, { concurrency: 8 })
         const oversized = project.filter((_, index) => (bodies[index]?.length ?? 0) > SLIM_MAX_CHARS)
+        const zh = profile === "slim-cn"
         return [
           ...project.flatMap((item, index) =>
             bodies[index] && bodies[index]!.length <= SLIM_MAX_CHARS
-              ? [`Project rules from: ${item}\n${bodies[index]}`]
+              ? [zh ? `项目规则（来自：${item}）\n${bodies[index]}` : `Project rules from: ${item}\n${bodies[index]}`]
               : [],
           ),
-          ...(oversized.length === 0 ? [] : [`Project rules, read before editing: ${oversized.join(" ")}`]),
+          ...(oversized.length === 0
+            ? []
+            : [zh ? `项目规则，编辑前请先阅读：${oversized.join(" ")}` : `Project rules, read before editing: ${oversized.join(" ")}`]),
         ]
       }
       const urls = (config.instructions ?? []).filter(
@@ -219,7 +222,7 @@ export const layer: Layer.Layer<
       // reaches the root and no longer skips those files, capped so a long
       // AGENTS.md cannot blow up a single read. `already` makes it once per
       // session, since it reads the paths off the transcript.
-      const slim = profile === "slim"
+      const slim = profile === "slim" || profile === "slim-cn"
 
       // Walk upward from the file being read and attach nearby instruction files once per message.
       while (current.startsWith(root) && (slim || current !== root)) {
@@ -244,7 +247,13 @@ export const layer: Layer.Layer<
         set.add(found)
         const content = yield* read(found)
         if (content) {
-          results.push({ filepath: found, content: `Instructions from: ${found}\n${content}` })
+          results.push({
+            filepath: found,
+            content:
+              profile === "slim-cn"
+                ? `说明（来自：${found}）\n${content}`
+                : `Instructions from: ${found}\n${content}`,
+          })
         }
 
         if (current === root) break

@@ -5,6 +5,7 @@ import * as Tool from "./tool"
 import { FSUtil } from "@opencode-ai/core/fs-util"
 import DESCRIPTION from "./read.txt"
 import DESCRIPTION_SLIM from "./read-slim.txt"
+import DESCRIPTION_CN from "./read-cn.txt"
 import { InstanceState } from "@/effect/instance-state"
 import { assertExternalDirectoryEffect } from "./external-directory"
 import { Instruction } from "../session/instruction"
@@ -372,6 +373,14 @@ export const ReadTool = Tool.define<
       slim: {
         description: DESCRIPTION_SLIM,
         parameters: { filePath: "", offset: "", limit: "" },
+      },
+      cn: {
+        description: DESCRIPTION_CN,
+        parameters: {
+          filePath: "要读取的文件或目录的绝对路径",
+          offset: "从第几行开始读取（从 1 开始）",
+          limit: "最多读取的行数（默认 2000）",
+        },
       },
       parameters: Parameters,
       execute: (params: Schema.Schema.Type<typeof Parameters>, ctx: Tool.Context<Metadata>) =>

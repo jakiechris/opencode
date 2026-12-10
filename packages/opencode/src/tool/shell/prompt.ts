@@ -1,6 +1,7 @@
 import { Schema } from "effect"
 import DESCRIPTION from "./shell.txt"
 import DESCRIPTION_SLIM from "./shell-slim.txt"
+import DESCRIPTION_SLIM_CN from "./shell-slim-cn.txt"
 import { PositiveInt } from "@opencode-ai/core/schema"
 import { Global } from "@opencode-ai/core/global"
 import { ShellID } from "./id"
@@ -284,6 +285,21 @@ export function render(name: string, platform: NodeJS.Platform, limits: Limits, 
         defaultTimeoutMs: defaultTimeoutMs.toString(),
       }),
       parameters: { command: "", timeout: "", workdir: "" },
+    },
+    cn: {
+      description: renderPrompt(DESCRIPTION_SLIM_CN, {
+        os: platform,
+        shell: name,
+        tmp: Global.Path.tmp,
+        maxLines: limits.maxLines.toString(),
+        maxBytes: limits.maxBytes.toString(),
+        defaultTimeoutMs: defaultTimeoutMs.toString(),
+      }),
+      parameters: {
+        command: "要执行的命令",
+        timeout: "可选的超时时间，单位毫秒",
+        workdir: "运行命令的工作目录，默认为当前目录。用它代替 'cd' 命令。",
+      },
     },
     description: renderPrompt(DESCRIPTION, {
       intro: selected.intro,

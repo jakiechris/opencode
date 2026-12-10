@@ -211,9 +211,11 @@ export const layer = Layer.effect(
     })
 
     const fromDirectory = Effect.fn("Project.fromDirectory")(function* (directory: string) {
+      const started = Date.now()
       yield* Effect.logInfo("fromDirectory", { directory })
 
       const data = yield* projectV2.resolve(AbsolutePath.make(directory))
+      yield* Effect.logInfo("[project] resolved", { directory, duration: Date.now() - started })
       const worktree = data.id === ProjectV2.ID.make("global") && !data.vcs ? "/" : data.directory
 
       // Phase 2: upsert
@@ -287,6 +289,7 @@ export const layer = Layer.effect(
         })
         .run()
         .pipe(Effect.orDie)
+      yield* Effect.logInfo("[project] upserted", { directory, duration: Date.now() - started })
 
       if (projectID !== ProjectV2.ID.global) {
         yield* db
@@ -306,6 +309,7 @@ export const layer = Layer.effect(
       if (projectID !== ProjectV2.ID.global && data.vcs?.type === "git") {
         yield* projectV2.commit({ store: data.vcs.store, id: data.id })
       }
+      yield* Effect.logInfo("[project] fromDirectory ready", { directory, duration: Date.now() - started })
       return { project: result, sandbox: data.vcs ? data.directory : worktree }
     })
 

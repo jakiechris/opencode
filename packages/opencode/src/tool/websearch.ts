@@ -4,6 +4,7 @@ import * as Tool from "./tool"
 import * as McpWebSearch from "./mcp-websearch"
 import DESCRIPTION from "./websearch.txt"
 import DESCRIPTION_SLIM from "./websearch-slim.txt"
+import DESCRIPTION_CN from "./websearch-cn.txt"
 import { checksum } from "@opencode-ai/core/util/encode"
 import { InstallationVersion } from "@opencode-ai/core/installation/version"
 import { RuntimeFlags } from "@/effect/runtime-flags"
@@ -109,6 +110,19 @@ export const WebSearchTool = Tool.define(
       },
       get slim() {
         return { description: DESCRIPTION_SLIM.replaceAll("{{year}}", new Date().getFullYear().toString()) }
+      },
+      get cn() {
+        return {
+          description: DESCRIPTION_CN.replaceAll("{{year}}", new Date().getFullYear().toString()),
+          parameters: {
+            query: "搜索关键词",
+            numResults: "返回的搜索结果数量（默认 8）",
+            livecrawl:
+              "实时抓取模式：'fallback' 表示缓存内容不可用时用实时抓取兜底，'preferred' 表示优先实时抓取（默认 'fallback'）",
+            type: "搜索类型：'auto' 均衡（默认）、'fast' 快速、'deep' 全面",
+            contextMaxCharacters: "面向 LLM 的上下文字符上限（默认 10000）",
+          },
+        }
       },
       parameters: Parameters,
       execute: (params: Schema.Schema.Type<typeof Parameters>, ctx: Tool.Context) =>

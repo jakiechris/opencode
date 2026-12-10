@@ -37,11 +37,28 @@ export const layer = Layer.effect(
     })
 
     const create = Effect.fn("SessionShare.create")(function* (input?: Session.CreateInput) {
+      const started = Date.now()
       const result = yield* session.create(input)
-      if (result.parentID) return result
+      yield* Effect.logInfo("[session.share] session ready", {
+        sessionID: result.id,
+        duration: Date.now() - started,
+      })
+      if (result.parentID) {
+        yield* Effect.logInfo("[session.share] done", {
+          sessionID: result.id,
+          duration: Date.now() - started,
+          sharing: false,
+        })
+        return result
+      }
       const conf = yield* cfg.get()
-      if (!(flags.autoShare || conf.share === "auto")) return result
-      yield* share(result.id).pipe(Effect.ignore, Effect.forkIn(scope))
+      const sharing = flags.autoShare || conf.share === "auto"
+      if (sharing) yield* share(result.id).pipe(Effect.ignore, Effect.forkIn(scope))
+      yield* Effect.logInfo("[session.share] done", {
+        sessionID: result.id,
+        duration: Date.now() - started,
+        sharing,
+      })
       return result
     })
 

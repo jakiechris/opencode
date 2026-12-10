@@ -16,7 +16,7 @@ import { SessionCompaction } from "./compaction"
 import { SystemPrompt } from "./system"
 import { Instruction } from "./instruction"
 import { Plugin } from "../plugin"
-import { MAX_STEPS_PROMPT } from "@opencode-ai/core/session/runner/max-steps"
+import { MAX_STEPS_PROMPT, MAX_STEPS_PROMPT_CN } from "@opencode-ai/core/session/runner/max-steps"
 import { ToolRegistry } from "@/tool/registry"
 import { MCP } from "../mcp"
 import { ulid } from "ulid"
@@ -82,6 +82,7 @@ IMPORTANT:
 - This tool provides your final answer - no further actions are taken after calling it`
 
 const STRUCTURED_OUTPUT_SYSTEM_PROMPT = `IMPORTANT: The user has requested structured output. You MUST use the StructuredOutput tool to provide your final response. Do NOT respond with plain text - you MUST call the StructuredOutput tool with your answer formatted according to the schema.`
+const STRUCTURED_OUTPUT_SYSTEM_PROMPT_CN = `重要：用户要求结构化输出。必须使用 StructuredOutput 工具给出最终回复。不要用纯文本回答——必须按 schema 调用 StructuredOutput 工具提交答案。`
 
 function mcpResourceBase64Size(value: string) {
   const trimmed = value.replace(/\s/g, "")
@@ -1340,7 +1341,12 @@ export const layer = Layer.effect(
               ...(skills ? [skills] : []),
             ]
             const format = lastUser.format ?? { type: "text" as const }
-            if (format.type === "json_schema") system.push(STRUCTURED_OUTPUT_SYSTEM_PROMPT)
+            if (format.type === "json_schema")
+              system.push(
+                session.promptProfile === "slim-cn"
+                  ? STRUCTURED_OUTPUT_SYSTEM_PROMPT_CN
+                  : STRUCTURED_OUTPUT_SYSTEM_PROMPT,
+              )
             const result = yield* handle.process({
               user: lastUser,
               agent,
@@ -1351,7 +1357,14 @@ export const layer = Layer.effect(
               system,
               messages: [
                 ...modelMsgs,
-                ...(isLastStep ? [{ role: "assistant" as const, content: MAX_STEPS_PROMPT }] : []),
+                ...(isLastStep
+                  ? [
+                      {
+                        role: "assistant" as const,
+                        content: session.promptProfile === "slim-cn" ? MAX_STEPS_PROMPT_CN : MAX_STEPS_PROMPT,
+                      },
+                    ]
+                  : []),
               ],
               tools,
               model,

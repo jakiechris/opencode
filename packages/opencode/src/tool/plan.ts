@@ -9,6 +9,7 @@ import { Provider } from "@/provider/provider"
 import { InstanceState } from "@/effect/instance-state"
 import { MessageID, PartID } from "../session/schema"
 import EXIT_DESCRIPTION from "./plan-exit.txt"
+import EXIT_DESCRIPTION_CN from "./plan-exit-cn.txt"
 
 export const Parameters = Schema.Struct({})
 
@@ -21,6 +22,7 @@ export const PlanExitTool = Tool.define(
 
     return {
       description: EXIT_DESCRIPTION,
+      cn: { description: EXIT_DESCRIPTION_CN },
       parameters: Parameters,
       execute: (_params: {}, ctx: Tool.Context) =>
         Effect.gen(function* () {

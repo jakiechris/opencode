@@ -48,6 +48,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   promptOps: TaskPromptOps
 }) {
   const tools: Record<string, AITool> = {}
+  const zh = input.session.promptProfile === "slim-cn"
   const run = yield* EffectBridge.make()
   const plugin = yield* Plugin.Service
   const permission = yield* Permission.Service
@@ -172,15 +173,18 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   )
   if (hasMcpResourceServer) {
     tools[MCP_RESOURCE_TOOLS.list] = tool({
-      description:
-        "Lists resources provided by connected MCP servers. Resources provide context such as files, database schemas, or application-specific information.",
+      description: zh
+        ? "列出已连接 MCP 服务器提供的资源。资源提供文件、数据库结构或应用特定信息等上下文。"
+        : "Lists resources provided by connected MCP servers. Resources provide context such as files, database schemas, or application-specific information.",
       inputSchema: jsonSchema(
         ProviderTransform.schema(input.model, {
           type: "object",
           properties: {
             server: {
               type: "string",
-              description: "Optional MCP server name. When omitted, lists resources from every connected server.",
+              description: zh
+                ? "可选的 MCP 服务器名称。省略时列出所有已连接服务器的资源。"
+                : "Optional MCP server name. When omitted, lists resources from every connected server.",
             },
           },
           additionalProperties: false,
@@ -262,16 +266,18 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     })
 
     tools[MCP_RESOURCE_TOOLS.listTemplates] = tool({
-      description:
-        "Lists resource templates provided by connected MCP servers. Resource templates are parameterized resources that can be read after filling in their URI template.",
+      description: zh
+        ? "列出已连接 MCP 服务器提供的资源模板。资源模板是参数化资源，填好 URI 模板后即可读取。"
+        : "Lists resource templates provided by connected MCP servers. Resource templates are parameterized resources that can be read after filling in their URI template.",
       inputSchema: jsonSchema(
         ProviderTransform.schema(input.model, {
           type: "object",
           properties: {
             server: {
               type: "string",
-              description:
-                "Optional MCP server name. When omitted, lists resource templates from every connected server.",
+              description: zh
+                ? "可选的 MCP 服务器名称。省略时列出所有已连接服务器的资源模板。"
+                : "Optional MCP server name. When omitted, lists resource templates from every connected server.",
             },
           },
           additionalProperties: false,
@@ -353,19 +359,24 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     })
 
     tools[MCP_RESOURCE_TOOLS.read] = tool({
-      description:
-        "Read a specific resource from an MCP server using the server name and resource URI. The URI is an MCP identifier and does not need to be a file URL.",
+      description: zh
+        ? "使用服务器名称和资源 URI 读取 MCP 服务器上的特定资源。URI 是 MCP 标识符，不必是文件 URL。"
+        : "Read a specific resource from an MCP server using the server name and resource URI. The URI is an MCP identifier and does not need to be a file URL.",
       inputSchema: jsonSchema(
         ProviderTransform.schema(input.model, {
           type: "object",
           properties: {
             server: {
               type: "string",
-              description: "MCP server name exactly as returned by list_mcp_resources.",
+              description: zh
+                ? "MCP 服务器名称，必须与 list_mcp_resources 返回的完全一致。"
+                : "MCP server name exactly as returned by list_mcp_resources.",
             },
             uri: {
               type: "string",
-              description: "Resource URI to read. Use the exact URI string returned by list_mcp_resources.",
+              description: zh
+                ? "要读取的资源 URI。使用 list_mcp_resources 返回的原始 URI 字符串。"
+                : "Resource URI to read. Use the exact URI string returned by list_mcp_resources.",
             },
           },
           required: ["server", "uri"],

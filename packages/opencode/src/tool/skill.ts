@@ -5,6 +5,7 @@ import { Skill } from "../skill"
 import * as Tool from "./tool"
 import DESCRIPTION from "./skill.txt"
 import DESCRIPTION_SLIM from "./skill-slim.txt"
+import DESCRIPTION_CN from "./skill-cn.txt"
 
 export const Parameters = Schema.Struct({
   name: Schema.String.annotate({ description: "The name of the skill from available_skills" }),
@@ -19,6 +20,10 @@ export const SkillTool = Tool.define(
     return {
       description: DESCRIPTION,
       slim: { description: DESCRIPTION_SLIM, parameters: { name: "" } },
+      cn: {
+        description: DESCRIPTION_CN,
+        parameters: { name: "要加载的技能名称，来自系统提示中的技能列表" },
+      },
       parameters: Parameters,
       execute: (params: Schema.Schema.Type<typeof Parameters>, ctx: Tool.Context) =>
         Effect.gen(function* () {

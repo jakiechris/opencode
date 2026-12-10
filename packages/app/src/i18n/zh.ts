@@ -53,6 +53,7 @@ export const dict = {
 
   "command.session.new": "新建会话",
   "command.session.newSlim": "新建 slim 会话",
+  "command.session.newSlimCn": "新建 slim-cn 会话",
 
   "command.file.open": "打开文件",
 

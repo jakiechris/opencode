@@ -1,0 +1,14 @@
+用面向文件的 diff 编辑文件。每个操作需要以下三种头部之一：`*** Add File: <path>`（后续每一行都是 `+` 行）、`*** Delete File: <path>`（后面没有内容）或 `*** Update File: <path>`（可选跟一行 `*** Move to: <path>`）。
+
+```
+*** Begin Patch
+*** Add File: hello.txt
++Hello world
+*** Update File: src/app.py
+*** Move to: src/main.py
+@@ def greet():
+-print("Hi")
++print("Hello, world!")
+*** Delete File: obsolete.txt
+*** End Patch
+```

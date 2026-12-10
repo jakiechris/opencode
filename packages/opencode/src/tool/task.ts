@@ -1,6 +1,7 @@
 import * as Tool from "./tool"
 import DESCRIPTION from "./task.txt"
 import DESCRIPTION_SLIM from "./task-slim.txt"
+import DESCRIPTION_CN from "./task-cn.txt"
 import { ToolJsonSchema } from "./json-schema"
 import { SessionV1 } from "@opencode-ai/core/v1/session"
 import { BackgroundJob } from "@/background/job"
@@ -23,6 +24,12 @@ export interface TaskPromptOps {
 }
 
 const id = "task"
+const BACKGROUND_DESCRIPTION_CN = [
+  "后台模式：background=true 会异步启动子代理并立即返回。",
+  "默认是前台模式；需要在继续之前拿到结果时使用前台。",
+  "只对可以在你继续做别的事情时并行运行的独立工作使用后台模式。",
+  "它完成时会自动通知你。",
+].join(" ")
 const BACKGROUND_DESCRIPTION = [
   "Background mode: background=true launches the subagent asynchronously and returns immediately.",
   "Foreground is the default; use it when you need the result before continuing.",
@@ -350,6 +357,21 @@ export const TaskTool = Tool.define(
         description: flags.experimentalBackgroundSubagents
           ? [DESCRIPTION_SLIM, BACKGROUND_DESCRIPTION].join("\n\n")
           : DESCRIPTION_SLIM,
+      },
+      cn: {
+        description: flags.experimentalBackgroundSubagents
+          ? [DESCRIPTION_CN, BACKGROUND_DESCRIPTION_CN].join("\n\n")
+          : DESCRIPTION_CN,
+        parameters: {
+          description: "任务的简短描述（3-5 个词）",
+          prompt: "交给子代理执行的任务",
+          subagent_type: "用于此任务的专用代理类型",
+          task_id:
+            "仅在要继续之前的任务时设置：传入之前的 task_id，会沿用同一个子代理会话，而不是新建一个",
+          command: "触发此任务的命令",
+          background:
+            "在后台运行代理，完成时会通知你。不要 sleep、轮询或主动检查进度",
+        },
       },
       parameters: Parameters,
       jsonSchema: flags.experimentalBackgroundSubagents ? undefined : ToolJsonSchema.fromSchema(BaseParameters),

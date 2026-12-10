@@ -6,6 +6,7 @@ import { Ripgrep } from "@opencode-ai/core/ripgrep"
 import { assertExternalDirectoryEffect } from "./external-directory"
 import DESCRIPTION from "./glob.txt"
 import DESCRIPTION_SLIM from "./glob-slim.txt"
+import DESCRIPTION_CN from "./glob-cn.txt"
 import * as Tool from "./tool"
 
 export const Parameters = Schema.Struct({
@@ -25,6 +26,13 @@ export const GlobTool = Tool.define(
       slim: {
         description: DESCRIPTION_SLIM,
         parameters: { pattern: "", path: "Directory to search in; defaults to the working directory." },
+      },
+      cn: {
+        description: DESCRIPTION_CN,
+        parameters: {
+          pattern: "用于匹配文件的 glob 模式",
+          path: "要搜索的目录；省略时使用当前工作目录",
+        },
       },
       parameters: Parameters,
       execute: (params: { pattern: string; path?: string }, ctx: Tool.Context) =>

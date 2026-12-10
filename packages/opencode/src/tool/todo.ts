@@ -2,6 +2,7 @@ import { Effect, Schema } from "effect"
 import * as Tool from "./tool"
 import DESCRIPTION_WRITE from "./todowrite.txt"
 import DESCRIPTION_WRITE_SLIM from "./todowrite-slim.txt"
+import DESCRIPTION_CN from "./todowrite-cn.txt"
 import { Todo } from "../session/todo"
 
 // Todo.Info is still a zod schema (session/todo.ts). Inline the field shape
@@ -31,6 +32,15 @@ export const TodoWriteTool = Tool.define<typeof Parameters, Metadata, Todo.Servi
     return {
       description: DESCRIPTION_WRITE,
       slim: { description: DESCRIPTION_WRITE_SLIM },
+      cn: {
+        description: DESCRIPTION_CN,
+        parameters: {
+          todos: "更新后的待办列表",
+          "todos.content": "任务的简短描述",
+          "todos.status": "任务当前状态：pending、in_progress、completed、cancelled",
+          "todos.priority": "任务优先级：high、medium、low",
+        },
+      },
       parameters: Parameters,
       execute: (params: Schema.Schema.Type<typeof Parameters>, ctx: Tool.Context<Metadata>) =>
         Effect.gen(function* () {

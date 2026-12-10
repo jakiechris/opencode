@@ -6,6 +6,7 @@ import { Ripgrep } from "@opencode-ai/core/ripgrep"
 import { assertExternalDirectoryEffect } from "./external-directory"
 import DESCRIPTION from "./grep.txt"
 import DESCRIPTION_SLIM from "./grep-slim.txt"
+import DESCRIPTION_CN from "./grep-cn.txt"
 import * as Tool from "./tool"
 
 export const Parameters = Schema.Struct({
@@ -32,6 +33,14 @@ export const GrepTool = Tool.define(
           path: "Directory to search in; defaults to the working directory.",
           include:
             'One glob filter for which files to search (e.g. "*.ts", "*.{js,jsx}"). Not a list; negation is not supported.',
+        },
+      },
+      cn: {
+        description: DESCRIPTION_CN,
+        parameters: {
+          pattern: "在文件内容中搜索的正则表达式",
+          path: "要搜索的目录；默认为当前工作目录",
+          include: '只搜索匹配此 glob 的文件（例如 "*.ts"、"*.{js,jsx}"）；只能给一个模式，不支持取反。',
         },
       },
       parameters: Parameters,

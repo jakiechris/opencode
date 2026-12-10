@@ -47,6 +47,7 @@ export const dict = {
 
   "command.session.new": "New session",
   "command.session.newSlim": "New slim session",
+  "command.session.newSlimCn": "New slim-cn session",
   "command.file.open": "Open file",
   "command.tab.close": "Close tab",
   "command.context.addSelection": "Add selection to context",

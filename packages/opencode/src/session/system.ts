@@ -10,6 +10,7 @@ import PROMPT_GEMINI from "./prompt/gemini.txt"
 import PROMPT_GPT from "./prompt/gpt.txt"
 import PROMPT_KIMI from "./prompt/kimi.txt"
 import PROMPT_SLIM from "./prompt/slim.txt"
+import PROMPT_SLIM_CN from "./prompt/slim-cn.txt"
 
 import PROMPT_CODEX from "./prompt/codex.txt"
 import PROMPT_TRINITY from "./prompt/trinity.txt"
@@ -27,8 +28,10 @@ import { PermissionV1 } from "@opencode-ai/core/v1/permission"
 import { SessionV1 } from "@opencode-ai/core/v1/session"
 
 export function provider(model: Provider.Model, profile?: SessionV1.PromptProfile) {
-  // slim uses one model-agnostic prompt instead of branching into the per-family files.
+  // slim uses one model-agnostic prompt instead of branching into the per-family files;
+  // slim-cn is the same prompt assembled in Simplified Chinese.
   if (profile === "slim") return [PROMPT_SLIM]
+  if (profile === "slim-cn") return [PROMPT_SLIM_CN]
   if (model.api.id.includes("gpt-4") || model.api.id.includes("o1") || model.api.id.includes("o3"))
     return [PROMPT_BEAST]
   if (model.api.id.includes("gpt")) {
@@ -81,21 +84,32 @@ export const layer = Layer.effect(
           concurrency: "unbounded",
         })
         const references = listed.filter((_, index) => present[index])
-        if (profile === "slim")
+        if (profile === "slim" || profile === "slim-cn") {
+          const zh = profile === "slim-cn"
+          const date = new Date().toISOString().slice(0, 10)
+          // The model ID is already known to the API side, so slim drops it.
+          const env = zh
+            ? [
+                `环境：工作目录=${ctx.directory}`,
+                ...(ctx.worktree === ctx.directory ? [] : [`根目录=${ctx.worktree}`]),
+                `git=${ctx.project.vcs === "git" ? "是" : "否"}`,
+                `系统=${process.platform}`,
+                `日期=${date}`,
+              ].join(" ")
+            : [
+                `env: cwd=${ctx.directory}`,
+                ...(ctx.worktree === ctx.directory ? [] : [`root=${ctx.worktree}`]),
+                `git=${ctx.project.vcs === "git" ? "yes" : "no"}`,
+                `os=${process.platform}`,
+                `date=${date}`,
+              ].join(" ")
           return [
-            // The model ID is already known to the API side, so slim drops it.
-            [
-              `env: cwd=${ctx.directory}`,
-              ...(ctx.worktree === ctx.directory ? [] : [`root=${ctx.worktree}`]),
-              `git=${ctx.project.vcs === "git" ? "yes" : "no"}`,
-              `os=${process.platform}`,
-              `date=${new Date().toISOString().slice(0, 10)}`,
-            ].join(" "),
+            env,
             ...(references.length === 0
               ? []
               : [
                   [
-                    "References (extra readable directories):",
+                    zh ? "参考资料（额外可读目录）：" : "References (extra readable directories):",
                     ...references
                       .toSorted((a, b) => a.name.localeCompare(b.name))
                       .map(
@@ -106,6 +120,7 @@ export const layer = Layer.effect(
                   ].join("\n"),
                 ]),
           ]
+        }
         return [
           [
             `You are powered by the model named ${model.api.id}. The exact model ID is ${model.providerID}/${model.api.id}`,
@@ -144,11 +159,13 @@ export const layer = Layer.effect(
 
         const list = yield* skill.available(agent)
 
-        if (profile === "slim") {
+        if (profile === "slim" || profile === "slim-cn") {
           const described = list.filter((item): item is typeof item & { description: string } => !!item.description)
           if (described.length === 0) return
           return [
-            "Skills (complete list; load one with the skill tool by name, do not search for more):",
+            profile === "slim-cn"
+              ? "技能（完整列表；需要时用 skill 工具按名称加载，不要再搜索）："
+              : "Skills (complete list; load one with the skill tool by name, do not search for more):",
             ...described
               .toSorted((a, b) => a.name.localeCompare(b.name))
               .map((item) => `- ${item.name}: ${item.description}`),
@@ -175,7 +192,7 @@ export const layer = Layer.effect(
         )
         if (instructions.length === 0) return
 
-        if (profile === "slim")
+        if (profile === "slim" || profile === "slim-cn")
           return [
             "<mcp_instructions>",
             ...instructions.flatMap((item) => [

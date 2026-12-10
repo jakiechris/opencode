@@ -249,7 +249,10 @@ export const layer = Layer.effect(
         (item) => Permission.evaluate("task", item.name, agent.permission).action !== "deny",
       )
       const list = filtered.toSorted((a, b) => a.name.localeCompare(b.name))
-      const fallback = "This subagent should only be called manually by the user."
+      const fallback =
+        profile === "slim-cn"
+          ? "该子代理只能由用户手动调用。"
+          : "This subagent should only be called manually by the user."
       const description = list
         .map((item) => {
           const text = item.description ?? fallback
@@ -257,13 +260,16 @@ export const layer = Layer.effect(
         })
         .join("\n")
       return [
-        profile === "slim" ? "Agent types:" : "Available agent types and the tools they have access to:",
+        profile === "slim-cn"
+          ? "子代理类型："
+          : profile === "slim"
+            ? "Agent types:"
+            : "Available agent types and the tools they have access to:",
         description,
       ].join("\n")
     })
 
     const tools: Interface["tools"] = Effect.fn("ToolRegistry.tools")(function* (input) {
-      const slim = input.promptProfile === "slim"
       // `invalid` stays registered in both profiles: `activeTools` already keeps
       // it off the wire on the ai-sdk runtime, and experimental_repairToolCall
       // retargets unknown tool calls to it (session/llm.ts:377).
@@ -284,7 +290,12 @@ export const layer = Layer.effect(
         filtered,
         Effect.fnUntraced(function* (tool: Tool.Def) {
           const output = {
-            description: slim ? (tool.slim?.description ?? tool.description) : tool.description,
+            description:
+              input.promptProfile === "slim"
+                ? (tool.slim?.description ?? tool.description)
+                : input.promptProfile === "slim-cn"
+                  ? (tool.cn?.description ?? tool.slim?.description ?? tool.description)
+                  : tool.description,
             parameters: tool.parameters,
             jsonSchema: tool.jsonSchema,
           }
@@ -304,6 +315,7 @@ export const layer = Layer.effect(
             parameters: output.parameters,
             jsonSchema,
             slim: tool.slim,
+            cn: tool.cn,
             execute: tool.execute,
             formatValidationError: tool.formatValidationError,
           }

@@ -368,6 +368,13 @@ export function Titlebar(props: { update?: TitlebarUpdate }) {
                   hidden: true,
                   onSelect: () => openNewTab("slim"),
                 },
+                {
+                  id: "tab.new.slim-cn",
+                  category: "tab",
+                  title: language.t("command.session.newSlimCn"),
+                  hidden: true,
+                  onSelect: () => openNewTab("slim-cn"),
+                },
                 current && {
                   id: "tab.close",
                   category: "tab",
@@ -499,6 +506,17 @@ export function Titlebar(props: { update?: TitlebarUpdate }) {
                       icon={<IconV2 name="bolt" />}
                       onClick={() => openNewTab("slim")}
                       aria-label={language.t("command.session.newSlim")}
+                    />
+                  </TooltipV2>
+                  <TooltipV2 placement="bottom" value={language.t("command.session.newSlimCn")}>
+                    <IconButtonV2
+                      type="button"
+                      variant="ghost-muted"
+                      size="large"
+                      class="shrink-0"
+                      icon={<IconV2 name="translate" />}
+                      onClick={() => openNewTab("slim-cn")}
+                      aria-label={language.t("command.session.newSlimCn")}
                     />
                   </TooltipV2>
                 </Show>

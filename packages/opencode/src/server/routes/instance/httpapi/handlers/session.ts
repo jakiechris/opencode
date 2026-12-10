@@ -18,7 +18,7 @@ import { Todo } from "@/session/todo"
 import { MessageID, PartID, SessionID } from "@/session/schema"
 import { NamedError } from "@opencode-ai/core/util/error"
 import { awaitDisposing } from "@/effect/instance-dispose-signal"
-import { InstanceRef } from "@/effect/instance-ref"
+import { InstanceLoadMs, InstanceRef } from "@/effect/instance-ref"
 import { InstanceState } from "@/effect/instance-state"
 import { importMessagesAt, restoreSessionData } from "@/session/import"
 import { Cause, Effect, Option, Schema, Scope } from "effect"
@@ -179,13 +179,29 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     })
 
     const create = Effect.fn("SessionHttpApi.create")(function* (ctx: { payload?: Session.CreateInput }) {
-      return yield* shareSvc.create(ctx.payload)
+      const started = Date.now()
+      const instance = yield* InstanceLoadMs
+      yield* Effect.logInfo("[session.create] start", {
+        title: ctx.payload?.title,
+        parentID: ctx.payload?.parentID,
+        promptProfile: ctx.payload?.promptProfile,
+        instance,
+      })
+      const result = yield* shareSvc.create(ctx.payload)
+      yield* Effect.logInfo("[session.create] done", {
+        sessionID: result.id,
+        duration: Date.now() - started,
+        instance,
+      })
+      return result
     })
 
     const createRaw = Effect.fn("SessionHttpApi.createRaw")(function* (ctx: {
       request: HttpServerRequest.HttpServerRequest
     }) {
+      const started = Date.now()
       const body = yield* Effect.orDie(ctx.request.text)
+      yield* Effect.logInfo("[session.create] body read", { bytes: body.length, duration: Date.now() - started })
       if (body.trim().length === 0) return yield* create({})
 
       const json = yield* tryParseJson(body)

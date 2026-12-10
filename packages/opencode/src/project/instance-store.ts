@@ -121,8 +121,17 @@ export const layer: Layer.Layer<Service, never, Project.Service | InstanceBootst
       const directory = FSUtil.resolve(input.directory)
       return Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
+          const started = Date.now()
           const existing = cache.get(directory)
-          if (existing) return yield* restore(Deferred.await(existing.deferred))
+          if (existing) {
+            // Only a request that actually waited for another request's bootstrap is
+            // worth a line; an already-loaded instance resolves at once and would
+            // otherwise log "joined duration=0" on every request.
+            const pending = !Deferred.isDoneUnsafe(existing.deferred)
+            const ctx = yield* restore(Deferred.await(existing.deferred))
+            if (pending) yield* Effect.logInfo("[instance] joined", { directory, duration: Date.now() - started })
+            return ctx
+          }
 
           const entry: Entry = { deferred: Deferred.makeUnsafe<InstanceContext>() }
           cache.set(directory, entry)
@@ -130,7 +139,9 @@ export const layer: Layer.Layer<Service, never, Project.Service | InstanceBootst
             yield* Effect.logInfo("creating instance", { directory: directory })
             yield* completeLoad(directory, input, entry)
           }).pipe(Effect.forkIn(scope, { startImmediately: true }))
-          return yield* restore(Deferred.await(entry.deferred))
+          const ctx = yield* restore(Deferred.await(entry.deferred))
+          yield* Effect.logInfo("[instance] loaded", { directory, duration: Date.now() - started })
+          return ctx
         }),
       ).pipe(Effect.withSpan("InstanceStore.load"))
     }

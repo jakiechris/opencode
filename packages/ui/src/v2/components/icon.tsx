@@ -5,6 +5,10 @@ const icons = {
     viewBox: "0 0 16 16",
     body: `<path d="M13.5555 8.21534V13.5556H2.44434L2.44434 2.4445H7.78462M6.88878 9.11119C6.88878 9.11119 8.96327 9.0367 9.69678 8.3032L14.0301 3.96986C14.5824 3.4176 14.5824 2.52213 14.0301 1.96986C13.4778 1.4176 12.5824 1.4176 12.0301 1.96986L7.69678 6.3032C7.00513 6.99484 6.88878 9.11119 6.88878 9.11119Z" stroke="currentColor"/>`,
   },
+  translate: {
+    viewBox: "0 0 16 16",
+    body: `<path d="M2 5H8M5 3V5M3 5C3 9 4.5 11 7.5 12M7.5 5C7.5 9 6 11 3.5 12" stroke="currentColor" stroke-linecap="square"/><path d="M8.8 14L11 8.4L13.2 14M9.5 12.2H12.5" stroke="currentColor" stroke-linecap="square"/>`,
+  },
   "folder-add-left": {
     viewBox: "0 0 16 16",
     body: `<path d="M7.5 13.3333H1.5V2H6.83333L8.83333 4H14.8333V6M10.1667 11.3333H15.5M12.8333 8.66667V14" stroke="currentColor" stroke-miterlimit="10" stroke-linecap="square"/>`,

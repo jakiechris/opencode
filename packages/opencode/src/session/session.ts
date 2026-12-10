@@ -520,6 +520,7 @@ export const layer: Layer.Layer<
       permission?: PermissionV1.Ruleset
       promptProfile?: SessionV1.PromptProfile
     }) {
+      const started = Date.now()
       const ctx = yield* InstanceState.context
       const result: Info = {
         id: SessionID.descending(input.id),
@@ -544,7 +545,14 @@ export const layer: Layer.Layer<
         },
       }
 
+      yield* Effect.logInfo("[session.create] built", { sessionID: result.id, duration: Date.now() - started })
+      yield* Effect.logInfo("[session.create] persist", {
+        sessionID: result.id,
+        directory: result.directory,
+        promptProfile: result.promptProfile,
+      })
       yield* events.publish(SessionV1.Event.Created, { sessionID: result.id, info: result })
+      yield* Effect.logInfo("[session.create] persisted", { sessionID: result.id, duration: Date.now() - started })
 
       return result
     })
@@ -700,6 +708,11 @@ export const layer: Layer.Layer<
     }) {
       const ctx = yield* InstanceState.context
       const workspace = yield* InstanceState.workspaceID
+      yield* Effect.logInfo("[session.create] context", {
+        directory: ctx.directory,
+        projectID: ctx.project.id,
+        workspaceID: workspace,
+      })
       return yield* createNext({
         parentID: input?.parentID,
         directory: ctx.directory,

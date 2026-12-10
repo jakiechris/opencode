@@ -8,11 +8,12 @@ import { Parameters as Grep } from "../../src/tool/grep"
 import { Parameters as Read } from "../../src/tool/read"
 import { Parameters as Shell } from "../../src/tool/shell"
 import { Parameters as Write } from "../../src/tool/write"
+import { ShellPrompt } from "../../src/tool/shell/prompt"
 
 // The registry hands `fromTool` the real Def; these stand-ins carry only the
 // fields the schema path reads, so the test does not have to run tool init.
-const def = (id: string, parameters: Tool.Def["parameters"], slim?: Tool.Slim) =>
-  ({ id, description: id, parameters, slim, execute: () => undefined }) as unknown as Tool.Def
+const def = (id: string, parameters: Tool.Def["parameters"], slim?: Tool.Slim, cn?: Tool.Slim) =>
+  ({ id, description: id, parameters, slim, cn, execute: () => undefined }) as unknown as Tool.Def
 
 const properties = (schema: unknown) => Object.keys((schema as { properties?: object }).properties ?? {})
 const required = (schema: unknown) => [...((schema as { required?: string[] }).required ?? [])].sort()
@@ -61,6 +62,45 @@ describe("tool slim profile", () => {
     expect(slim.properties.pattern.description).toBeUndefined()
     expect(slim.properties.include.description).toBe("One glob filter.")
     expect((ToolJsonSchema.fromTool(item) as any).properties.pattern.description).toBeTruthy()
+  })
+
+  test("slim-cn applies Chinese parameter descriptions over the slim shape", () => {
+    const item = def(
+      "read",
+      Read,
+      { description: "slim" },
+      {
+        description: "中文",
+        parameters: { filePath: "要读取的路径", offset: "起始行", limit: "行数上限" },
+      },
+    )
+    const cn = ToolJsonSchema.fromTool(item, "slim-cn") as any
+    const slim = ToolJsonSchema.fromTool(item, "slim") as any
+    expect(cn.properties.filePath.description).toBe("要读取的路径")
+    expect(cn.properties.offset.description).toBe("起始行")
+    // slim-cn keeps the slim shape: machine noise is still stripped.
+    expect(cn).not.toHaveProperty("$schema")
+    expect(cn.properties.offset.maximum).toBeUndefined()
+    // The English slim profile is untouched.
+    expect(slim.properties.filePath.description).not.toBe("要读取的路径")
+  })
+
+  test("slim-cn falls back to the slim schema when a tool has no Chinese prose", () => {
+    const item = def("read", Read, { description: "slim" })
+    const cn = ToolJsonSchema.fromTool(item, "slim-cn") as any
+    expect(cn).not.toHaveProperty("$schema")
+    expect(cn.properties.offset.description).toBeTruthy()
+  })
+
+  test("slim-cn renders the bash description and parameters in Chinese", () => {
+    const rendered = ShellPrompt.render("bash", "linux", { maxLines: 2000, maxBytes: 50000 }, 120000)
+    expect(rendered.cn.description).toContain("执行 bash 命令")
+    expect(rendered.cn.description).not.toContain("Execute a bash command")
+    expect(rendered.cn.parameters).toEqual({
+      command: "要执行的命令",
+      timeout: "可选的超时时间，单位毫秒",
+      workdir: "运行命令的工作目录，默认为当前目录。用它代替 'cd' 命令。",
+    })
   })
 
   test("slim reaches descriptions nested under array items", () => {

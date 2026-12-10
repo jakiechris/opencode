@@ -84,6 +84,8 @@ import type {
   GlobalHealthResponses,
   GlobalUpgradeErrors,
   GlobalUpgradeResponses,
+  GlobalWarmupErrors,
+  GlobalWarmupResponses,
   InstanceDisposeErrors,
   InstanceDisposeResponses,
   LocationRef,
@@ -1311,6 +1313,25 @@ export class Global extends HeyApiClient {
     return (options?.client ?? this.client).post<GlobalDisposeResponses, GlobalDisposeErrors, ThrowOnError>({
       url: "/global/dispose",
       ...options,
+    })
+  }
+
+  /**
+   * Warm a shared .opencode directory
+   *
+   * Build the config and skill products for one fixed `.opencode` once, so sibling session directories under it reuse them.
+   */
+  public warmup<ThrowOnError extends boolean = false>(
+    parameters: {
+      confpath: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams([parameters], [{ args: [{ in: "query", key: "confpath" }] }])
+    return (options?.client ?? this.client).get<GlobalWarmupResponses, GlobalWarmupErrors, ThrowOnError>({
+      url: "/global/warmup",
+      ...options,
+      ...params,
     })
   }
 

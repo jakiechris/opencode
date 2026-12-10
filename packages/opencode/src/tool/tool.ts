@@ -83,6 +83,11 @@ export interface Def<
   id: string
   description: string
   slim?: Slim
+  /**
+   * Prose used by the `slim-cn` profile: the slim shape with Simplified Chinese
+   * descriptions. Falls back to `slim`, then `description`, when absent.
+   */
+  cn?: Slim
   parameters: Parameters
   jsonSchema?: JSONSchema7
   execute(args: Schema.Schema.Type<Parameters>, ctx: Context): Effect.Effect<ExecuteResult<M>>

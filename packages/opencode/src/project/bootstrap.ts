@@ -33,18 +33,30 @@ export const layer = Layer.effect(
     const provider = yield* Provider.Service
     const instruction = yield* Instruction.Service
     const run = Effect.gen(function* () {
+      const started = Date.now()
       const ctx = yield* InstanceState.context
       yield* Effect.logInfo("bootstrapping", { directory: ctx.directory })
       // Plugin discovery re-reads config internally, so run both concurrently.
-      yield* Effect.forEach([config.get(), plugin.init()], (effect) => effect, {
-        concurrency: "unbounded",
-        discard: true,
-      })
+      yield* Effect.forEach(
+        [
+          ["config", config.get()],
+          ["plugin", plugin.init()],
+        ] as const,
+        ([name, effect]) =>
+          Effect.gen(function* () {
+            const at = Date.now()
+            yield* effect
+            yield* Effect.logInfo(`[bootstrap] ${name} ready`, { directory: ctx.directory, duration: Date.now() - at })
+          }),
+        { concurrency: "unbounded", discard: true },
+      )
+      yield* Effect.logInfo("[bootstrap] dependencies ready", { directory: ctx.directory, duration: Date.now() - started })
       yield* Effect.forEach(
         [shareNext, project],
         (s) => s.init().pipe(Effect.catchCause((cause) => Effect.logWarning("init failed", { cause }))),
         { concurrency: "unbounded", discard: true },
       ).pipe(Effect.withSpan("InstanceBootstrap.init"))
+      yield* Effect.logInfo("bootstrap ready", { directory: ctx.directory, duration: Date.now() - started })
       // Skill discovery and the tool registry are otherwise deferred until the first prompt needs them,
       // which adds seconds of SKILL.md scanning and tool loading to that request. Warm both in the
       // background as soon as the directory is known; the per-directory cache makes this a no-op once

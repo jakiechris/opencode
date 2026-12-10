@@ -166,7 +166,7 @@ export type PermissionRule = {
 
 export type PermissionRuleset = Array<PermissionRule>
 
-export type SessionPromptProfile = "full" | "slim"
+export type SessionPromptProfile = "full" | "slim" | "slim-cn"
 
 export type Session = {
   id: string
@@ -7291,6 +7291,44 @@ export type GlobalDisposeResponses = {
 }
 
 export type GlobalDisposeResponse = GlobalDisposeResponses[keyof GlobalDisposeResponses]
+
+export type GlobalWarmupData = {
+  body?: never
+  path?: never
+  query: {
+    confpath: string
+  }
+  url: "/global/warmup"
+}
+
+export type GlobalWarmupErrors = {
+  /**
+   * InvalidRequestError
+   */
+  400: InvalidRequestError
+}
+
+export type GlobalWarmupError = GlobalWarmupErrors[keyof GlobalWarmupErrors]
+
+export type GlobalWarmupResponses = {
+  /**
+   * Warmup result
+   */
+  200: {
+    root: string
+    counts: {
+      skills: number
+      configDirectories: number
+    }
+    duration: number
+    errors: Array<{
+      path: string
+      message: string
+    }>
+  }
+}
+
+export type GlobalWarmupResponse = GlobalWarmupResponses[keyof GlobalWarmupResponses]
 
 export type GlobalUpgradeData = {
   body?: {

@@ -27,7 +27,9 @@ export function fromTool(tool: Tool.Def, profile?: SessionV1.PromptProfile): JSO
   // `fromSchema` caches the expensive part; the slim pass is a walk over a
   // handful of small nodes, so it runs per turn rather than holding a second
   // cache that would have to be keyed by both schema and override set.
-  return profile === "slim" ? slim(base, tool.slim) : base
+  if (profile === "slim") return slim(base, tool.slim)
+  if (profile === "slim-cn") return slim(base, tool.cn)
+  return base
 }
 
 /**

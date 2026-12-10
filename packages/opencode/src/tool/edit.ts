@@ -9,6 +9,7 @@ import * as Tool from "./tool"
 import { createTwoFilesPatch, diffLines } from "diff"
 import DESCRIPTION from "./edit.txt"
 import DESCRIPTION_SLIM from "./edit-slim.txt"
+import DESCRIPTION_CN from "./edit-cn.txt"
 import { FileSystem } from "@opencode-ai/core/filesystem"
 import { Watcher } from "@opencode-ai/core/filesystem/watcher"
 import { EventV2Bridge } from "@/event-v2-bridge"
@@ -67,6 +68,15 @@ export const EditTool = Tool.define(
           filePath: "",
           oldString: "",
           newString: "The replacement text. Use an empty string to delete the matched text.",
+        },
+      },
+      cn: {
+        description: DESCRIPTION_CN,
+        parameters: {
+          filePath: "要修改的文件的绝对路径",
+          oldString: "要被替换的文本",
+          newString: "替换后的文本；用空字符串删除匹配到的文本",
+          replaceAll: "是否替换 oldString 的所有出现（默认 false）",
         },
       },
       parameters: Parameters,

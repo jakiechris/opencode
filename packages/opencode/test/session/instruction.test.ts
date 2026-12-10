@@ -249,6 +249,29 @@ describe("Instruction.system", () => {
     }),
   )
 
+  it.live("slim-cn labels inlined and oversized rules in Chinese", () =>
+    Effect.gen(function* () {
+      const globalTmp = yield* tmpdirScoped()
+      const smallTmp = yield* tmpWithFiles({ "AGENTS.md": "# 规则" })
+
+      yield* Effect.gen(function* () {
+        const svc = yield* Instruction.Service
+        expect(yield* svc.system("slim-cn")).toEqual([
+          `项目规则（来自：${path.join(smallTmp, "AGENTS.md")}）\n# 规则`,
+        ])
+      }).pipe(provideInstance(smallTmp), provideInstruction({ home: globalTmp, config: globalTmp }))
+
+      const largeTmp = yield* tmpWithFiles({ "AGENTS.md": "x".repeat(2401) })
+
+      yield* Effect.gen(function* () {
+        const svc = yield* Instruction.Service
+        expect(yield* svc.system("slim-cn")).toEqual([
+          `项目规则，编辑前请先阅读：${path.join(largeTmp, "AGENTS.md")}`,
+        ])
+      }).pipe(provideInstance(largeTmp), provideInstruction({ home: globalTmp, config: globalTmp }))
+    }),
+  )
+
   it.live("skips project and global CLAUDE.md when Claude Code prompt is disabled", () =>
     Effect.gen(function* () {
       const globalTmp = yield* tmpWithFiles({ ".claude/CLAUDE.md": "# Global Claude" })
