@@ -11,6 +11,7 @@ import { type InstanceContext } from "./instance-context"
 import { InstanceBootstrap } from "./bootstrap-service"
 import { InstanceBootstrap as InstanceBootstrapGraph } from "./bootstrap"
 import * as Project from "./project"
+import { Warmup } from "./warmup"
 
 export interface LoadInput {
   directory: string
@@ -156,6 +157,7 @@ export const layer: Layer.Layer<Service, never, Project.Service | InstanceBootst
     }
 
     const dispose = Effect.fn("InstanceStore.dispose")(function* (ctx: InstanceContext) {
+      Warmup.clear()
       const entry = cache.get(ctx.directory)
       if (!entry) return yield* disposeContext(ctx)
 
@@ -166,6 +168,7 @@ export const layer: Layer.Layer<Service, never, Project.Service | InstanceBootst
     })
 
     const disposeDirectory = Effect.fn("InstanceStore.disposeDirectory")(function* (input: string) {
+      Warmup.clear()
       const directory = FSUtil.resolve(input)
       const entry = cache.get(directory)
       if (!entry) return
@@ -175,6 +178,7 @@ export const layer: Layer.Layer<Service, never, Project.Service | InstanceBootst
     })
 
     const disposeAllOnce = Effect.fnUntraced(function* () {
+      Warmup.clear()
       yield* Effect.logInfo("disposing all instances")
       yield* Effect.forEach(
         [...cache.entries()],

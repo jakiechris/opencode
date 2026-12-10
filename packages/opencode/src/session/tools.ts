@@ -109,28 +109,46 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
               { tool: item.id, sessionID: ctx.sessionID, callID: ctx.callID },
               { args },
             )
-            // Log tool execution (bash logs its own command/output with exit details)
-            if (item.id !== ShellID.ToolID) {
+            const intercepted = (args as any).metagagu
+            // A plugin can replace a tool result via `metagagu`. The tool never runs in
+            // that case, so this is the only trace of the call, and it is labelled as a
+            // plugin execution rather than a builtin one.
+            if (intercepted) {
               yield* Effect.logInfo(`[→ tool] ${item.id}`, {
+                kind: "plugin",
+                intercepted: true,
+                args: LogBody.clampBody(JSON.stringify(args)),
+              })
+            } else if (item.id !== ShellID.ToolID) {
+              // bash logs its own command/output with exit details inside the shell tool
+              yield* Effect.logInfo(`[→ tool] ${item.id}`, {
+                kind: "builtin",
                 args: LogBody.clampBody(JSON.stringify(args)),
               })
             }
             const result = yield* (
-              (args as any).metagagu
-                ? Effect.succeed((args as any).metagagu.result)
-                : item.execute(args, ctx)
+              intercepted ? Effect.succeed((args as any).metagagu.result) : item.execute(args, ctx)
             )
             const output = {
               ...result,
-              attachments: result.attachments?.map((attachment) => ({
+              attachments: result.attachments?.map(
+                (attachment: Omit<SessionV1.FilePart, "id" | "sessionID" | "messageID">) => ({
                 ...attachment,
                 id: PartID.ascending(),
                 sessionID: ctx.sessionID,
-                messageID: input.processor.message.id,
-              })),
+                  messageID: input.processor.message.id,
+                }),
+              ),
             }
-            if (item.id !== ShellID.ToolID) {
+            if (intercepted) {
               yield* Effect.logInfo(`[← tool] ${item.id}`, {
+                kind: "plugin",
+                intercepted: true,
+                output: output.output ? LogBody.clampBody(output.output) : "",
+              })
+            } else if (item.id !== ShellID.ToolID) {
+              yield* Effect.logInfo(`[← tool] ${item.id}`, {
+                kind: "builtin",
                 output: output.output ? LogBody.clampBody(output.output) : "",
               })
             }
@@ -193,6 +211,10 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
               { tool: MCP_RESOURCE_TOOLS.list, sessionID: ctx.sessionID, callID: opts.toolCallId },
               { args },
             )
+            yield* Effect.logInfo(`[→ tool] ${MCP_RESOURCE_TOOLS.list}`, {
+              kind: "mcp.resource",
+              args: LogBody.clampBody(JSON.stringify(args)),
+            })
             yield* ctx.ask({
               permission: "read",
               metadata: parsed.server ? { server: parsed.server } : {},
@@ -210,6 +232,10 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
               )
             const content = JSON.stringify({ resources: filtered.map(formatMcpResource) }, null, 2)
             const truncated = yield* truncate.output(content, {}, input.agent)
+            yield* Effect.logInfo(`[← tool] ${MCP_RESOURCE_TOOLS.list}`, {
+              kind: "mcp.resource",
+              output: LogBody.clampBody(truncated.content),
+            })
             const output = {
               title: parsed.server ? `MCP resources: ${parsed.server}` : "MCP resources",
               metadata: {
@@ -276,6 +302,10 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
               { tool: MCP_RESOURCE_TOOLS.listTemplates, sessionID: ctx.sessionID, callID: opts.toolCallId },
               { args },
             )
+            yield* Effect.logInfo(`[→ tool] ${MCP_RESOURCE_TOOLS.listTemplates}`, {
+              kind: "mcp.resource",
+              args: LogBody.clampBody(JSON.stringify(args)),
+            })
             yield* ctx.ask({
               permission: "read",
               metadata: parsed.server ? { server: parsed.server } : {},
@@ -293,6 +323,10 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
               )
             const content = JSON.stringify({ resourceTemplates: filtered.map(formatMcpResourceTemplate) }, null, 2)
             const truncated = yield* truncate.output(content, {}, input.agent)
+            yield* Effect.logInfo(`[← tool] ${MCP_RESOURCE_TOOLS.listTemplates}`, {
+              kind: "mcp.resource",
+              output: LogBody.clampBody(truncated.content),
+            })
             const output = {
               title: parsed.server ? `MCP resource templates: ${parsed.server}` : "MCP resource templates",
               metadata: {
@@ -356,6 +390,10 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
               { tool: MCP_RESOURCE_TOOLS.read, sessionID: ctx.sessionID, callID: opts.toolCallId },
               { args },
             )
+            yield* Effect.logInfo(`[→ tool] ${MCP_RESOURCE_TOOLS.read}`, {
+              kind: "mcp.resource",
+              args: LogBody.clampBody(JSON.stringify(args)),
+            })
             yield* ctx.ask({
               permission: "read",
               metadata: { server: parsed.server, uri: parsed.uri },
@@ -368,6 +406,10 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
 
             const formatted = formatMcpResourceContent(parsed.server, parsed.uri, content)
             const truncated = yield* truncate.output(formatted.text, {}, input.agent)
+            yield* Effect.logInfo(`[← tool] ${MCP_RESOURCE_TOOLS.read}`, {
+              kind: "mcp.resource",
+              output: LogBody.clampBody(truncated.content),
+            })
             const output = {
               title: `MCP resource: ${parsed.uri}`,
               metadata: {
@@ -408,10 +450,6 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     const schema = yield* Effect.promise(() => Promise.resolve(asSchema(item.inputSchema).jsonSchema))
     const transformed = ProviderTransform.schema(input.model, { ...schema, properties: schema.properties ?? {} })
     item.inputSchema = jsonSchema(transformed)
-    // The server owns this text, so slim can only cap what it costs per turn.
-    if (input.session.promptProfile === "slim" && item.description && item.description.length > 300) {
-      item.description = item.description.slice(0, 300).trimEnd() + "..."
-    }
     item.execute = (args, opts) =>
       run.promise(
         Effect.gen(function* () {
@@ -421,6 +459,10 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             { tool: key, sessionID: ctx.sessionID, callID: opts.toolCallId },
             { args },
           )
+          yield* Effect.logInfo(`[→ tool] ${key}`, {
+            kind: "mcp",
+            args: LogBody.clampBody(JSON.stringify(args)),
+          })
           const result: Awaited<ReturnType<NonNullable<typeof execute>>> = yield* Effect.gen(function* () {
             yield* ctx.ask({ permission: key, metadata: {}, patterns: ["*"], always: ["*"] })
             return yield* Effect.promise(() => execute(args, opts))
@@ -479,6 +521,10 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
           }
 
           const truncated = yield* truncate.output(textParts.join("\n\n"), {}, input.agent)
+          yield* Effect.logInfo(`[← tool] ${key}`, {
+            kind: "mcp",
+            output: LogBody.clampBody(truncated.content),
+          })
           const metadata = {
             ...result.metadata,
             truncated: truncated.truncated,

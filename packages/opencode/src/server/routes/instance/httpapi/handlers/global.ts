@@ -12,6 +12,12 @@ import { HttpApiBuilder } from "effect/unstable/httpapi"
 import * as Sse from "effect/unstable/encoding/Sse"
 import { RootHttpApi } from "../api"
 import { GlobalUpgradeInput } from "../groups/global"
+import { InvalidRequestError } from "../errors"
+import { InstanceRef } from "@/effect/instance-ref"
+import { Skill } from "@/skill"
+import { Warmup } from "@/project/warmup"
+import path from "path"
+import { stat } from "fs/promises"
 
 function eventData(data: unknown): Sse.Event {
   return {
@@ -20,6 +26,27 @@ function eventData(data: unknown): Sse.Event {
     id: undefined,
     data: JSON.stringify(data),
   }
+}
+
+// A warmup request only accepts an absolute `.opencode` directory; everything else is a
+// caller bug, not a state we try to repair.
+const validateWarmupPath = Effect.fnUntraced(function* (root: string) {
+  if (!path.isAbsolute(root)) return "confpath must be an absolute path"
+  if (path.basename(root) !== ".opencode") return "confpath must be a directory named .opencode"
+  const info = yield* Effect.promise(() => stat(root).catch(() => undefined))
+  if (!info) return "confpath does not exist"
+  if (!info.isDirectory()) return "confpath is not a directory"
+})
+
+// A failed product build is reported in the response instead of failing the whole
+// request, so a broken `.opencode` still tells the caller what did load.
+function captureError(errors: { path: string; message: string }[], name: string) {
+  return Effect.catch((error: unknown) =>
+    Effect.sync(() => {
+      errors.push({ path: name, message: error instanceof Error ? error.message : String(error) })
+      return undefined
+    }),
+  )
 }
 
 function parseBody(body: string) {
@@ -66,6 +93,7 @@ function eventResponse() {
 export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handlers) =>
   Effect.gen(function* () {
     const config = yield* Config.Service
+    const skill = yield* Skill.Service
     const installation = yield* Installation.Service
     const bridge = yield* EffectBridge.make()
 
@@ -143,6 +171,53 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
       return HttpServerResponse.jsonUnsafe(result.body, { status: result.status })
     })
 
+    const warmup = Effect.fn("GlobalHttpApi.warmup")(function* (req: { query: { confpath: string } }) {
+      const root = req.query.confpath
+      const invalid = yield* validateWarmupPath(root)
+      if (invalid) return yield* new InvalidRequestError({ message: invalid })
+
+      yield* Effect.logInfo("[warmup] request", { root })
+      const started = Date.now()
+      const products = yield* Warmup.singleflight(root, () =>
+        Warmup.build(
+          Effect.gen(function* () {
+            Warmup.enter(root)
+            const instance = Warmup.context(root)
+            const errors: { path: string; message: string }[] = []
+
+            yield* config
+              .get()
+              .pipe(Effect.provideService(InstanceRef, instance), captureError(errors, "config"))
+
+            const skills = yield* skill
+              .all()
+              .pipe(Effect.provideService(InstanceRef, instance), captureError(errors, "skills"))
+
+            const directories = yield* config
+              .directories()
+              .pipe(Effect.provideService(InstanceRef, instance))
+              .pipe(Effect.catch(() => Effect.succeed([] as string[])))
+
+            return {
+              root,
+              counts: { skills: skills?.length ?? 0, configDirectories: directories.length },
+              errors,
+            }
+          }),
+        ),
+      )
+
+      const result = { ...products, duration: Date.now() - started }
+      yield* Effect.logInfo("[warmup] done", {
+        root,
+        skills: result.counts.skills,
+        configDirectories: result.counts.configDirectories,
+        duration: result.duration,
+        errors: result.errors.length,
+      })
+      return result
+    })
+
     return handlers
       .handle("health", health)
       .handleRaw("event", event)
@@ -150,5 +225,6 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
       .handle("configUpdate", configUpdate)
       .handle("dispose", dispose)
       .handleRaw("upgrade", upgradeRaw)
+      .handle("warmup", warmup)
   }),
 )

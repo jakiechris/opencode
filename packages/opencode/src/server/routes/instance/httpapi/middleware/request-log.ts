@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { HttpRouter, HttpServerRequest } from "effect/unstable/http"
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
 import { LogBody } from "@opencode-ai/core/observability/body"
 
 // Boilerplate set by every browser/proxy hop. They never help debugging and
@@ -24,6 +24,16 @@ function usefulHeaders(headers: Record<string, string | undefined>) {
   )
 }
 
+// Read a response body that is already fully materialized. Streaming bodies
+// (SSE, file downloads) are left untouched so we never consume the stream the
+// client is about to receive.
+function responseBody(response: HttpServerResponse.HttpServerResponse): string | undefined {
+  const body = response.body
+  if (body._tag === "Uint8Array") return new TextDecoder().decode(body.body)
+  if (body._tag === "Raw" && typeof body.body === "string") return body.body
+  return undefined
+}
+
 // Log inbound HTTP requests and their responses. GET requests are front-end
 // polling and asset fetches (health, permission, question, config, favicon,
 // webmanifest, ...) and carry no debugging value, so only writes are logged.
@@ -34,7 +44,9 @@ export const requestLogLayer = HttpRouter.middleware(
     Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest
 
-      if (request.method === "GET") {
+      // Warmup is a GET, but it is a costly build with side effects, so it is worth the
+      // same logging as a write.
+      if (request.method === "GET" && !request.url.startsWith("/global/warmup")) {
         return yield* effect
       }
 
@@ -53,10 +65,14 @@ export const requestLogLayer = HttpRouter.middleware(
 
       const result = yield* effect
 
-      yield* Effect.logInfo(`[← response] ${request.method} ${request.url} (${Date.now() - started}ms)`)
+      const resLogData: Record<string, string> = {}
+      if (HttpServerResponse.isHttpServerResponse(result)) {
+        const text = responseBody(result)
+        if (text) resLogData.body = LogBody.clampBody(text)
+      }
+      yield* Effect.logInfo(`[← response] ${request.method} ${request.url} (${Date.now() - started}ms)`, resLogData)
 
       return result
     }),
   { global: true },
 )
-

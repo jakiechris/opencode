@@ -1,0 +1,1397 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Slim Prompt 需求文档</title>
+<style>
+:root{--bg:#fff;--bg-soft:#f6f7f9;--bg-code:#f2f4f7;--fg:#1b1f24;--fg-dim:#5c6672;--line:#dfe3e8;
+--accent:#1f4e79;--accent-soft:#e8f0f8;--add:#1a7f37;--add-bg:#e9f6ec;--del:#b42318;--del-bg:#fdeceb;
+--warn:#8a5a00;--warn-bg:#fff6e5;--cond:#5a3a8a;--cond-bg:#f0eaf8;--dead:#5c6672;--dead-bg:#eceef1;
+--mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;}
+:root:not([data-theme="light"]){@media (prefers-color-scheme:dark){
+--bg:#13161a;--bg-soft:#1a1e24;--bg-code:#1d2228;--fg:#e4e8ed;--fg-dim:#9aa5b1;--line:#2b323a;
+--accent:#7cb3e8;--accent-soft:#1c2a38;--add:#56d364;--add-bg:#132b18;--del:#f6796b;--del-bg:#331a18;
+--warn:#e3b341;--warn-bg:#2e2410;--cond:#c4a2f0;--cond-bg:#241a33;--dead:#8b949e;--dead-bg:#21262d;}}
+:root[data-theme="dark"]{--bg:#13161a;--bg-soft:#1a1e24;--bg-code:#1d2228;--fg:#e4e8ed;--fg-dim:#9aa5b1;
+--line:#2b323a;--accent:#7cb3e8;--accent-soft:#1c2a38;--add:#56d364;--add-bg:#132b18;--del:#f6796b;
+--del-bg:#331a18;--warn:#e3b341;--warn-bg:#2e2410;--cond:#c4a2f0;--cond-bg:#241a33;--dead:#8b949e;--dead-bg:#21262d;}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);
+font:15px/1.75 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",Segoe UI,Roboto,sans-serif}
+.wrap{max-width:1280px;margin:0 auto;padding:48px 16px 96px}
+header{border-bottom:2px solid var(--accent);padding-bottom:20px}
+h1{font-size:28px;margin:0 0 8px;letter-spacing:-.01em}
+.sub{color:var(--fg-dim);font-size:14px;margin:0}
+h2{font-size:21px;margin:52px 0 14px;padding-top:8px;border-top:1px solid var(--line)}
+h2 .num{color:var(--accent);font-variant-numeric:tabular-nums;margin-right:8px}
+h3{font-size:16.5px;margin:30px 0 10px}
+h4{font-size:13px;margin:20px 0 8px;color:var(--fg-dim);text-transform:uppercase;letter-spacing:.06em}
+p{margin:10px 0}
+code{font-family:var(--mono);font-size:.87em;background:var(--bg-code);padding:1px 5px;border-radius:4px}
+pre{background:var(--bg-code);border:1px solid var(--line);border-radius:8px;padding:14px 16px;overflow-x:auto;margin:12px 0}
+pre code{background:none;padding:0;font-size:12.2px;line-height:1.58}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:9px 11px;text-align:left;vertical-align:top}
+th{background:var(--accent-soft);font-weight:600;font-size:12.5px}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;font-family:var(--mono);white-space:nowrap}
+table.inv td{font-size:13px}
+table.inv td.cond{font-size:12px;color:var(--fg-dim)}
+tr.r-opt td:first-child{border-left:3px solid var(--warn)}
+tr.r-keep td:first-child{border-left:3px solid var(--add)}
+tr.r-cut td:first-child{border-left:3px solid var(--del)}
+tr.r-cond td:first-child{border-left:3px solid var(--cond)}
+tr.r-dead td:first-child{border-left:3px solid var(--dead)}
+tr.total td{background:var(--bg-soft);font-weight:700}
+.tag{display:inline-block;font-size:11px;font-weight:700;padding:2px 7px;border-radius:999px;white-space:nowrap}
+.tag-keep{background:var(--add-bg);color:var(--add)}
+.tag-cut{background:var(--del-bg);color:var(--del)}
+.tag-trim{background:var(--warn-bg);color:var(--warn)}
+.tag-cond{background:var(--cond-bg);color:var(--cond)}
+.tag-dead{background:var(--dead-bg);color:var(--dead)}
+.note{background:var(--bg-soft);border-left:3px solid var(--accent);padding:12px 16px;margin:16px 0;border-radius:0 6px 6px 0}
+.warn{background:var(--warn-bg);border-left:3px solid var(--warn);padding:12px 16px;margin:16px 0;border-radius:0 6px 6px 0}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:12px 0}
+@media (max-width:820px){.cols{grid-template-columns:1fr}.wrap{padding:28px 16px 64px}h1{font-size:23px}}
+.panel{border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.panel-h{padding:7px 12px;font-size:12px;font-weight:700;letter-spacing:.04em}
+.panel-h.before{background:var(--del-bg);color:var(--del)}
+.panel-h.after{background:var(--add-bg);color:var(--add)}
+.panel pre{margin:0;border:0;border-radius:0}
+.loc{font-family:var(--mono);font-size:11px;color:var(--fg-dim);margin-top:5px;word-break:break-all}
+.path{font-family:var(--mono);font-size:12.5px}
+ul,ol{padding-left:22px;margin:10px 0}li{margin:5px 0}
+.kv{font-family:var(--mono);font-size:12.5px}
+.big{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--accent);line-height:1.2}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:20px 0}
+@media (max-width:820px){.stats{grid-template-columns:repeat(2,1fr)}}
+.stat{border:1px solid var(--line);border-radius:8px;padding:14px 16px;background:var(--bg-soft)}
+.stat .label{font-size:12px;color:var(--fg-dim);margin-top:4px}
+.toc{background:var(--bg-soft);border:1px solid var(--line);border-radius:8px;padding:14px 20px;margin:20px 0}
+.toc ol{margin:0;font-size:14px}
+a{color:var(--accent)}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;margin:10px 0 2px;color:var(--fg-dim)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>OpenCode Slim Prompt 需求文档</h1>
+  <p class="sub">按会话控制的提示词瘦身方案 · 全量注入清单 · 2026-12-07 · 基于分支 <code>on.1.17.11</code>（HEAD <code>660f1c3bcb</code>）</p>
+</header>
+
+<div class="toc">
+<ol>
+  <li><a href="#goal">目标与收益</a></li>
+  <li><a href="#api">如何触发 slim：两种开启方式（API + 网页按钮）</a></li>
+  <li><a href="#chain">字段链路：从请求到组装点</a></li>
+  <li><a href="#inv">全量注入清单（A–F 共 58 项，逐项说明优化与否）</a></li>
+  <li><a href="#detail">重点项的 full / slim 实际文本对照</a></li>
+  <li><a href="#dsh">借鉴 DSH 的工具描述风格</a></li>
+  <li><a href="#token">token 汇总与口径说明（含 D1 / E1 到底是什么）</a></li>
+  <li><a href="#code">代码改动清单</a></li>
+  <li><a href="#ui">Web UI 需求</a></li>
+  <li><a href="#risk">风险与边界</a></li>
+  <li><a href="#plan">实施顺序</a></li>
+</ol>
+</div>
+
+<h2 id="goal"><span class="num">1</span>目标与收益</h2>
+<p>给每个会话增加一个 <code>promptProfile</code> 开关，取值 <code>"full"</code>（默认，等同现有行为）或 <code>"slim"</code>。slim 下换用精简的系统提示词与工具描述，把首个请求的固定开销从约 <strong>9,583 token</strong> 降到约 <strong>1,828 token</strong>，且<strong>不损失任何工具能力</strong>。</p>
+<div class="stats">
+  <div class="stat"><div class="big">9,583</div><div class="label">full：首个请求固定开销</div></div>
+  <div class="stat"><div class="big">1,828</div><div class="label">slim：首个请求固定开销</div></div>
+  <div class="stat"><div class="big">-81%</div><div class="label">降幅</div></div>
+  <div class="stat"><div class="big">11 → 10</div><div class="label">注册给模型的工具数</div></div>
+</div>
+<div class="note"><strong>口径</strong>：基准场景 = <code>build</code> agent / Claude 模型（走 <code>anthropic.txt</code>）/ cwd 为仓库根 / CLI 客户端 / 2 个 skill / 无 MCP server / 用户没有 @ 文件。“固定开销”指不含用户那句话的部分，即 system 消息 + tools 字段。token 按<strong>字符数 ÷ 4</strong> 估算（仓库内无 tokenizer，字符数为实测值），误差约 ±10%。</div>
+
+<h2 id="api"><span class="num">2</span>如何触发 slim：两种开启方式</h2>
+
+<table>
+<tr><th style="width:5%">#</th><th style="width:18%">方式</th><th style="width:22%">适用场景</th><th>怎么开</th></tr>
+<tr><td class="num">①</td><td><strong>HTTP API</strong></td><td>新业务后端、CI、批量脚本、SDK 调用</td><td><code>POST /session</code> 的 JSON body 带 <code>"promptProfile": "slim"</code>，见 2.2</td></tr>
+<tr><td class="num">②</td><td><strong>内部网页按钮</strong></td><td>人工交互使用</td><td>浏览器打开 server 地址，标题栏「新建会话」旁边新增的「<strong>新建 slim 会话</strong>」按钮，见第 9 节</td></tr>
+</table>
+<p>两条路最终都落到同一个 <code>POST /session</code> —— 网页按钮只是把 <code>promptProfile: "slim"</code> 带进去，没有第二套机制。</p>
+
+<h3>2.1 网页从哪来：对内网部署是硬约束</h3>
+<p><code>opencode serve</code> 和 <code>opencode web</code> <strong>都提供网页</strong>，因为两者调的是同一个 <code>Server.listen</code>，而网页路由是一个挂在共享 HTTP server 上的 catch-all：</p>
+<pre><code>// server/routes/instance/httpapi/server.ts:178-187
+const uiRoute = HttpRouter.use((router) =&gt;
+  Effect.gen(function* () {
+    ...
+    yield* router.add("*", "/*", (request) =&gt;
+      serveUIEffect(request, { fs, client, disableEmbeddedWebUi: flags.disableEmbeddedWebUi }),
+    )
+  }),
+)</code></pre>
+<p>两个命令的区别只在外围：<code>opencode web</code> 额外自动打开浏览器、并打印本机与局域网访问地址；<code>opencode serve</code> 只打印监听地址。<code>serve</code> 的 describe 里写的 “headless” 指的是<strong>没有 TUI</strong>，不是没有网页。</p>
+
+<div class="warn"><strong>真正的约束在前端产物从哪来。</strong><code>serveUIEffect</code>（<span class="loc">server/shared/ui.ts:77-95</span>）有两条分支：<br><br>
+<strong>分支 A — 构建时嵌入了前端</strong>：本地服务 <code>opencode-web-ui.gen.ts</code> 里的文件。该文件由 <code>script/build.ts:29,51</code> 对 <strong><code>packages/app</code></strong> 做 vite build 后生成并嵌进二进制。<br>
+<strong>分支 B — 没嵌入</strong>（构建时加了 <code>--skip-embed-web-ui</code>，或运行时开了 <code>disableEmbeddedWebUi</code>）：<strong>反向代理到 <code>https://app.opencode.ai</code></strong>（<span class="loc">ui.ts:11 UI_UPSTREAM</span>）。<br><br>
+<strong>对内网的结论</strong>：分支 B 走不通 —— ① 内网访问不到 app.opencode.ai；② 即便能访问，那是远端 UI，你加不了按钮。所以 slim 按钮要生效<strong>必须走分支 A</strong>：改 <code>packages/app</code> → 跑 <code>packages/opencode/script/build.ts</code>（<strong>不要</strong>加 <code>--skip-embed-web-ui</code>）→ 重新分发二进制。<strong>只改前端源码不重新构建二进制，按钮不会出现。</strong><br><br>
+验证：访问 <code>http://&lt;host&gt;:&lt;port&gt;/</code>，确认响应带的是本地计算的 <code>content-security-policy</code>（<span class="loc">ui.ts:18-21 cspForHtml</span>）而不是上游代理回来的响应头。</div>
+
+<h3>2.2 字段加在哪里</h3>
+<table>
+<tr><th style="width:22%">项目</th><th>值</th></tr>
+<tr><td>HTTP 方法与路径</td><td class="path">POST /session</td></tr>
+<tr><td>路径定义位置</td><td class="loc">httpapi/groups/session.ts:28（root = "/session"）· :104（create: root）· :222</td></tr>
+<tr><td>新增字段名</td><td class="path">promptProfile</td></tr>
+<tr><td>类型 / 缺省</td><td class="path">"full" | "slim"，可选；缺省 "full"（老客户端零影响）</td></tr>
+<tr><td>Schema 定义位置</td><td class="loc">session/session.ts:267-277（Session.CreateInput）</td></tr>
+<tr><td>工作目录</td><td><code>?directory=</code> 查询参数或 <code>x-opencode-directory</code> 头<span class="loc">middleware/workspace-routing.ts:87</span></td></tr>
+</table>
+<div class="note"><strong>HTTP 层不用改</strong>：<code>createRaw</code>（<span class="loc">handlers/session.ts:185-201</span>）直接用 <code>Schema.decodeUnknownEffect(Session.CreateInput)</code> 解 body，字段加进 <code>CreateInput</code> 后入口自动识别。</div>
+
+<h3>2.3 curl 示例（方式 ①）</h3>
+<h4>创建 slim 会话</h4>
+<pre><code>curl -sS -X POST 'http://127.0.0.1:4096/session?directory=/data/code/opencode' \
+  -H 'Content-Type: application/json' \
+  -d '{"promptProfile": "slim", "title": "quick fix"}'</code></pre>
+
+<h4>创建 full 会话（和现在一样）</h4>
+<pre><code># 不传该字段
+curl -sS -X POST 'http://127.0.0.1:4096/session?directory=/data/code/opencode' \
+  -H 'Content-Type: application/json' -d '{}'
+
+# 或显式传 full
+curl -sS -X POST 'http://127.0.0.1:4096/session?directory=/data/code/opencode' \
+  -H 'Content-Type: application/json' -d '{"promptProfile":"full"}'</code></pre>
+
+<h4>与其他已有字段同用</h4>
+<pre><code>curl -sS -X POST 'http://127.0.0.1:4096/session' \
+  -H 'Content-Type: application/json' \
+  -H 'x-opencode-directory: %2Fdata%2Fcode%2Fopencode' \
+  -d '{
+        "promptProfile": "slim",
+        "title": "review PR 1234",
+        "agent": "build",
+        "model": { "providerID": "anthropic", "modelID": "claude-sonnet-4-5" },
+        "permission": [ { "permission": "todowrite", "action": "deny" } ],
+        "metadata": { "source": "ci" }
+      }'</code></pre>
+
+<h4>响应（供 UI 回显）</h4>
+<pre><code>{
+  "id": "ses_7Jx...",
+  "title": "quick fix",
+  "promptProfile": "slim",        &lt;-- 新增
+  "directory": "/data/code/opencode",
+  "version": "1.17.11"
+}</code></pre>
+
+<h4>改已存在会话的档位</h4>
+<pre><code>curl -sS -X PATCH 'http://127.0.0.1:4096/session/ses_7Jx...' \
+  -H 'Content-Type: application/json' -d '{"promptProfile":"full"}'</code></pre>
+<p class="sub">下一轮提问生效（system 每轮重新组装），不需要重建会话；切换会让 prompt cache 前缀失效一次。</p>
+
+<h4>SDK</h4>
+<pre><code>await client.session.create({ body: { promptProfile: "slim" } })</code></pre>
+<p class="sub">类型由 <code>./packages/sdk/js/script/build.ts</code> 重新生成后带上。</p>
+<h3>2.4 项目级默认值（可选，两种方式都受其影响）</h3>
+<p>在 <code>opencode.json</code> 里写 <code>"promptProfile": "slim"</code> 作为该项目所有新会话的默认档位。优先级：<strong>会话字段 &gt; 项目配置 &gt; 内置默认（full）</strong>。内网若希望全量切 slim，这是最省事的开关 —— 网页按钮和 API 都不用动。</p>
+
+<h2 id="chain"><span class="num">3</span>字段链路</h2>
+<p>完全照抄已有的 <code>permission</code> 字段的路径，不发明新机制。</p>
+<table>
+<tr><th style="width:5%">#</th><th style="width:28%">环节</th><th style="width:34%">文件:行</th><th>要做什么</th></tr>
+<tr><td>1</td><td>HTTP 入口</td><td class="loc">httpapi/handlers/session.ts:185-201</td><td><strong>无需改动</strong></td></tr>
+<tr><td>2</td><td>创建入参 schema</td><td class="loc">session/session.ts:267-277</td><td>CreateInput 加字段</td></tr>
+<tr><td>3</td><td>创建实现</td><td class="loc">session/session.ts:687-709 → :507-546</td><td>create → createNext 透传并写进 Info</td></tr>
+<tr><td>4</td><td>数据库列</td><td class="loc">core/src/session/sql.ts:21-56</td><td>加 <code>prompt_profile: text()</code></td></tr>
+<tr><td>5</td><td>迁移</td><td class="loc">core/src/database/migration/</td><td><code>ALTER TABLE session ADD prompt_profile text;</code>，再跑 core/script/migration.ts</td></tr>
+<tr><td>6</td><td>对外 schema</td><td class="loc">schema/src/session-v1.ts:543-568</td><td>SessionInfo 加字段</td></tr>
+<tr><td>7</td><td><strong>组装点</strong></td><td class="loc">session/prompt.ts:1355-1371</td><td>读 <code>session.promptProfile</code> 往下传（<code>session</code> 此处已在作用域，:1360 正在用 <code>session.permission</code>）</td></tr>
+<tr><td>8</td><td>SDK</td><td class="loc">packages/sdk/js/script/build.ts</td><td>重新生成</td></tr>
+</table>
+
+<h2 id="inv"><span class="num">4</span>全量注入清单</h2>
+<p>下面是<strong>所有</strong>会进入模型上下文的内容，共 58 项，分 6 组。每一项都标明处置方式。</p>
+<div class="warn"><strong>总约束：清单里的每一项改动都只在 <code>promptProfile === "slim"</code> 时生效。</strong>不传该字段或传 <code>"full"</code> 时，组装结果与现在<strong>逐字节相同</strong> —— 包括本轮新增的 schema 层删除（B22）、A8 整段删除、A1 的空 bullet 清理。这些在 full 模式下同样是纯浪费，但为了不碰现有业务，一律走 profile 分支，不做全局修改。所有改动点都要满足：<code>profile === "full"</code> 时走原路径。</div>
+
+<div class="legend">
+  <span><span class="tag tag-trim">优化</span> 精简内容</span>
+  <span><span class="tag tag-keep">保留</span> 不动</span>
+  <span><span class="tag tag-cut">删除</span> slim 下完全去掉</span>
+  <span><span class="tag tag-cond">条件</span> 条件注册，基准场景不出现</span>
+  <span><span class="tag tag-dead">死代码</span> 未被引用</span>
+</div>
+
+<div class="note"><strong>先分清两层</strong> —— 工具信息不在同一个地方。<br>
+<strong>① A1 里的 <code># Tool usage policy</code></strong> 只讲跨工具的通用规则（何时并行、何时交给 task、别拿 bash 干文件活），<strong>不列举工具</strong>，原文实测 6 条 bullet + 4 个 <code>&lt;example&gt;</code> 块，slim 压到 4 条。<br>
+<strong>② B 组的 tools 字段</strong> 才是“有哪些工具、各自怎么用”的来源，每个工具带自己完整的 description + JSON schema，单个 500–5,000 字符。</div>
+
+<h3>A 组 · 系统提示词（拼成一条 role=system 消息）<span class="sub">8 项</span></h3>
+<p class="sub">拼装顺序见 <span class="loc">session/llm/request.ts:57-66</span>：<code>A1 基座 → A2 env → A4 instructions → A5 mcp → A6 skills → A7 user.system → A8 结构化输出</code>，全部 <code>join("\n")</code> 成 <code>system[0]</code>。</p>
+<table class="inv">
+<tr><th style="width:4%">#</th><th style="width:17%">注入项</th><th style="width:12%">触发条件</th><th class="num" style="width:6%">full</th><th class="num" style="width:6%">slim</th><th style="width:6%">处置</th><th>具体怎么做</th></tr>
+<tr class="r-opt"><td class="num">A1</td><td><strong>基座 provider 系统提示词</strong></td><td class="cond">每轮必有</td><td class="num">1901</td><td class="num">100</td><td><span class="tag tag-trim">优化</span></td><td>新增 prompt/slim.txt 一份通吃所有模型，不再按 model.api.id 分叉到 7 个文件。删 # Task Management 整节（2,301 字符，含 2 段示例对话）、# Professional objectivity 整节（658）、Tool usage policy 的 4 个 &lt;example&gt; 块、<strong># Doing tasks 整节</strong>（572 字符，里面还有一个一直在发的<strong>空 bullet <code>- </code></strong>，只保留 <code>&lt;system-reminder&gt;</code> 那一句）、<strong>全部身份与角色设定</strong>（“You are OpenCode, the best coding agent on the planet”、“You are an interactive CLI tool that helps users…”——tools 字段本身已经确立了“你是个用工具干活的 agent”，这些话不驱动任何行为）、preamble 的 ctrl+p 与 <strong>GitHub 反馈链接</strong>（内网部署指向 github.com/anomalyco/opencode 是错的，不只是浪费）、“不许编造 URL”“不许用 emoji”“输出是 GitHub-flavored markdown”（前两条是修饰性约束，第三条是模型默认行为）。<strong>保留标准：删掉它会具体坏掉某个功能</strong>，见 5.1 的逐行审计。最终 slim.txt 约 400 字符 ≈ 100 token<div class="loc">session/system.ts:26-39 · prompt/anthropic.txt 等 7 个文件</div></td></tr>
+<tr class="r-opt"><td class="num">A2</td><td><strong>环境信息 &lt;env&gt; 块</strong></td><td class="cond">每轮必有</td><td class="num">94</td><td class="num">22</td><td><span class="tag tag-trim">优化</span></td><td>压成单行 KV。删 “You are powered by the model named…” 整句（模型 ID 是 API 侧已知信息）、删引导句、worktree 与 directory 相同时只输出一个、<strong>删 <code>Platform:</code> 行</strong>（B1 bash 的描述里已有 <code>OS: ${{os}}, Shell: ${{shell}}</code>，重复）<div class="loc">session/system.ts:58-77</div></td></tr>
+<tr class="r-opt"><td class="num">A3</td><td><strong>项目 references 清单</strong></td><td class="cond">配了带 description 的 reference 时</td><td class="num">—</td><td class="num">—</td><td><span class="tag tag-trim">优化</span></td><td>description 截断 100 字符；XML 包裹改 <code>- name: path — desc</code> 单行。基准场景为空，每条约 40 token<div class="loc">session/system.ts:78-95</div></td></tr>
+<tr class="r-cut"><td class="num">A4</td><td><strong>指令文件（AGENTS.md / CLAUDE.md / config.instructions / 远程 URL）</strong></td><td class="cond">每轮必有</td><td class="num">2164</td><td class="num">20</td><td><span class="tag tag-cut">删除</span></td><td><strong>slim 下 system 里完全不注入正文，只给一行路径指针。</strong>理由：AGENTS.md 里没有一个字是“首轮”需要的 —— SDK 重新生成命令只在改 SDK 时需要、默认分支只在做 git 时需要、Commit / PR 规范只在提交时需要、Style Guide 的 Good/Bad 示例只在写代码时需要。首轮用户还没说要干什么，先付 600 token 买“万一用得上”。<strong>截断方案是最差的组合</strong>：付了钱、规范还不全、还要再加一行元信息叫模型自己去读 —— 既然都要叫它去读，那 600 token 买的是什么。<br><strong>正文改为事件驱动</strong>：由 D1 在模型首次 read 源码时注入一次（见 D1 行），这正是 D1 机制本来该干的事。不读全局 CLAUDE.md、不 fetch 远程 URL。<div class="loc">session/instruction.ts:60-67 / :111-155 / :157-172</div></td></tr>
+<tr class="r-opt"><td class="num">A5</td><td><strong>MCP server instructions</strong></td><td class="cond">有已连接 MCP server 时</td><td class="num">—</td><td class="num">—</td><td><span class="tag tag-trim">优化</span></td><td>每 server 的 instructions 截断 600 字符；取消逐行 4 空格缩进（纯浪费）。典型每 server 200–2,000 token → ≤150<div class="loc">session/system.ts:110-124</div></td></tr>
+<tr class="r-opt"><td class="num">A6</td><td><strong>Skills 清单 &lt;available_skills&gt;</strong></td><td class="cond">有 skill 且未 deny 时</td><td class="num">228</td><td class="num">95</td><td><span class="tag tag-trim">优化</span></td><td>删 &lt;location&gt; 整行（skill 工具按 name 查，路径对模型无用）；改用已有的 <code>Skill.fmt(list,{verbose:false})</code> markdown 形式；description 截断 120 字符<div class="loc">session/system.ts:96-108 · skill/index.ts:343-368</div></td></tr>
+<tr class="r-keep"><td class="num">A7</td><td><strong>调用方自带 user.system</strong></td><td class="cond">HTTP/SDK/ACP 调用方传了 system 时</td><td class="num">—</td><td class="num">—</td><td><span class="tag tag-keep">保留</span></td><td>原样保留，不截断（调用方自己负责）。CLI 不走这条<div class="loc">session/llm/request.ts:62</div></td></tr>
+<tr class="r-cut"><td class="num">A8</td><td><strong>结构化输出 system 提示</strong></td><td class="cond">format.type === json_schema 时</td><td class="num">75</td><td class="num">0</td><td><span class="tag tag-cut">删除</span></td><td><strong>整段删除，不是压缩。</strong>三重冗余：①请求已带 <code>toolChoice:"required"</code>，模型没有不调工具的选项；②B18 StructuredOutput 工具自己的 description 已写明 <code>You MUST call this tool exactly once at the end of your response</code>；③A8 再说第三遍。删掉功能零损失<div class="loc">session/prompt.ts:85（常量可留给 full）/ :1372（slim 下不 push）</div></td></tr>
+</table>
+
+<h3>B 组 · tools 字段（每个工具的 description + JSON schema）<span class="sub">21 项</span></h3>
+<p class="sub">不在 system 消息里，但同样按输入 token 计费且每轮重发。基准场景注册 11 个（B1–B11），slim 注册 8 个。</p>
+<table class="inv">
+<tr><th style="width:4%">#</th><th style="width:17%">注入项</th><th style="width:12%">触发条件</th><th class="num" style="width:6%">full</th><th class="num" style="width:6%">slim</th><th style="width:6%">处置</th><th>具体怎么做</th></tr>
+<tr class="r-opt"><td class="num">B1</td><td><strong>工具 bash（shell）</strong></td><td class="cond">每轮必有</td><td class="num">1280</td><td class="num">235</td><td><span class="tag tag-trim">优化</span></td><td>换 DSH 式 shell-slim.txt（640 字符）。删 Directory Verification（380）、引号教学含 4 组示例（520）、专用工具替代表（620，A1 已覆盖）、并行串行说明（650，A1 已覆盖）、# Git and GitHub 9 条（900，移到 AGENTS.md）。schema 删 <code>$schema</code>、<code>timeout</code> 的 MAX_SAFE_INTEGER 三重边界、<code>command</code>/<code>timeout</code> 的复述 description，<code>workdir</code> 的“用它代替 cd”与工具描述重复故删（492→300）。<strong>借 DSH 补 3 条短而有用的</strong>：删除/移动前校验解析后的绝对路径、未设变量展开为空需用 <code>${VAR:?}</code> 守卫、权限拒绝是终态不要换方式重试<div class="loc">tool/shell/shell.txt · shell/prompt.ts:79-120 / :272-290 · shell.ts:613</div></td></tr>
+<tr class="r-opt"><td class="num">B2</td><td><strong>工具 read</strong></td><td class="cond">每轮必有</td><td class="num">409</td><td class="num">140</td><td><span class="tag tag-trim">优化</span></td><td>描述 14 条压到 4 条（1,158→330 字符）；schema 删 <code>$schema</code> 声明、整数的 MAX_SAFE_INTEGER 边界、以及 <code>filePath</code> 复述参数名的 description（479→230）。保持 read 合并文件/目录/图片的现状（DSH 拆成 read + read_image，拆开反而多一个工具的包裹开销）<div class="loc">tool/read.txt · read.ts:28-33（参数）· :370</div></td></tr>
+<tr class="r-opt"><td class="num">B3</td><td><strong>工具 glob</strong></td><td class="cond">每轮必有</td><td class="num">257</td><td class="num">89</td><td><span class="tag tag-trim">优化</span></td><td>描述压成 1 句（517→200 字符），<strong>按 DSH 写法把行为讲成事实</strong>：“只返回文件不返回目录；最多 100 条；超出时保留前 100 条并报告完整列表存放位置”——现有描述没说上限和排序，模型只能试探。schema 删 <code>$schema</code>、<code>pattern</code> 的复述 description，<code>path</code> 参数 description 从 300 压到 58（510→155）<div class="loc">tool/glob.txt · glob.ts:11-13（参数）· :49-62</div></td></tr>
+<tr class="r-opt"><td class="num">B4</td><td><strong>工具 grep</strong></td><td class="cond">每轮必有</td><td class="num">272</td><td class="num">125</td><td><span class="tag tag-trim">优化</span></td><td>描述 8 条压成 1 句（657→190 字符），写明“最多 100 条匹配，超出时报告完整列表位置”。<strong>借 DSH 给 include 参数加一句</strong>“只接受单个 glob，不是列表，不支持取反”——这是现在没有、模型常犯错的约束。schema 删 <code>$schema</code> 与 <code>pattern</code> 的复述 description<div class="loc">tool/grep.txt · grep.ts:11-16（参数）· :26 / :67-98</div></td></tr>
+<tr class="r-opt"><td class="num">B5</td><td><strong>工具 edit</strong></td><td class="cond">非 gpt 系模型</td><td class="num">467</td><td class="num">165</td><td><span class="tag tag-trim">优化</span></td><td>删对失败场景的预先穷举（1,369→270 字符），失败时 InvalidArgumentsError 会在运行时说明。<strong>借 DSH 给 newString 参数加一句</strong>“传空字符串表示删除匹配内容”——现有描述没提，模型不知道可以这么用。schema 删 <code>$schema</code> 与 <code>filePath</code>/<code>oldString</code> 的复述 description（498→390）<div class="loc">tool/edit.txt · edit.ts:45-51（参数）· :62</div></td></tr>
+<tr class="r-opt"><td class="num">B6</td><td><strong>工具 write</strong></td><td class="cond">非 gpt 系模型</td><td class="num">235</td><td class="num">79</td><td><span class="tag tag-trim">优化</span></td><td>删“不要主动建 *.md”和 emoji 两条（A1 的 # Output 已覆盖），623→150 字符；schema 删 <code>$schema</code> 与 <code>filePath</code>/<code>content</code> 两个纯复述参数名的 description（317→165）<div class="loc">tool/write.txt · write.ts:17-19（参数）· :30</div></td></tr>
+<tr class="r-opt"><td class="num">B7</td><td><strong>工具 task（含动态 agent 列表）</strong></td><td class="cond">每轮必有</td><td class="num">982</td><td class="num">263</td><td><span class="tag tag-trim">优化</span></td><td>7 条 Usage notes + 4 条 When NOT to use 压成 4 条（2,305→500 字符）；<strong>describeTask 拼的 agent 列表里每条 description 截断 100 字符</strong>（explore 原本 500 字符）；schema 内字段说明压缩（902→550）<div class="loc">tool/task.txt · registry.ts:241-253（describeTask）· task.ts:44-51（参数）· :344-347</div></td></tr>
+<tr class="r-opt"><td class="num">B8</td><td><strong>工具 todowrite</strong></td><td class="cond">每轮必有</td><td class="num">637</td><td class="num">173</td><td><span class="tag tag-trim">优化</span></td><td><strong>方案修正：不再删除，改为压缩保留。</strong>DSH 的同类工具描述只有 110 字符而 opencode 是 2,012 字符 —— 说明待办能力可以用 1/5 的代价保住。压成 260 字符：一句定位 + 2 条规则（保持恰好一个 in_progress、完成且验证后才标 completed）。删掉 When to use 5 条 / When NOT 3 条 / States 4 个 / Examples 6 例。A1 的 # Task Management 节仍然删除（重复）。schema 删 <code>$schema</code> 与 <code>content</code> 的复述 description（536→430）；<strong><code>priority</code> 字段按决定保持原样不动</strong><div class="loc">tool/todowrite.txt · todo.ts:10-18（参数）· :31</div></td></tr>
+<tr class="r-opt"><td class="num">B9</td><td><strong>工具 question</strong></td><td class="cond">client ∈ {app,cli,desktop} 或 enableQuestionTool</td><td class="num">354</td><td class="num">168</td><td><span class="tag tag-trim">优化</span></td><td><strong>方案修正：不再删除，改为压缩保留。</strong>描述压到 250 字符；schema 删 preview / annotations 字段（760→420）。<strong>借 DSH 补一条现在缺失的语义</strong>：“空答案表示用户跳过了该问题——继续执行、不要再问、也不要把跳过当作许可”，防止模型反复追问或误判为同意<div class="loc">tool/question.txt · question.ts:7（参数）· registry.ts:189 / :212</div></td></tr>
+<tr class="r-opt"><td class="num">B10</td><td><strong>工具 skill</strong></td><td class="cond">有 skill 且未 deny</td><td class="num">148</td><td class="num">54</td><td><span class="tag tag-trim">优化</span></td><td>3 段话压成 1 句（399→140 字符）。<strong>按 DSH 写法把“何时调用”写进来</strong>：“在动手处理点名或明显匹配某个 skill 的任务之前调用”——比现有的“当任务匹配时”更可判定。schema 删 <code>$schema</code> 与 <code>name</code> 的复述 description（194→75）<div class="loc">tool/skill.txt · skill.ts:9（参数）· :19</div></td></tr>
+<tr class="r-cut"><td class="num">B11</td><td><strong>工具 invalid</strong></td><td class="cond">每轮必有</td><td class="num">45</td><td class="num">0</td><td><span class="tag tag-cut">删除</span></td><td>slim 下不暴露给模型。description 只有 “Do not use” 却带 168 字符 schema，它本来就是给非法调用兜底的内部工具<div class="loc">tool/invalid.ts:12</div></td></tr>
+<tr class="r-cond"><td class="num">B12</td><td><strong>工具 websearch</strong></td><td class="cond">providerID==opencode 或 exa/parallel flag</td><td class="num">—</td><td class="num">—</td><td><span class="tag tag-cond">条件</span></td><td>anthropic provider 下不注册，基准为 0。启用时 457→150：描述压成 2 句（保留 {{year}} 注入，这个有用），删 livecrawl / type / contextMaxCharacters 三个几乎用不到的参数（省 450 字符 schema）<div class="loc">tool/websearch.txt · websearch.ts:10-25（参数）· registry.ts:51-53 / :256-262</div></td></tr>
+<tr class="r-cond"><td class="num">B13</td><td><strong>工具 apply_patch</strong></td><td class="cond">gpt- 且非 oss 非 gpt-4 的模型</td><td class="num">—</td><td class="num">—</td><td><span class="tag tag-cond">条件</span></td><td>非 gpt 模型不注册（此时 edit+write 生效，互斥）。gpt 下 329→205：保留 patch 语法骨架与 1 个示例，删重复说明<div class="loc">tool/apply_patch.txt · apply_patch.ts:17（参数）· registry.ts:262-265</div></td></tr>
+<tr class="r-cond"><td class="num">B14</td><td><strong>工具 plan-exit</strong></td><td class="cond">experimentalPlanMode 且 client==cli</td><td class="num">—</td><td class="num">—</td><td><span class="tag tag-cond">条件</span></td><td>默认不注册。启用时 182→60：Call / Do NOT call 两组共 6 条压成 1 句<div class="loc">tool/plan-exit.txt · plan.ts:15-23 · registry.ts:224</div></td></tr>
+<tr class="r-cond"><td class="num">B15</td><td><strong>工具 list_mcp_resources</strong></td><td class="cond">任一 MCP server 支持 resources</td><td class="num">—</td><td class="num">—</td><td><span class="tag tag-cond">条件</span></td><td>内联 description 147 字符 + schema 200 字符，已经是 DSH 式的单句写法，不动。不用 MCP resources 时关掉 server 的该 capability，整组三个工具消失<div class="loc">session/tools.ts:141-145</div></td></tr>
+<tr class="r-cond"><td class="num">B16</td><td><strong>工具 list_mcp_resource_templates</strong></td><td class="cond">同上</td><td class="num">—</td><td class="num">—</td><td><span class="tag tag-cond">条件</span></td><td>内联 description 170 字符 + schema 240 字符。同 B15<div class="loc">session/tools.ts:222-240</div></td></tr>
+<tr class="r-cond"><td class="num">B17</td><td><strong>工具 read_mcp_resource</strong></td><td class="cond">同上</td><td class="num">—</td><td class="num">—</td><td><span class="tag tag-cond">条件</span></td><td>内联 description 155 字符 + schema 330 字符。同 B15<div class="loc">session/tools.ts:305-325</div></td></tr>
+<tr class="r-cond"><td class="num">B18</td><td><strong>工具 StructuredOutput</strong></td><td class="cond">format.type === json_schema</td><td class="num">—</td><td class="num">—</td><td><span class="tag tag-cond">条件</span></td><td>description 345 字符 + <strong>调用方给的整份 JSON schema</strong>（长度不定）。slim 把 description 压成 2 行；schema 由调用方负责<div class="loc">session/prompt.ts:77-83 · :1710-1716 · :1343-1350</div></td></tr>
+<tr class="r-keep"><td class="num">B19</td><td><strong>工具 _noop</strong></td><td class="cond">github-copilot 且无工具但历史有 tool call</td><td class="num">—</td><td class="num">—</td><td><span class="tag tag-keep">保留</span></td><td>API 兼容性兜底，230 字符。不动<div class="loc">session/llm/request.ts:150-166</div></td></tr>
+<tr class="r-opt"><td class="num">B20</td><td><strong>MCP server 提供的工具</strong></td><td class="cond">连了 MCP server 时</td><td class="num">—</td><td class="num">—</td><td><span class="tag tag-trim">优化</span></td><td>description 和 schema 全部来自 server，不可控。slim 规则：每个工具 description 截断 300 字符。另可用 permission deny 做白名单，<code>resolveTools</code> 会在发请求前过滤。典型 20 个工具约 6,000 token → 1,500<div class="loc">session/tools.ts:86-131 · llm/request.ts:196-202</div></td></tr>
+<tr class="r-cut"><td class="num">B22</td><td><strong>所有工具 schema 的公共机器噪音</strong></td><td class="cond">每轮必有，10 个工具各一份</td><td class="num">—</td><td class="num">—</td><td><span class="tag tag-cut">删除</span></td><td><strong>横切项，收益已计入 B1–B10，此行只说明来源。</strong>实测 dump 发现两类 Effect Schema 自动生成的垃圾：①每个工具都带 <code>"$schema": "https://json-schema.org/draft/2020-12/schema"</code>，54 字符 × 10 个工具 = 540 字符 ≈ 135 token，而 Anthropic / OpenAI 的 tool schema <strong>都不需要这个字段</strong>；②整数参数带 <code>maximum: 9007199254740991</code> / <code>minimum: -9007199254740991</code>，read 两处、shell 三处等共约 300 字符 ≈ 75 token，其中 <code>minimum:-9007199254740991</code> 配 <code>exclusiveMinimum:0</code> 对模型是纯干扰。合计 210 token，<strong>改一处函数即可，不需要写任何新文案</strong>。按 profile 分支：slim 走精简序列化，full 原样输出<div class="loc">tool/json-schema.ts:9-21（fromSchema 加 profile 分支，剥离 $schema 与安全整数边界）</div></td></tr>
+<tr class="r-opt"><td class="num">B21</td><td><strong>plugin 注册的自定义工具</strong></td><td class="cond">装了提供 tool 的 plugin</td><td class="num">—</td><td class="num">—</td><td><span class="tag tag-trim">优化</span></td><td>description 来自 plugin。<code>tool.definition</code> hook 可在注册时改写 description/schema —— slim 下统一截断 300 字符<div class="loc">tool/registry.ts:107-130 · :270-293</div></td></tr>
+</table>
+
+<h3>C 组 · 用户消息侧的合成注入<span class="sub">12 项</span></h3>
+<p class="sub">以 <code>synthetic: true</code> 的 text part 追加到用户消息里，模型看得到，UI 上不显示。</p>
+<table class="inv">
+<tr><th style="width:4%">#</th><th style="width:17%">注入项</th><th style="width:12%">触发条件</th><th class="num" style="width:6%">full</th><th class="num" style="width:6%">slim</th><th style="width:6%">处置</th><th>具体怎么做</th></tr>
+<tr class="r-opt"><td class="num">C1</td><td><strong>文件附件展开</strong></td><td class="cond">用户 @ 了文本文件</td><td class="num">—</td><td class="num">—</td><td><span class="tag tag-trim">优化</span></td><td>注入 <code>Called the Read tool with the following input: {"filePath":…,"offset":…}</code> + read 工具返回的<strong>文件全文</strong> + 原 file part。slim：合成句改 <code>&lt;file path=…&gt;</code>（80→20 字符）；默认只带片段（URL 已支持 <code>?start=&amp;end=</code>）而非整文件<div class="loc">session/prompt.ts:880-930</div></td></tr>
+<tr class="r-opt"><td class="num">C2</td><td><strong>目录附件展开</strong></td><td class="cond">用户 @ 了目录</td><td class="num">—</td><td class="num">—</td><td><span class="tag tag-trim">优化</span></td><td>同 C1，注入 read 目录列表的全部输出。slim：目录项超过 100 条时截断<div class="loc">session/prompt.ts:932-975</div></td></tr>
+<tr class="r-opt"><td class="num">C3</td><td><strong>二进制 / 图片附件</strong></td><td class="cond">@ 了非文本文件</td><td class="num">—</td><td class="num">—</td><td><span class="tag tag-trim">优化</span></td><td>注入 <code>Called the Read tool with the following input: {"filePath":"…"}</code> + 整个文件的 base64 data URL。<strong>base64 比原文还大 33%</strong>。slim：走附件通道而非内联<div class="loc">session/prompt.ts:977-995</div></td></tr>
+<tr class="r-keep"><td class="num">C4</td><td><strong>MCP resource 附件</strong></td><td class="cond">@ 了 MCP resource</td><td class="num">—</td><td class="num">—</td><td><span class="tag tag-keep">保留</span></td><td>注入 <code>Reading MCP resource: {filename} ({uri})</code> + resource 文本内容；不支持的类型注入 <code>[Binary MCP resource omitted: …]</code>。已有大小上限（10MB），不动<div class="loc">session/prompt.ts:741-820</div></td></tr>
+<tr class="r-opt"><td class="num">C5</td><td><strong>agent 提及后缀</strong></td><td class="cond">用户消息含 agent part</td><td class="num">28</td><td class="num">8</td><td><span class="tag tag-trim">优化</span></td><td>注入 <code> Use the above message and context to generate a prompt and call the task tool with subagent: {name}</code>（deny 时再加 <code> . Invoked by user; guaranteed to exist.</code>）。slim 压成 <code>subagent: {name}</code><div class="loc">session/prompt.ts:997-1016</div></td></tr>
+<tr class="r-opt"><td class="num">C6</td><td><strong>plan agent reminder（plan.txt）</strong></td><td class="cond">agent==plan，<strong>每轮都 push</strong></td><td class="num">371</td><td class="num">150</td><td><span class="tag tag-trim">优化</span></td><td>1,484 字符的 &lt;system-reminder&gt;。删其中“哪些工具被禁用”的清单（权限层已真的禁了，调用会直接失败）；<strong>改成只在 agent 切换时注入一次</strong>，而不是每轮 push<div class="loc">session/reminders.ts:28-38 · prompt/plan.txt</div></td></tr>
+<tr class="r-keep"><td class="num">C7</td><td><strong>plan→build 切换提示（build-switch.txt）</strong></td><td class="cond">历史有 plan assistant 且当前是 build</td><td class="num">58</td><td class="num">58</td><td><span class="tag tag-keep">保留</span></td><td>233 字符，已经很短，不动<div class="loc">session/reminders.ts:40-50 · prompt/build-switch.txt</div></td></tr>
+<tr class="r-opt"><td class="num">C8</td><td><strong>plan-mode.txt</strong></td><td class="cond">experimentalPlanMode 开启时，每轮</td><td class="num">1137</td><td class="num">400</td><td><span class="tag tag-trim">优化</span></td><td>4,547 字符 + 计划文件路径提示。压到 1,500 字符以内；同 C6 改成只注入一次<div class="loc">session/reminders.ts:52-90 · prompt/plan-mode.txt</div></td></tr>
+<tr class="r-keep"><td class="num">C9</td><td><strong>“The following tool was executed by the user”</strong></td><td class="cond">用户在 TUI 里直接跑了 shell 命令</td><td class="num">11</td><td class="num">11</td><td><span class="tag tag-keep">保留</span></td><td>43 字符，不动<div class="loc">session/prompt.ts:480-490</div></td></tr>
+<tr class="r-cut"><td class="num">C10</td><td><strong>“Summarize the task tool output above and continue with your task.”</strong></td><td class="cond">subtask 执行完回流时</td><td class="num">17</td><td class="num">0</td><td><span class="tag tag-cut">删除</span></td><td>删除 —— 这句话的作用已由 task 工具的返回结构体现<div class="loc">session/prompt.ts:433-450</div></td></tr>
+<tr class="r-keep"><td class="num">C11</td><td><strong>计划审批通过提示</strong></td><td class="cond">plan-exit 工具被批准后</td><td class="num">20</td><td class="num">20</td><td><span class="tag tag-keep">保留</span></td><td><code>The plan at {path} has been approved, you can now edit files. Execute the plan</code>，80 字符，不动<div class="loc">tool/plan.ts:60-70</div></td></tr>
+<tr class="r-opt"><td class="num">C12</td><td><strong>MAX_STEPS_PROMPT</strong></td><td class="cond">到达最大步数的最后一轮</td><td class="num">200</td><td class="num">60</td><td><span class="tag tag-trim">优化</span></td><td>800 字符（3 条 STRICT REQUIREMENTS + 4 条 Response must include），以 <strong>assistant 角色</strong>追加。压成 3 行；并改成 system 段 —— assistant 角色消息会打断 prompt cache 前缀<div class="loc">core/session/runner/max-steps.ts · prompt.ts:1380-1383</div></td></tr>
+</table>
+
+<h3>D 组 · 工具输出侧的注入<span class="sub">6 项</span></h3>
+<p class="sub">每次工具调用的返回里被追加的内容，累计量常常超过 system 本身。</p>
+<table class="inv">
+<tr><th style="width:4%">#</th><th style="width:17%">注入项</th><th style="width:12%">触发条件</th><th class="num" style="width:6%">full</th><th class="num" style="width:6%">slim</th><th style="width:6%">处置</th><th>具体怎么做</th></tr>
+<tr class="r-opt"><td class="num">D1</td><td><strong>read 输出里的就近 AGENTS.md &lt;system-reminder&gt;</strong></td><td class="cond"><strong>slim：整个会话首次 read 源码时一次</strong></td><td class="num">—</td><td class="num">—</td><td><span class="tag tag-trim">优化</span></td><td>现状：从被读文件所在目录向上走到 worktree，把路上每个 AGENTS.md / .opencode/AGENTS.md / CLAUDE.md / CONTEXT.md <strong>全文</strong>拼进 &lt;system-reminder&gt; 追加到 read 输出后；去重只在单条 assistant 消息内生效，跨消息重复注入，<strong>单次可达 1,600 token</strong>。<br><strong>slim 改造后它承接 A4 的职责</strong>：① 去重 key 从 messageID 改成 sessionID —— 整个会话只注入一次；② 只注入 worktree 根的 AGENTS.md，不逐级向上；③ 限 2,400 字符。规范就在模型准备动代码的那一刻到达（edit 要求必须先 read 过，所以首次 read 必然早于首次写），而不是在用户开口之前<div class="loc">session/instruction.ts:181-225 · tool/read.ts:345-347</div></td></tr>
+<tr class="r-opt"><td class="num">D2</td><td><strong>工具输出截断提示</strong></td><td class="cond">任何工具输出超限时</td><td class="num">73</td><td class="num">30</td><td><span class="tag tag-trim">优化</span></td><td>注入 <code>The tool call succeeded but the output was truncated. Full output saved to: {file}</code> + 后续建议（有 task 工具时还多一段“委托给 explore agent”的话，290 字符）。slim 压成一句<div class="loc">tool/truncate.ts:128-140 · tool/tool.ts:138-150</div></td></tr>
+<tr class="r-keep"><td class="num">D3</td><td><strong>read 单行截断后缀</strong></td><td class="cond">某行超过 2000 字符时，<strong>每行一次</strong></td><td class="num">11</td><td class="num">11</td><td><span class="tag tag-keep">保留</span></td><td><code>... (line truncated to 2000 chars)</code>，44 字符。不动<div class="loc">tool/read.ts:14</div></td></tr>
+<tr class="r-opt"><td class="num">D4</td><td><strong>skill 工具输出包裹</strong></td><td class="cond">调用 skill 工具时</td><td class="num">63</td><td class="num">40</td><td><span class="tag tag-trim">优化</span></td><td><code>&lt;skill_content name=…&gt;</code> + SKILL.md 全文 + <code>Base directory for this skill: …</code> + <code>Relative paths in this skill … are relative to this base directory.</code> + <code>Note: file list is sampled.</code> + <code>&lt;skill_files&gt;</code> 文件列表。slim：删“Note: file list is sampled.”和相对路径那句，合并成一行<div class="loc">tool/skill.ts:44-62</div></td></tr>
+<tr class="r-keep"><td class="num">D5</td><td><strong>工具参数校验失败文案</strong></td><td class="cond">模型传错参数时</td><td class="num">33</td><td class="num">33</td><td><span class="tag tag-keep">保留</span></td><td><code>The {tool} tool was called with invalid arguments: {detail}.\nPlease rewrite the input so it satisfies the expected schema.</code>。必要信息，不动<div class="loc">tool/tool.ts:24-33</div></td></tr>
+<tr class="r-keep"><td class="num">D6</td><td><strong>skill 未找到文案</strong></td><td class="cond">skill 名字写错时</td><td class="num">18</td><td class="num">18</td><td><span class="tag tag-keep">保留</span></td><td><code>Skill "{name}" not found. Available skills: {全部 skill 名}</code>。不动<div class="loc">skill/index.ts:66-72</div></td></tr>
+</table>
+
+<h3>E 组 · 独立的 LLM 请求（各自有自己的 system）<span class="sub">7 项</span></h3>
+<table class="inv">
+<tr><th style="width:4%">#</th><th style="width:17%">注入项</th><th style="width:12%">触发条件</th><th class="num" style="width:6%">full</th><th class="num" style="width:6%">slim</th><th style="width:6%">处置</th><th>具体怎么做</th></tr>
+<tr class="r-opt"><td class="num">E1</td><td><strong>title agent（标题生成）</strong></td><td class="cond"><strong>首轮并行发起的额外 LLM 请求</strong></td><td class="num">530</td><td class="num">80</td><td><span class="tag tag-trim">优化</span></td><td>title.txt 2,120 字符作 system，messages = <code>Generate a title for this conversation:\n</code> + 第一条用户消息的完整 model messages（<strong>包括 C1 展开的文件全文</strong>）。slim：title.txt 压到 300 字符以内；只送用户文本前 500 字符；或改成本地启发式取首句，彻底省掉这次调用<div class="loc">session/prompt.ts:195-256 · agent/agent.ts:233-248 · agent/prompt/title.txt</div></td></tr>
+<tr class="r-keep"><td class="num">E2</td><td><strong>summary agent</strong></td><td class="cond">手动 /summary 时</td><td class="num">162</td><td class="num">162</td><td><span class="tag tag-keep">保留</span></td><td>summary.txt 648 字符。已经很精炼，不动<div class="loc">agent/agent.ts:249-262 · agent/prompt/summary.txt</div></td></tr>
+<tr class="r-keep"><td class="num">E3</td><td><strong>compaction agent</strong></td><td class="cond">自动或手动压缩时</td><td class="num">206</td><td class="num">206</td><td><span class="tag tag-keep">保留</span></td><td>compaction.txt 823 字符 + 历史消息全文重送。prompt 本身不大，重点是降低触发频次 —— A1/A4 瘦身后压缩自然变少<div class="loc">agent/agent.ts:217-232 · agent/prompt/compaction.txt · session/compaction.ts</div></td></tr>
+<tr class="r-keep"><td class="num">E4</td><td><strong>explore subagent</strong></td><td class="cond">task 工具调用 explore 时</td><td class="num">218</td><td class="num">218</td><td><span class="tag tag-keep">保留</span></td><td>explore.txt 871 字符作该 subagent 的 system。slim 会话派生的 subagent 应继承 slim profile（需在 task.ts 里透传），但 explore.txt 本身不动<div class="loc">agent/agent.ts:196-216 · agent/prompt/explore.txt</div></td></tr>
+<tr class="r-keep"><td class="num">E5</td><td><strong>agent generate</strong></td><td class="cond">创建自定义 agent 时</td><td class="num">1249</td><td class="num">1249</td><td><span class="tag tag-keep">保留</span></td><td>generate.txt 4,994 字符。低频一次性操作，不动<div class="loc">agent/agent.ts · agent/generate.txt</div></td></tr>
+<tr class="r-keep"><td class="num">E6</td><td><strong>/init 命令模板</strong></td><td class="cond">用户执行 /init</td><td class="num">873</td><td class="num">873</td><td><span class="tag tag-keep">保留</span></td><td>initialize.txt 3,492 字符，作为 user 消息注入。低频，不动<div class="loc">command/index.ts · command/template/initialize.txt</div></td></tr>
+<tr class="r-keep"><td class="num">E7</td><td><strong>/review 命令模板</strong></td><td class="cond">用户执行 /review</td><td class="num">1177</td><td class="num">1177</td><td><span class="tag tag-keep">保留</span></td><td>review.txt 4,707 字符，作为 user 消息注入。低频，不动<div class="loc">command/index.ts · command/template/review.txt</div></td></tr>
+</table>
+
+<h3>F 组 · 死代码：未被任何代码引用的提示词文件<span class="sub">4 项，共 20,047 字符</span></h3>
+<p class="sub">扫描全仓库 import 后确认这 4 个 .txt 没有被引用。它们不占运行时 token，但会误导维护者（例如以为 copilot 走的是 copilot-gpt-5.txt，实际落到 gpt.txt）。</p>
+<table class="inv">
+<tr><th style="width:4%">#</th><th style="width:17%">注入项</th><th style="width:12%">触发条件</th><th style="width:6%">处置</th><th>具体怎么做</th></tr>
+<tr class="r-dead"><td class="num">F1</td><td><strong>copilot-gpt-5.txt</strong></td><td class="cond"><strong>未被任何代码引用</strong></td><td><span class="tag tag-dead">死代码</span></td><td>14,075 字符。全仓库搜不到 import。建议删除或接回 <code>SystemPrompt.provider()</code>（目前 copilot 的 gpt-5 会落到 PROMPT_GPT）<div class="loc">session/prompt/copilot-gpt-5.txt</div></td></tr>
+<tr class="r-dead"><td class="num">F2</td><td><strong>plan-reminder-anthropic.txt</strong></td><td class="cond"><strong>未被任何代码引用</strong></td><td><span class="tag tag-dead">死代码</span></td><td>4,056 字符。reminders.ts 只 import 了 plan.txt / build-switch.txt / plan-mode.txt<div class="loc">session/prompt/plan-reminder-anthropic.txt</div></td></tr>
+<tr class="r-dead"><td class="num">F3</td><td><strong>lsp.txt</strong></td><td class="cond"><strong>未被任何代码引用</strong></td><td><span class="tag tag-dead">死代码</span></td><td>1,303 字符。tool/ 目录下没有 lsp.ts，是残留的工具描述<div class="loc">tool/lsp.txt</div></td></tr>
+<tr class="r-dead"><td class="num">F4</td><td><strong>plan-enter.txt</strong></td><td class="cond"><strong>未被任何代码引用</strong></td><td><span class="tag tag-dead">死代码</span></td><td>613 字符。plan.ts 只 import 了 plan-exit.txt（PlanEnterTool 不存在）<div class="loc">tool/plan-enter.txt</div></td></tr>
+</table>
+
+<h2 id="detail"><span class="num">5</span>重点项的 full / slim 实际文本对照</h2>
+<div class="note">本节给 A 组和 B 组重点项的前后对照。<strong>B 组工具描述的最终定稿在 <a href="#dsh">第 6 节 6.4</a></strong> —— 那里按 DSH 风格做了第二轮改写，并补上了 opencode 现在缺失的 7 条语义。本节与 6.4 不一致的地方，以 6.4 为准。</div>
+
+<h3>A1 · 基座系统提示词</h3>
+
+<h4>5.1 保留标准：删掉它会具体坏掉什么</h4>
+<p>把 anthropic.txt 的每条规则按“删掉之后会坏掉什么”分级。<strong>只保留 A 级</strong>，B 级视情况，C 级全删。</p>
+<table>
+<tr><th style="width:6%">级</th><th style="width:30%">规则</th><th style="width:30%">删掉会坏掉什么</th><th>处置</th></tr>
+<tr class="r-keep"><td><strong>A</strong></td><td>文件操作用 read / edit / write / glob / grep，不要用 bash 的 cat / sed / echo / find / rg</td><td><strong>权限检查与 diff 展示被绕过</strong>。模型会用 <code>sed -i</code> 改文件，permission ask 不触发，TUI 也看不到改了什么</td><td><span class="tag tag-keep">保留</span> 最高性价比的一条</td></tr>
+<tr class="r-keep"><td><strong>A</strong></td><td>用文本和用户沟通，不要用 bash echo 或代码注释</td><td><strong>输出对用户不可见</strong>。模型确实会 <code>echo "I will now refactor..."</code>，这些内容进不了对话气泡</td><td><span class="tag tag-keep">保留</span></td></tr>
+<tr class="r-keep"><td><strong>A</strong></td><td><code>&lt;system-reminder&gt;</code> 标签是系统注入的，不是用户写的</td><td><strong>plan 模式和 D1 注入失效</strong>。C6 / C8 / D1 全靠这个标签传递指令；模型若当成用户输入，可能忽略或照抄</td><td><span class="tag tag-keep">保留</span></td></tr>
+<tr class="r-keep"><td><strong>A</strong></td><td>输出要短，不要开场白和结尾总结</td><td>TUI 可读性崩坏。这是终端 agent 与聊天 bot 的主要体感差别</td><td><span class="tag tag-keep">保留</span> 压成一个分句</td></tr>
+<tr class="r-opt"><td>B</td><td>无依赖的工具在一条消息里并行调</td><td>不坏功能，只是慢、多花轮次</td><td><span class="tag tag-trim">保留</span> 一句，约 15 token 换明显的轮次收益</td></tr>
+<tr class="r-opt"><td>B</td><td>开放式代码库探索用 task 工具</td><td>不坏功能，但主上下文会被搜索结果填满，更早触发压缩</td><td><span class="tag tag-trim">保留</span> 半句</td></tr>
+<tr class="r-opt"><td>B</td><td>不要随便建文件；不要主动建 *.md</td><td>不坏功能，但模型会自作主张留下 README / SUMMARY.md</td><td><span class="tag tag-trim">保留</span> 一句</td></tr>
+<tr class="r-opt"><td>B</td><td><code>file_path:line_number</code> 引用格式</td><td>TUI 里代码引用不可点击</td><td><span class="tag tag-trim">保留</span> 一句，约 10 token</td></tr>
+<tr class="r-cut"><td>C</td><td>“You are OpenCode, the best coding agent on the planet” / “You are an interactive CLI tool that helps users with software engineering tasks”</td><td><strong>什么都不坏。</strong>tools 字段本身已经确立了“你是个用工具干活的 agent”；自我夸奖不驱动任何行为</td><td><span class="tag tag-cut">删除</span></td></tr>
+<tr class="r-cut"><td>C</td><td># Professional objectivity 整节（658 字符）</td><td>不坏功能。对 coding agent 的实际行为影响接近于零</td><td><span class="tag tag-cut">删除</span></td></tr>
+<tr class="r-cut"><td>C</td><td># Task Management 整节（2,301 字符）</td><td>不坏功能 —— B8 todowrite 的工具描述已经讲了同一件事</td><td><span class="tag tag-cut">删除</span></td></tr>
+<tr class="r-cut"><td>C</td><td># Doing tasks 整节（572 字符，含一个空 bullet <code>- </code>）</td><td>除 system-reminder 那句外全是空话</td><td><span class="tag tag-cut">删除</span> 只提走 system-reminder 一句</td></tr>
+<tr class="r-cut"><td>C</td><td>输出是 GitHub-flavored markdown，用等宽字体按 CommonMark 渲染</td><td>不坏功能 —— 这是模型的默认行为，不需要告知</td><td><span class="tag tag-cut">删除</span></td></tr>
+<tr class="r-cut"><td>C</td><td>不许用 emoji</td><td>只是观感。纯修饰性约束</td><td><span class="tag tag-cut">删除</span></td></tr>
+<tr class="r-cut"><td>C</td><td>不许编造 URL</td><td>幻觉防护，但不是干活的前提；且和具体工具无关</td><td><span class="tag tag-cut">删除</span></td></tr>
+<tr class="r-cut"><td>C</td><td>不要瞎猜缺失的参数</td><td>不坏功能 —— 参数错了 <code>InvalidArgumentsError</code> 会在运行时把 schema 要求告诉模型</td><td><span class="tag tag-cut">删除</span></td></tr>
+<tr class="r-cut"><td>C</td><td>ctrl+p 列出操作 / GitHub 反馈链接</td><td>不坏功能；<strong>内网部署下指向 github.com/anomalyco/opencode 还是错的</strong></td><td><span class="tag tag-cut">删除</span></td></tr>
+<tr class="r-cut"><td>C</td><td>全部 6 个 <code>&lt;example&gt;</code> 块</td><td>不坏功能。规则本身已经说清，示例是给人看的</td><td><span class="tag tag-cut">删除</span></td></tr>
+</table>
+<p class="sub">同一套标准也适用于 E 组的 agent prompt：<code>explore.txt</code> 开头的 “You are a file search specialist. You excel at thoroughly navigating and exploring codebases. Your strengths: …” 是纯身份修饰，slim 会话派生的 subagent 可以一并去掉（约 200 字符）。</p>
+
+<h4>5.3 分节字符分布</h4>
+<table>
+<tr><th>小节</th><th class="num">字符</th><th>内容要点</th><th style="width:22%">slim 处置</th></tr>
+<tr><td>preamble</td><td class="num">645</td><td>"You are OpenCode, the best coding agent on the planet." / 不要编造 URL / ctrl+p 列出操作 / GitHub 反馈链接</td><td><span class="tag tag-trim">优化</span> 留身份 + 不编 URL</td></tr>
+<tr><td># Tone and style</td><td class="num">780</td><td>不用 emoji / 输出在命令行要短 / 用文本沟通不要用 bash echo / 不要随便建文件</td><td><span class="tag tag-trim">优化</span> 压成 4 行</td></tr>
+<tr><td># Professional objectivity</td><td class="num">658</td><td>"技术准确性优先于迎合用户、不要无谓赞美"</td><td><span class="tag tag-cut">删除</span></td></tr>
+<tr><td># Task Management</td><td class="num">2,301</td><td>反复强调用 TodoWrite + <strong>2 段完整示例对话</strong></td><td><span class="tag tag-cut">删整节</span></td></tr>
+<tr><td># Doing tasks</td><td class="num">572</td><td>任务步骤建议 + <code>&lt;system-reminder&gt;</code> 标签说明</td><td><span class="tag tag-trim">优化</span> 只留 system-reminder 一句</td></tr>
+<tr><td># Tool usage policy</td><td class="num">2,287</td><td>6 条规则 + <strong>4 个 &lt;example&gt; 块</strong></td><td><span class="tag tag-trim">优化</span> 6 条→4 条，example 全删</td></tr>
+<tr><td># Code References</td><td class="num">359</td><td><code>file_path:line_number</code> 格式 + 1 个示例</td><td><span class="tag tag-trim">优化</span> 留规则删示例</td></tr>
+</table>
+<h4># Tool usage policy 的 6 条如何压成 4 条</h4>
+<table>
+<tr><th style="width:52%">full · 6 条</th><th>slim</th></tr>
+<tr><td>文件搜索优先用 Task 工具以减少上下文消耗</td><td rowspan="3">合并为 1 条：<em>开放式的代码库探索用 task 工具，不要直接做大量搜索</em></td></tr>
+<tr><td>任务匹配某个 agent 描述时应主动用 Task</td></tr>
+<tr><td>非精确查找的代码库探索<strong>必须</strong>用 Task（带 2 个 example）</td></tr>
+<tr><td>可一次调多个工具；无依赖并行、有依赖串行，不要瞎猜参数</td><td rowspan="2">合并为 1 条：<em>无依赖的工具在一条消息里并行调，有依赖的串行；不要猜参数</em></td></tr>
+<tr><td>用户说“并行”时<strong>必须</strong>在一条消息里发多个 tool use（带 example）</td></tr>
+<tr><td>能用专用工具就别用 bash（Read 替 cat、Edit 替 sed、Write 替 heredoc、Glob 替 find、Grep 替 rg）</td><td><span class="tag tag-keep">保留</span> 性价比最高的一条（约 40 token），防止模型绕过权限检查和 diff 展示</td></tr>
+<tr><td>（末尾另有）IMPORTANT: Always use the TodoWrite tool to plan and track tasks</td><td><span class="tag tag-cut">删除</span> slim 不注册 todowrite</td></tr>
+</table>
+<h4>5.4 slim.txt 定稿</h4>
+<div class="cols"><div class="panel"><div class="panel-h before">原文节选 · # Task Management（整节删除，2,301 字符）</div><pre><code># Task Management
+You have access to the TodoWrite tools to help you manage
+and plan tasks. Use these tools VERY frequently to ensure
+that you are tracking your tasks and giving the user
+visibility into your progress.
+These tools are also EXTREMELY helpful for planning tasks,
+and for breaking down larger complex tasks into smaller
+steps. If you do not use this tool when planning, you may
+forget to do important tasks - and that is unacceptable.
+
+It is critical that you mark todos as completed as soon as
+you are done with a task. Do not batch up multiple tasks
+before marking them as completed.
+
+Examples:
+
+&lt;example&gt;
+user: Run the build and fix any type errors
+assistant: I&#x27;m going to use the TodoWrite tool to write
+the following items to the todo list:
+- Run the build
+- Fix any type errors
+
+I&#x27;m now going to run the build using Bash.
+
+Looks like I found 10 type errors. I&#x27;m going to use the
+TodoWrite tool to write 10 items to the todo list.
+
+marking the first todo as in_progress
+
+Let me start working on the first item...
+...
+&lt;/example&gt;
+
+&lt;example&gt;
+user: Help me write a new feature that allows users to
+track their usage metrics and export them to various
+formats
+assistant: I&#x27;ll help you implement a usage metrics
+tracking and export feature. Let me first use the
+TodoWrite tool to plan this task.
+Adding the following todos to the todo list:
+1. Research existing metrics tracking in the codebase
+2. Design the metrics collection system
+3. Implement core metrics tracking functionality
+4. Create export functionality for different formats
+...
+&lt;/example&gt;</code></pre></div><div class="panel"><div class="panel-h after">slim.txt 定稿 · 约 400 字符 ≈ 100 token</div><pre><code>Be terse: no preamble, no closing summary. Reply in
+text; never use bash echo or code comments to talk to
+the user.
+
+For files use read / edit / write / glob / grep, not
+bash (cat, sed, echo, find, rg). Keep bash for git,
+npm, tests, and other real shell work.
+
+Call independent tools in parallel in one message. Use
+task for open-ended exploration.
+
+Do not create files unless needed; prefer editing. No
+new *.md unless asked.
+
+Cite code as `file_path:line_number`.
+
+&lt;system-reminder&gt; tags come from the system, not from
+the user.</code></pre></div></div>
+<p>只剩 6 条，全部是 5.1 里的 A 级和 B 级。没有身份介绍、没有角色设定、没有示例、没有修饰性约束。</p>
+<div class="note"><strong>还能再砍一半（约 50 token），如果愿意只保 A 级：</strong>
+<pre><code>For files use read / edit / write / glob / grep, not
+bash. Keep bash for git, npm, tests.
+Reply in text; never echo to talk to the user. Be terse.
+&lt;system-reminder&gt; tags come from the system, not the user.</code></pre>
+省下的 50 token 换掉的是：并行调用工具（变慢、多轮次）、task 探索（主上下文更快被填满、更早压缩）、不要乱建文件（会留下 README / SUMMARY.md）、<code>file:line</code> 引用（TUI 里不可点击）。这四条都不坏功能，但都是实际体感。<strong>建议用 5.4 的 6 条版本</strong>，100 token 已经足够小；若你的新业务是纯 API 批量调用、不看 TUI，再降到这个极限版。</div>
+
+<h3>A2 · 环境信息块</h3>
+<div class="cols"><div class="panel"><div class="panel-h before">full · 375 字符 ≈ 94 token</div><pre><code>You are powered by the model named
+claude-sonnet-4-5-20250929. The exact model ID is
+anthropic/claude-sonnet-4-5-20250929
+Here is some useful information about the environment
+you are running in:
+&lt;env&gt;
+  Working directory: /data/code/opencode
+  Workspace root folder: /data/code/opencode
+  Is directory a git repo: yes
+  Platform: linux
+  Today&#x27;s date: Sun Dec 07 2026
+&lt;/env&gt;</code></pre></div><div class="panel"><div class="panel-h after">slim · 约 100 字符 ≈ 25 token</div><pre><code>env: cwd=/data/code/opencode git=yes os=linux
+date=2026-12-07</code></pre></div></div>
+
+<h3>A4 · 指令文件</h3>
+<p>四类来源：①全局 <code>~/.config/opencode/AGENTS.md</code> 或 <code>~/.claude/CLAUDE.md</code>（命中第一个就停）；②项目级 findUp 依次试 <code>AGENTS.md</code> / <code>.opencode/AGENTS.md</code> / <code>CLAUDE.md</code> / <code>CONTEXT.md</code>，<strong>第一个命中的文件名会把一路向上的全部同名文件都收进来</strong>；③<code>config.instructions</code> 的 glob；④<code>config.instructions</code> 里的 http(s) URL <strong>会真的发请求</strong>（5s 超时）把整篇网页塞进 prompt。</p>
+<div class="cols"><div class="panel"><div class="panel-h before">full · 8,655 字符 ≈ 2,164 token，每轮重发</div><pre><code>Instructions from: /data/code/opencode/AGENTS.md
+- To regenerate the JavaScript SDK, run
+  ./packages/sdk/js/script/build.ts.
+- The default branch in this repo is dev.
+## Branch Names
+...
+## Style Guide
+### General Principles
+- Keep things in one function unless composable
+...
+```ts
+// Good
+const journal = await Bun.file(
+  path.join(dir, &quot;journal.json&quot;)).json()
+// Bad
+const journalPath = path.join(dir, &quot;journal.json&quot;)
+const journal = await Bun.file(journalPath).json()
+```
+### Destructuring / Imports / Variables / Control Flow
+### Schema Definitions (Drizzle)
+## Testing / Type Checking
+## V2 Session Core
+...          (全文 8,336 字符全部注入)
+
+Instructions from: /root/.claude/CLAUDE.md
+# graphify
+- **graphify** (~/.claude/skills/graphify/SKILL.md) ...
+...          (全文 271 字符全部注入)</code></pre></div><div class="panel"><div class="panel-h after">slim · 41 字符 ≈ 20 token（下方括注不是注入内容）</div><pre><code>Project rules: /data/code/opencode/AGENTS.md</code></pre></div></div>
+<p class="sub">slim 的 system 里就这一行，没有别的。另外两个变化不产生任何注入文本：不读全局 <code>~/.claude/CLAUDE.md</code>、不 fetch <code>config.instructions</code> 里的 http(s) URL。</p>
+<div class="note"><strong>正文没有被丢掉，只是换了投送时机。</strong>模型首次 <code>read</code> 源码时，D1 会把 worktree 根的 AGENTS.md 注入一次（会话级去重，限 2,400 字符）。由于 edit 工具<strong>要求必须先 read 过该文件</strong>，首次 read 必然早于首次写操作 —— 规范在模型准备动代码的那一刻到达，而不是在用户开口之前。<br><br>账面变化：A4 固定开销 2,164 → 20，D1 从“每次 read 最多 1,600、跨轮重复”变成“整个会话一次 ≤600”。两项合计从 full 场景的 <strong>11,764</strong> 降到 <strong>620</strong>。</div>
+<div class="warn"><strong>full 模式下的实测陷阱（slim 不受影响）</strong>：cwd 在 <code>packages/opencode</code> 这类子包里时，<code>findUp</code> 会把子包的 AGENTS.md（6,474 字符）和仓库根的 AGENTS.md（8,336 字符）<strong>同时</strong>注入，这一块直接涨到约 3,783 token。slim 只给一行路径，与 cwd 在哪无关。</div>
+
+<h3>A6 · Skills 清单</h3>
+<div class="cols"><div class="panel"><div class="panel-h before">full · verbose 模式 · 911 字符 ≈ 228 token</div><pre><code>Skills provide specialized instructions and workflows
+for specific tasks.
+Use the skill tool to load a skill when a task matches
+its description.
+&lt;available_skills&gt;
+  &lt;skill&gt;
+    &lt;name&gt;effect&lt;/name&gt;
+    &lt;description&gt;Work with Effect v4 / effect-smol
+TypeScript code in this repo&lt;/description&gt;
+    &lt;location&gt;file:///data/code/opencode/.opencode/
+skills/effect/SKILL.md&lt;/location&gt;
+  &lt;/skill&gt;
+  &lt;skill&gt;
+    &lt;name&gt;graphify&lt;/name&gt;
+    &lt;description&gt;Use for any question about a codebase,
+its architecture, file relationships, or project content
+- especially when graphify-out/ exists, where the
+question should be treated as a graphify query first.
+Turns any input (code, docs, papers, images, videos)
+into a persistent knowledge graph with god nodes,
+community detection, and query/path/explain tools.
+&lt;/description&gt;
+    &lt;location&gt;file:///root/.claude/skills/graphify/
+SKILL.md&lt;/location&gt;
+  &lt;/skill&gt;
+&lt;/available_skills&gt;</code></pre></div><div class="panel"><div class="panel-h after">slim · 约 380 字符 ≈ 95 token</div><pre><code>Skills (load with the skill tool by name):
+- effect: Work with Effect v4 / effect-smol TypeScript
+  code in this repo
+- graphify: Use for any question about a codebase, its
+  architecture, file relationships, or project content</code></pre></div></div>
+
+<h3>B1 · 工具 bash</h3>
+<div class="cols"><div class="panel"><div class="panel-h before">full 中将被删除的三节（约 2,790 字符）</div><pre><code>Before executing the command, please follow these steps:
+
+1. Directory Verification:
+   - If the command will create new directories or files,
+     first use `ls` to verify the parent directory exists
+   - For example, before running &quot;mkdir foo/bar&quot;, first
+     use `ls foo` to check that &quot;foo&quot; exists
+
+2. Command Execution:
+   - Always quote file paths that contain spaces with
+     double quotes (e.g., rm &quot;path with spaces/file.txt&quot;)
+   - Examples of proper quoting:
+     - mkdir &quot;/Users/name/My Documents&quot; (correct)
+     - mkdir /Users/name/My Documents (incorrect)
+     - python &quot;/path/with spaces/script.py&quot; (correct)
+     - python /path/with spaces/script.py (incorrect)
+   - After ensuring proper quoting, execute the command.
+   - Capture the output of the command.
+...
+  - Avoid using Bash with the `find`, `grep`, `cat`,
+    `head`, `tail`, `sed`, `awk`, or `echo` commands...
+    - File search: Use Glob (NOT find or ls)
+    - Content search: Use Grep (NOT grep or rg)
+    - Read files: Use Read (NOT cat/head/tail)
+    - Edit files: Use Edit (NOT sed/awk)
+    - Write files: Use Write (NOT echo &gt;/cat &lt;&lt;EOF)
+    - Communication: Output text directly (NOT echo)
+  - When issuing multiple commands:
+    - If the commands are independent and can run in
+      parallel, make multiple bash tool calls in a
+      single message...
+    - Use &#x27;;&#x27; only when you need to run commands
+      sequentially but don&#x27;t care if earlier commands fail
+    - DO NOT use newlines to separate commands
+...
+# Git and GitHub
+- Only commit, amend, push, or create PRs when
+  explicitly requested.
+- Before committing, inspect `git status`, `git diff`,
+  and `git log --oneline -10`; stage only intended files
+  and never commit secrets.
+- Write a concise commit message that matches repo style.
+- Do not update git config, skip hooks, use interactive
+  `-i`, force-push, or create empty commits...
+- If a commit fails or hooks reject it, fix the issue...
+- Before creating a PR, inspect status, diff, remote
+  tracking, recent commits, and the diff from base...
+- Review all commits included in the PR...
+- Use `gh` for GitHub tasks, including PRs, issues,
+  checks, and releases; return the PR URL when done.</code></pre></div><div class="panel"><div class="panel-h after">shell-slim.txt 全文 · 约 560 字符 ≈ 140 token</div><pre><code>Executes a bash command in a persistent shell session.
+OS: ${os}, Shell: ${shell}.
+
+- Runs in the current working directory by default; use
+  the `workdir` parameter instead of `cd`.
+- Use `${tmp}` for scratch files outside the workspace.
+- For file operations use read / edit / write / glob /
+  grep, not this tool.
+- Optional `timeout` in ms (default ${defaultTimeoutMs}
+  ms). Output over ${maxLines} lines or ${maxBytes}
+  bytes is truncated to a file you can read or grep.
+- Quote paths that contain spaces.
+- Only commit, push, or create PRs when explicitly
+  asked.</code></pre></div></div>
+
+<h3>B7 · 工具 task</h3>
+<div class="cols"><div class="panel"><div class="panel-h before">full · 2,305 + 902(schema) + 720(agent 列表) ≈ 982 token</div><pre><code>Launch a new agent to handle complex, multistep tasks
+autonomously.
+
+When using the Task tool, you must specify a
+subagent_type parameter to select which agent type.
+
+When NOT to use the Task tool:
+- If you want to read a specific file path, use the Read
+  or Glob tool instead of the Task tool...
+- If you are searching for a specific class definition
+  like &quot;class Foo&quot;, use the Grep tool instead...
+- If you are searching for code within a specific file
+  or set of 2-3 files, use the Read tool instead...
+- If no available agent is a good fit for the task
+
+Usage notes:
+1. Launch multiple agents concurrently whenever possible
+2. Once you have delegated work to an agent, do not
+   duplicate that work yourself...
+3. When the agent is done, it will return a single
+   message back to you. The result returned by the agent
+   is not visible to the user...
+4. Each agent invocation starts with a fresh context
+   unless you provide task_id...
+5. The agent&#x27;s outputs should generally be trusted
+6. Clearly tell the agent whether you expect it to write
+   code or just to do research...
+7. If the agent description mentions that it should be
+   used proactively...
+
+Available agent types and the tools they have access to:
+- explore: Fast agent specialized for exploring
+  codebases. Use this when you need to quickly find
+  files by patterns (eg. &quot;src/components/**/*.tsx&quot;),
+  search code for keywords (eg. &quot;API endpoints&quot;), or
+  answer questions about the codebase (eg. &quot;how do API
+  endpoints work?&quot;). When calling this agent, specify
+  the desired thoroughness level: &quot;quick&quot; for basic
+  searches, &quot;medium&quot; for moderate exploration, or &quot;very
+  thorough&quot; for comprehensive analysis across multiple
+  locations and naming conventions.
+- general: General-purpose agent for researching complex
+  questions and executing multi-step tasks. Use this
+  agent to execute multiple units of work in parallel.</code></pre></div><div class="panel"><div class="panel-h after">slim · 约 1,230 字符 ≈ 308 token</div><pre><code>Launch a subagent to handle a multi-step task
+autonomously. Specify subagent_type.
+
+- Use it for open-ended exploration across many files.
+  For a known path use read/glob; for a known symbol
+  use grep.
+- Launch independent agents in parallel in one message.
+  Do not redo work you delegated.
+- The agent starts with a fresh context and returns one
+  message; the user does not see it, so summarize it.
+- Give it a detailed task and say exactly what to
+  return. Pass task_id to resume a previous subagent.
+
+Agent types:
+- explore: fast codebase search. Say &quot;quick&quot; / &quot;medium&quot;
+  / &quot;very thorough&quot; for breadth.
+- general: multi-step research and work in parallel.</code></pre></div></div>
+
+<h3>B8 · 工具 todowrite（<span class="tag tag-trim">压缩保留</span>，最终文本见 <a href="#dsh">6.4</a>）</h3>
+<div class="cols"><div class="panel"><div class="panel-h before">full · 2,012 + 536(schema) ≈ 637 token</div><pre><code>Create and maintain a structured task list for the current
+coding session. Tracks progress, organizes multi-step
+work, and surfaces status to the user.
+
+## When to use
+Use proactively when:
+- The task requires 3+ distinct steps or actions
+- The work is non-trivial and benefits from planning
+- The user provides multiple tasks (numbered or comma-
+  separated) or explicitly asks for a todo list
+- New instructions arrive - capture them as todos
+- You start a task - mark it `in_progress` (only one at
+  a time) before working
+- You finish a task - mark it `completed` and add any
+  follow-ups discovered during the work
+
+## When NOT to use
+Skip when:
+- The work is a single, straightforward task
+- The request is purely informational or conversational
+- Tracking adds no organizational value
+
+## States
+- `pending` - not started
+- `in_progress` - actively working (exactly ONE at a time)
+- `completed` - finished successfully
+- `cancelled` - no longer needed
+
+## Rules
+- Update status in real time; don&#x27;t batch completions
+- Mark `completed` only after the required work is
+  actually done, including any required verification.
+- Keep exactly one `in_progress` while work remains
+- If blocked or partial, keep it `in_progress` and add a
+  follow-up todo describing the blocker
+- Preserve user-provided commands verbatim
+- Items should be specific and actionable
+
+## Examples
+
+Use it:
+- &quot;Add a dark mode toggle and run the tests&quot;
+- &quot;Rename getCwd -&gt; getCurrentWorkingDirectory&quot;
+- &quot;Implement registration, catalog, cart, checkout&quot;
+
+Skip it:
+- &quot;How do I print Hello World in Python?&quot;
+- &quot;Add a comment to calculateTotal&quot;
+- &quot;Run npm install and tell me what happened&quot;
+
+When in doubt, use it.</code></pre></div><div class="panel"><div class="panel-h after">slim · 约 660 字符 ≈ 165 token</div><pre><code>Record and update a task list to plan multi-step work and
+show progress; skip it for trivial single-step tasks.
+
+- Keep exactly one item `in_progress`; update status as
+  you go, not in a batch.
+- Mark `completed` only when the work is actually done
+  and verified, never on intent.
+
+（A1 的 # Task Management 节仍然删除——与此处重复）</code></pre></div></div>
+
+<h3>B2 · 工具 read</h3>
+<div class="cols"><div class="panel"><div class="panel-h before">full · 1,158 + 479(schema) ≈ 409 token</div><pre><code>Read a file or directory from the local filesystem. If
+the path does not exist, an error is returned.
+
+Usage:
+- The filePath parameter should be an absolute path.
+- By default, this tool returns up to 2000 lines from
+  the start of the file.
+- The offset parameter is the line number to start from
+  (1-indexed).
+- To read later sections, call this tool again with a
+  larger offset.
+- Use the grep tool to find specific content in large
+  files or files with long lines.
+- If you are unsure of the correct file path, use the
+  glob tool to look up filenames by glob pattern.
+- Contents are returned with each line prefixed by its
+  line number as `&lt;line&gt;: &lt;content&gt;`. For example, if a
+  file has contents &quot;foo\n&quot;, you will receive
+  &quot;1: foo\n&quot;. For directories, entries are returned one
+  per line (without line numbers) with a trailing `/`
+  for subdirectories.
+- Any line longer than 2000 characters is truncated.
+- Call this tool in parallel when you know there are
+  multiple files you want to read.
+- Avoid tiny repeated slices (30 line chunks). If you
+  need more context, read a larger window.
+- This tool can read image files and PDFs and return
+  them as file attachments.</code></pre></div><div class="panel"><div class="panel-h after">slim · 约 690 字符 ≈ 173 token</div><pre><code>Read a file or directory. filePath must be absolute.
+
+- Returns up to 2000 lines as `&lt;line&gt;: &lt;content&gt;`; use
+  offset/limit for later sections.
+- Lines over 2000 chars are truncated. Use grep for
+  large files.
+- Reads images and PDFs as attachments.
+- Call in parallel for multiple files; read a large
+  window rather than repeated 30-line slices.</code></pre></div></div>
+
+<h3>B5 · 工具 edit</h3>
+<div class="cols"><div class="panel"><div class="panel-h before">full · 1,369 + 498(schema) ≈ 467 token</div><pre><code>Performs exact string replacements in files.
+
+Usage:
+- You must use your `Read` tool at least once in the
+  conversation before editing. This tool will error if
+  you attempt an edit without reading the file.
+- When editing text from Read tool output, ensure you
+  preserve the exact indentation (tabs/spaces) as it
+  appears AFTER the line number prefix. The line number
+  prefix format is: line number + colon + space
+  (e.g., `1: `). Everything after that space is the
+  actual file content to match. Never include any part
+  of the line number prefix in the oldString or
+  newString.
+- ALWAYS prefer editing existing files in the codebase.
+  NEVER write new files unless explicitly required.
+- Only use emojis if the user explicitly requests it.
+- The edit will FAIL if `oldString` is not found in the
+  file with an error &quot;oldString not found in content&quot;.
+- The edit will FAIL if `oldString` is found multiple
+  times in the file with an error &quot;Found multiple
+  matches for oldString. Provide more surrounding lines
+  in oldString to identify the correct match.&quot; Either
+  provide a larger string with more surrounding context
+  to make it unique or use `replaceAll` to change every
+  instance of `oldString`.
+- Use `replaceAll` for replacing and renaming strings
+  across the file. This parameter is useful if you want
+  to rename a variable for instance.</code></pre></div><div class="panel"><div class="panel-h after">slim · 约 898 字符 ≈ 225 token</div><pre><code>Performs exact string replacements in files.
+
+- Read the file in this conversation before editing, or
+  this tool errors.
+- oldString must match the file exactly, including
+  indentation. Strip the Read line prefix (`&lt;line&gt;: `)
+  before matching.
+- oldString must occur exactly once, or the edit fails
+  - add surrounding context, or use replaceAll.
+- replaceAll replaces every occurrence (use it for
+  renames).</code></pre></div></div>
+
+<h3>B4 · 工具 grep</h3>
+<div class="cols"><div class="panel"><div class="panel-h before">full · 657 + 431(schema) ≈ 272 token</div><pre><code>- Fast content search tool that works with any codebase
+  size
+- Searches file contents using regular expressions
+- Supports full regex syntax (eg. &quot;log.*Error&quot;,
+  &quot;function\s+\w+&quot;, etc.)
+- Filter files by pattern with the include parameter
+  (eg. &quot;*.js&quot;, &quot;*.{ts,tsx}&quot;)
+- Returns file paths and line numbers with matching lines
+- Use this tool when you need to find files containing
+  specific patterns
+- If you need to identify/count the number of matches
+  within files, use the Bash tool with `rg` (ripgrep)
+  directly. Do NOT use `grep`.
+- When you are doing an open-ended search that may
+  require multiple rounds of globbing and grepping, use
+  the Task tool instead</code></pre></div><div class="panel"><div class="panel-h after">slim · 约 761 字符 ≈ 190 token</div><pre><code>Search file contents with a regular expression.
+
+- Full regex syntax. Filter files with `include`
+  (eg. &quot;*.ts&quot;, &quot;*.{ts,tsx}&quot;).
+- Returns file paths and line numbers with matches.
+- To count matches, run `rg` through bash instead.</code></pre></div></div>
+
+<h3>B3 · 工具 glob</h3>
+<div class="cols"><div class="panel"><div class="panel-h before">full · 517 + 510(schema) ≈ 257 token</div><pre><code>[description]
+- Fast file pattern matching tool that works with any
+  codebase size
+- Supports glob patterns like &quot;**/*.js&quot; or &quot;src/**/*.ts&quot;
+- Returns matching file paths
+- Use this tool when you need to find files by name
+  patterns
+- When you are doing an open-ended search that may
+  require multiple rounds of globbing and grepping, use
+  the Task tool instead
+- You have the capability to call multiple tools in a
+  single response. It is always better to speculatively
+  perform multiple searches as a batch.
+
+[schema: path 参数的 description — 300 字符]
+The directory to search in. If not specified, the current
+working directory will be used. IMPORTANT: Omit this
+field to use the default directory. DO NOT enter
+&quot;undefined&quot; or &quot;null&quot; - simply omit it for the default
+behavior. Must be a valid directory path if provided.</code></pre></div><div class="panel"><div class="panel-h after">slim · 约 500 字符 ≈ 125 token</div><pre><code>[description]
+Find files by glob pattern (eg. &quot;**/*.ts&quot;). Returns
+matching paths. Batch multiple searches in one message.
+
+[schema: path 参数的 description]
+Directory to search in; omit for the working directory.</code></pre></div></div>
+
+<h3>B6 · 工具 write</h3>
+<div class="cols"><div class="panel"><div class="panel-h before">full · 623 + 317(schema) ≈ 235 token</div><pre><code>Writes a file to the local filesystem.
+
+Usage:
+- This tool will overwrite the existing file if there is
+  one at the provided path.
+- If this is an existing file, you MUST use the Read tool
+  first to read the file&#x27;s contents. This tool will fail
+  if you did not read the file first.
+- ALWAYS prefer editing existing files in the codebase.
+  NEVER write new files unless explicitly required.
+- NEVER proactively create documentation files (*.md) or
+  README files. Only create documentation files if
+  explicitly requested by the User.
+- Only use emojis if the user explicitly requests it.
+  Avoid writing emojis to files unless asked.</code></pre></div><div class="panel"><div class="panel-h after">slim · 约 537 字符 ≈ 134 token</div><pre><code>Writes a file to the local filesystem, overwriting any
+existing file at that path.
+
+- Read an existing file before overwriting it, or this
+  tool fails.
+- Prefer editing an existing file over creating one.</code></pre></div></div>
+
+<h3>B10 · 工具 skill</h3>
+<div class="cols"><div class="panel"><div class="panel-h before">full · 399 + 194(schema) ≈ 148 token</div><pre><code>Load a specialized skill when the task at hand matches one
+of the skills listed in the system prompt.
+
+Use this tool to inject the skill&#x27;s instructions and
+resources into current conversation. The output may
+contain detailed workflow guidance as well as references
+to scripts, files, etc in the same directory as the skill.
+
+The skill name must match one of the skills listed in
+your system prompt.</code></pre></div><div class="panel"><div class="panel-h after">slim · 约 344 字符 ≈ 86 token</div><pre><code>Load a skill listed in the system prompt by name; its
+instructions and file list are returned into the
+conversation.</code></pre></div></div>
+
+<h3>B9 · 工具 question（<span class="tag tag-trim">压缩保留</span>，最终文本见 <a href="#dsh">6.4</a>）</h3>
+<div class="cols"><div class="panel"><div class="panel-h before">full · 657 + 760(schema) ≈ 354 token</div><pre><code>[description — 657 字符]
+Use this tool when you need to ask the user questions
+during execution. This allows you to:
+1. Gather user preferences or requirements
+2. Clarify ambiguous instructions
+3. Get decisions on implementation choices as you work
+4. Offer choices to the user about what direction to take.
+
+Usage notes:
+- When `custom` is enabled (default), a &quot;Type your own
+  answer&quot; option is added automatically; don&#x27;t include
+  &quot;Other&quot; or catch-all options
+- Answers are returned as arrays of labels; set
+  `multiple: true` to allow selecting more than one
+- If you recommend a specific option, make that the
+  first option in the list and add &quot;(Recommended)&quot; at
+  the end of the label
+
+[schema — 760 字符，比 description 还大]
+questions 数组，每项含 question / header / options
+(label + description + preview) / multiSelect …</code></pre></div><div class="panel"><div class="panel-h after">slim · 约 670 字符 ≈ 168 token</div><pre><code>Ask the user a concise question when you need
+confirmation, a choice, or missing information before
+proceeding. If you recommend an option, put it first and
+append &quot;(Recommended)&quot; to its label.
+
+An empty answer means the user skipped that question:
+continue without it, do not ask it again, and do not
+treat the skip as permission.
+
+（schema 删掉 preview / annotations，760 → 420 字符）</code></pre></div></div>
+
+<h2 id="dsh"><span class="num">6</span>借鉴 DSH 的工具描述风格</h2>
+
+<p>DSH（内网 ds 模型适配的 harness）的工具描述有两个值得抄的特点：<strong>极短</strong>，而且<strong>单位字符的信息量更高</strong>。同一个工具对照：</p>
+
+<table>
+<tr><th style="width:18%">工具</th><th class="num">opencode</th><th class="num">DSH</th><th class="num">倍数</th><th>DSH 省在哪</th></tr>
+<tr><td>bash</td><td class="num">4,628</td><td class="num">~1,100</td><td class="num">4.2×</td><td>没有引号教学、没有专用工具替代表、没有 Git 9 条</td></tr>
+<tr><td>todowrite</td><td class="num">2,012</td><td class="num">~110</td><td class="num">18×</td><td>没有 When to use / When NOT / States / 6 个示例</td></tr>
+<tr><td>edit</td><td class="num">1,369</td><td class="num">~58 + 参数</td><td class="num">~12×</td><td>失败条件下沉到参数 description</td></tr>
+<tr><td>read</td><td class="num">1,158</td><td class="num">~52 + 参数</td><td class="num">~10×</td><td>行号格式等细节下沉到参数</td></tr>
+<tr><td>write</td><td class="num">623</td><td class="num">~42</td><td class="num">~10×</td><td>一句话</td></tr>
+<tr><td>grep</td><td class="num">657</td><td class="num">~203</td><td class="num">3.2×</td><td>8 条 bullet 压成陈述句</td></tr>
+<tr><td>glob</td><td class="num">517 + 300<span class="sub">(path 参数)</span></td><td class="num">~232</td><td class="num">3.5×</td><td>path 参数一句话说清</td></tr>
+<tr><td>skill</td><td class="num">399</td><td class="num">~137</td><td class="num">2.9×</td><td>一句定义 + 一句“何时调用”</td></tr>
+<tr><td>question</td><td class="num">657</td><td class="num">~330</td><td class="num">2×</td><td>去掉编号列表</td></tr>
+</table>
+
+<div class="note"><strong>最重要的一条发现</strong>：DSH 的待办工具描述只有 <strong>110 字符</strong>，而 opencode 的 todowrite 是 <strong>2,012 字符</strong>。这说明待办追踪能力完全可以用 1/18 的代价保住 —— <strong>所以本方案修正了之前“slim 删掉 todowrite”的决定，改为压缩保留</strong>（B8）。question 同理（B9）。这样 slim 从 8 个工具回到 10 个却几乎没有涨（2,654 → 1,828），因为同一轮把 schema 的机器噪音也删了（见 B22），一进一出几乎抵平，而且<strong>不再有任何能力损失</strong>，原方案里最大的风险点因此消除。</div>
+
+<h3>6.1 提炼出的 8 条原则</h3>
+<ol>
+<li><strong>一句话定义 + 关键不变量</strong>，不写 <code>Usage:</code> 标题和 bullet 清单</li>
+<li><strong>细节下沉到参数 description</strong>，工具 description 只回答“这是什么、返回什么”</li>
+<li><strong>把行为讲成事实，不要讲成命令</strong> —— <code>Returns up to 100 paths in modification-time order</code> 比 <code>Use this tool when you need to find files by name patterns</code> 既短又信息量大</li>
+<li><strong>上限、截断、保存路径写明</strong> —— 模型不必试探边界</li>
+<li><strong>跨工具策略集中到系统提示词一处</strong>，不要在每个工具里重复（opencode 现在在 A1 和 bash 描述里各讲了一遍“别用 cat 用 Read”）</li>
+<li><strong>失败是终态时要说明</strong> —— <code>a policy denial: do not retry another way</code>，避免模型换着花样重试浪费轮次</li>
+<li><strong>不放示例</strong>（opencode 的 A1 有 6 个 <code>&lt;example&gt;</code>、bash 有 4 组引号示例、todowrite 有 6 个示例）</li>
+<li><strong>必要时给参数顺序提示</strong> —— DSH 的 <code>Provide description before command in the arguments</code>，对流式 UI 友好（先渲染出人话再渲染命令）</li>
+</ol>
+
+<h3>6.2 DSH 有、opencode 没有，值得补上的 7 条（全部很短）</h3>
+<table>
+<tr><th style="width:4%">#</th><th style="width:22%">内容</th><th style="width:10%">加到哪</th><th class="num" style="width:8%">字符</th><th>为什么值得</th></tr>
+<tr><td class="num">1</td><td>删除 / 移动前校验解析后的绝对路径是否是预期目标</td><td>B1 bash</td><td class="num">~110</td><td><strong>安全</strong>。opencode 现在完全没有这条，<code>rm -rf $VAR/</code> 类事故没有任何提示拦一道</td></tr>
+<tr><td class="num">2</td><td>未设置的变量展开为空串，路径里要用 <code>${VAR:?}</code> 守卫</td><td>B1 bash</td><td class="num">~70</td><td>同上，而且给出了具体可执行的写法</td></tr>
+<tr><td class="num">3</td><td>权限拒绝是终态，不要换一种方式重试同一件事</td><td>B1 / B5 / B6</td><td class="num">~70</td><td><strong>省轮次</strong>。opencode 的 <code>PermissionRejectedError</code> 现在只是一个报错，模型常会换个命令再试一次</td></tr>
+<tr><td class="num">4</td><td>glob 只返回文件不返回目录；最多 100 条；超出时保留前 100 条并报告完整列表位置</td><td>B3 glob</td><td class="num">~90</td><td>现有描述<strong>既没说上限也没说排序</strong>，模型只能靠试。写明后一次就能决定要不要缩小 pattern</td></tr>
+<tr><td class="num">5</td><td>grep 的 <code>include</code> 只接受单个 glob，不是列表，不支持取反</td><td>B4 grep</td><td class="num">~60</td><td>模型常传数组或 <code>!*.test.ts</code>，一次失败一轮</td></tr>
+<tr><td class="num">6</td><td>edit 的 <code>newString</code> 传空串表示删除匹配内容</td><td>B5 edit</td><td class="num">~40</td><td><strong>功能发现</strong>。现有描述没提，模型不知道能这么删代码</td></tr>
+<tr><td class="num">7</td><td>question 的空答案 = 用户跳过：继续执行、不要再问、不要当作许可</td><td>B9 question</td><td class="num">~90</td><td>opencode 现在没有跳过语义，模型要么反复追问要么把沉默当同意</td></tr>
+</table>
+<p class="sub">7 条合计约 530 字符 ≈ 133 token，相对于整体省下的 3,460 token 完全可以接受，而且其中 3 条是安全和正确性收益。</p>
+
+<h3>6.3 DSH 有但不建议照搬的</h3>
+<table>
+<tr><th style="width:24%">项</th><th style="width:30%">DSH 的做法</th><th>为什么不搬</th></tr>
+<tr><td><code>present</code> 工具</td><td>声明最终交付文件给用户</td><td>opencode 没有这个 UI 概念，凭空加一个工具约 +60 token</td></tr>
+<tr><td><code>job_list</code> / <code>job_output</code> / <code>job_kill</code></td><td>后台作业三件套，配合 bash 的 <code>run_in_background</code></td><td>opencode 的 bash <strong>没有后台作业能力</strong>（已核实 shell.ts 无 run_in_background）。要搬得先实现执行层，且是 +3 个工具约 +200 token</td></tr>
+<tr><td><code>read</code> / <code>read_image</code> 拆成两个</td><td>各自描述更短</td><td>opencode 的 read 已经能把图片作为附件返回。拆开省下的描述字符抵不过多一个工具的包裹开销</td></tr>
+<tr><td><code>working_directory</code> 工具</td><td>读取 / 切换当前目录</td><td>opencode 用 bash 的 <code>workdir</code> 参数解决，再加一个工具是净增</td></tr>
+<tr><td>snake_case 参数名</td><td><code>file_path</code> / <code>old_string</code></td><td>opencode 是 camelCase。改名是破坏性变更，且与省 token 无关</td></tr>
+<tr><td><code>sandbox_permissions</code> / <code>justification</code></td><td>沙箱提权参数，模型自己申请更宽权限</td><td>opencode 用 <code>Permission.ask</code> 的交互机制，语义不同，不能直接映射</td></tr>
+<tr><td><code>web_fetch</code> 独立工具</td><td>抓取单个 URL</td><td>opencode 没有这个工具，加了是净增；有需要可用 bash + curl</td></tr>
+</table>
+
+<h3>6.4 逐工具 DSH 式重写（这就是 slim 的最终文本）</h3>
+
+<h4>B1 bash</h4>
+<div class="cols"><div class="panel"><div class="panel-h before">DSH 的 bash 描述 · 约 1,100 字符</div><pre><code>Execute a bash command (`bash -c`) and return its
+stdout/stderr. Each call runs in a fresh shell; pass
+`workdir` instead of using `cd`. Long output is truncated
+to its tail; the full output is saved to a file whose path
+is reported when available. Provide `description` before
+`command` in the arguments. Before any delete or move,
+verify that the resolved absolute target path is the
+intended one; never run it against a computed path you
+have not checked. An unset variable expands to an empty
+string, so guard variables in such paths with `${VAR:?}`.
+Commands may run under a file sandbox; a blocked file
+operation is reported as `[sandbox: file access denied
+under &lt;mode&gt; mode]`, a policy denial: do not retry another
+way.</code></pre></div><div class="panel"><div class="panel-h after">opencode slim（DSH 式）· 约 640 字符 ≈ 160 token</div><pre><code>Execute a bash command and return its stdout/stderr.
+OS: ${os}, Shell: ${shell}.
+
+- Each call runs in the session shell; pass `workdir`
+  instead of `cd`. Use `${tmp}` for scratch work outside
+  the workspace.
+- Output over ${maxLines} lines or ${maxBytes} bytes is
+  truncated to its tail; the full output is saved to a
+  file whose path is reported.
+- `timeout` is in milliseconds; default ${defaultTimeoutMs}ms.
+- Quote paths containing spaces. Before any delete or
+  move, verify the resolved absolute target is the
+  intended one. An unset variable expands to an empty
+  string, so guard it with `${VAR:?}`.
+- A permission denial is final: do not retry the same
+  command another way.
+- Only commit, push, or create PRs when explicitly asked.</code></pre></div></div>
+<p class="sub">保留了 opencode 特有的 OS/Shell、<code>${tmp}</code>、截断阈值、git 一句；<strong>新增</strong>原则 6.2 的第 1、2、3 条。</p>
+
+<h4>B8 todowrite —— 从 2,012 字符压到 260，能力保留</h4>
+<div class="cols"><div class="panel"><div class="panel-h before">DSH 的待办工具 · 约 110 字符</div><pre><code>Record and update a task list to plan multi-step work
+and show progress; skip it for trivial single-step tasks.
+
+[参数]
+todos: { content: string;
+         status: &quot;pending&quot; | &quot;in_progress&quot; | &quot;completed&quot; }[]</code></pre></div><div class="panel"><div class="panel-h after">opencode slim · 约 260 字符 ≈ 65 token</div><pre><code>Record and update a task list to plan multi-step work and
+show progress; skip it for trivial single-step tasks.
+
+- Keep exactly one item `in_progress`; update status as
+  you go, not in a batch.
+- Mark `completed` only when the work is actually done
+  and verified, never on intent.</code></pre></div></div>
+<p class="sub">opencode 比 DSH 多保留两条规则（恰好一个 in_progress、完成且验证后才标 completed），因为 opencode 的 TUI 会渲染待办面板，状态机正确性比 DSH 更要紧。A1 的 <code># Task Management</code> 节仍然删除 —— 它和这里讲的是同一件事。</p>
+
+<h4>B3 glob</h4>
+<div class="cols"><div class="panel"><div class="panel-h before">DSH · 约 232 字符</div><pre><code>Find files, not directories, whose paths match a glob
+pattern, including hidden and ignored files. Returns up
+to 100 paths in modification-time order; a larger result
+keeps the first paths and reports where the complete
+list was saved.
+
+[参数]
+pattern: string
+path?: string</code></pre></div><div class="panel"><div class="panel-h after">opencode slim · 约 200 字符 ≈ 50 token</div><pre><code>Find files, not directories, whose path matches a glob
+pattern. Returns up to 100 paths; a larger result keeps
+the first 100 and reports where the full list was saved.
+
+[参数 path 的 description]
+Directory to search in; defaults to the working directory.</code></pre></div></div>
+<p class="sub">DSH 的 “including hidden and ignored files” 和 “in modification-time order” 对应各自实现，opencode 的 ripgrep.glob 行为不同，所以只抄“写明上限与超限行为”这个<strong>写法</strong>，不抄具体数值。</p>
+
+<h4>B4 grep</h4>
+<div class="cols"><div class="panel"><div class="panel-h before">DSH · 约 203 字符（上限 250）</div><pre><code>Search file contents with a ripgrep regular expression.
+Returns matching lines with line numbers, grouped by
+file. Returns up to 250 matches; a larger result reports
+where the complete match list was saved.
+
+[参数 include 的 description]
+One glob filter for which files to search (e.g. &quot;*.ts&quot;,
+&quot;*.{js,jsx}&quot;). Not a list; negation is not supported.</code></pre></div><div class="panel"><div class="panel-h after">opencode slim · 约 190 字符 ≈ 48 token（上限 100）</div><pre><code>Search file contents with a ripgrep regular expression.
+Returns matching lines with line numbers, grouped by
+file, up to 100 matches; a larger result reports where
+the full list was saved.
+
+[参数 include 的 description]
+One glob filter for which files to search (e.g. &quot;*.ts&quot;,
+&quot;*.{js,jsx}&quot;). Not a list; negation is not supported.</code></pre></div></div>
+<p class="sub">opencode 的实际上限是 100（<span class="loc">grep.ts:77</span>），不是 DSH 的 250，照实写。<code>include</code> 那句约束直接照搬。</p>
+
+<h4>B5 edit</h4>
+<div class="cols"><div class="panel"><div class="panel-h before">DSH · 58 字符 + 参数说明</div><pre><code>Edit an existing UTF-8 text file by replacing literal text.
+
+[参数]
+file_path:   Path to edit... Provide `file_path` before
+             `old_string` and `new_string` in the arguments.
+old_string:  Literal text to replace.
+new_string:  Literal replacement text. Use an empty string
+             to delete the match.
+replace_all: Replace all matches. Defaults to false; when
+             false, old_string must appear exactly once.</code></pre></div><div class="panel"><div class="panel-h after">opencode slim · 约 270 字符 ≈ 68 token</div><pre><code>Edit an existing text file by replacing literal text.
+
+- Read the file in this conversation first, or this call
+  fails.
+- `oldString` must match byte-for-byte including
+  indentation; strip the `&lt;line&gt;: ` prefix that read adds.
+- `oldString` must appear exactly once unless
+  `replaceAll` is true.
+
+[参数 newString 的 description]
+The replacement text. Use an empty string to delete the
+matched text.</code></pre></div></div>
+<p class="sub">opencode 比 DSH 多两条，因为它有 DSH 没有的两个约束：必须先 read 过、read 输出带 <code>&lt;line&gt;: </code> 行号前缀。<strong>新增</strong>“空串即删除”。</p>
+
+<h4>B9 question</h4>
+<div class="cols"><div class="panel"><div class="panel-h before">DSH · 约 330 字符</div><pre><code>Ask the user a concise question when you need
+confirmation, a choice, or missing information before
+proceeding. An answer item with empty selected and no
+custom means the user skipped that question: continue
+without it, do not ask it again, and do not treat the
+skip as permission.</code></pre></div><div class="panel"><div class="panel-h after">opencode slim · 约 250 字符 ≈ 63 token</div><pre><code>Ask the user a concise question when you need
+confirmation, a choice, or missing information before
+proceeding. If you recommend an option, put it first and
+append &quot;(Recommended)&quot; to its label.
+
+An empty answer means the user skipped that question:
+continue without it, do not ask it again, and do not
+treat the skip as permission.
+
+[schema 删掉 preview / annotations 两个字段]</code></pre></div></div>
+
+<h4>B2 read</h4>
+<div class="cols"><div class="panel"><div class="panel-h before">DSH · 52 字符（图片拆成独立工具）</div><pre><code>Read a UTF-8 text file and return line-numbered content.
+
+[另有独立工具]
+read_image: Read a PNG/JPEG/WebP/GIF file and return the
+image itself. Large images are downscaled automatically;
+do not install image libraries or create thumbnails to
+inspect an image.</code></pre></div><div class="panel"><div class="panel-h after">opencode slim · 约 330 字符 ≈ 83 token</div><pre><code>Read a text file or a directory and return line-numbered
+content as `&lt;line&gt;: &lt;content&gt;`.
+
+- `file_path` must be absolute.
+- Returns up to 2000 lines from `offset` (1-indexed);
+  lines over 2000 chars are truncated.
+- Images and PDFs are returned as attachments.
+- A directory lists entries one per line, with a
+  trailing `/` for subdirectories.</code></pre></div></div>
+
+<h4>B6 write · B10 skill</h4>
+<div class="cols"><div class="panel"><div class="panel-h before">DSH write · 42 字符</div><pre><code>Create or fully replace a UTF-8 text file.</code></pre></div><div class="panel"><div class="panel-h after">opencode slim write · 约 150 字符 ≈ 38 token</div><pre><code>Create or fully replace a text file, overwriting any
+existing file at that path.
+
+- Read an existing file before replacing it, or this
+  call fails.</code></pre></div></div>
+<div class="cols"><div class="panel"><div class="panel-h before">DSH skill · 约 137 字符</div><pre><code>Load the full instructions for a skill. Call it before
+acting on a task that names or clearly matches a skill
+in the session skill catalog.</code></pre></div><div class="panel"><div class="panel-h after">opencode slim skill · 约 140 字符 ≈ 35 token</div><pre><code>Load the full instructions for a skill by name. Call it
+before acting on a task that names or clearly matches a
+skill listed in the system prompt.</code></pre></div></div>
+<p class="sub">skill 这条几乎是直接照搬 DSH —— 它的“在动手处理点名或明显匹配某个 skill 的任务<em>之前</em>调用”比 opencode 现有的“当任务匹配其描述时”更可判定。</p>
+
+
+<h2 id="token"><span class="num">7</span>token 汇总与口径说明</h2>
+<h3>7.1 「首个请求固定开销」到底指什么</h3>
+<p>一次模型调用的请求体长这样：</p>
+<pre><code>POST /v1/messages
+{
+  "system":   [ ... ],   &lt;-- A 组：A1~A8 全部 join 成一个大字符串
+  "tools":    [ ... ],   &lt;-- B 组：每个工具的 description + JSON schema
+  "messages": [
+    { "role": "user",      "content": "用户这句话" + C 组合成 part },
+    { "role": "assistant", "content": [ tool-call ... ] },
+    { "role": "user",      "content": tool-result + D 组追加 },
+    ...
+  ]
+}</code></pre>
+<p><strong>9,583 这个数只统计 <code>system</code> + <code>tools</code> 两个字段</strong>，也就是满足以下三条的内容：</p>
+<ul>
+<li>不管用户说什么它都存在</li>
+<li>每一轮都原样重发</li>
+<li>在用户开口之前就已经确定</li>
+</ul>
+<p>C / D / E 三组<strong>不是不重要，而是不固定</strong>，所以单独算账：</p>
+<table>
+<tr><th style="width:8%">组</th><th style="width:30%">为什么不计入</th><th>首个请求时的实际值</th></tr>
+<tr><td>C</td><td>条件触发</td><td>用户 @ 了文件才有 C1–C3；用 plan agent 才有 C6–C8。基准场景（用户只打了一句话）下 <strong>全为 0</strong></td></tr>
+<tr><td>D</td><td>工具调用之后才产生</td><td>首个请求时一个工具都还没调用过，<strong>全为 0</strong>。从第二个请求开始累积</td></tr>
+<tr><td>E</td><td>是<strong>另一个 HTTP 请求</strong></td><td>独立 system、独立 messages、独立计费，不在这个请求体里</td></tr>
+</table>
+
+<h3>7.2 D1 到底是什么：read 会偷偷夹带项目规范</h3>
+<p><strong>一句话</strong>：模型每读一个文件，opencode 可能把那个文件<strong>附近所有层级</strong>的 AGENTS.md 全文塞进工具返回里。</p>
+<h4>发生过程</h4>
+<ol>
+<li>模型调用 <code>read("packages/opencode/src/session/llm/request.ts")</code></li>
+<li>read 工具正常返回文件内容</li>
+<li>返回末尾，<code>Instruction.resolve</code>（<span class="loc">instruction.ts:181-225</span>）从该文件所在目录<strong>逐级向上</strong>走到 worktree 根，把路上每个 <code>AGENTS.md</code> / <code>.opencode/AGENTS.md</code> / <code>CLAUDE.md</code> / <code>CONTEXT.md</code> 的<strong>全文</strong>拼进一个 <code>&lt;system-reminder&gt;</code> 追加上去（<span class="loc">read.ts:345-347</span>）</li>
+</ol>
+<pre><code>&lt;content&gt;
+  1: import { PermissionV1 } from "@opencode-ai/core/v1/permission"
+  2: ...
+（这里是模型真正想看的文件内容）
+&lt;/content&gt;
+
+&lt;system-reminder&gt;
+Instructions from: /data/code/opencode/packages/opencode/src/session/llm/AGENTS.md
+（该目录 AGENTS.md 全文）
+
+Instructions from: /data/code/opencode/packages/opencode/AGENTS.md
+（6,474 字符全文，约 1,600 token）
+&lt;/system-reminder&gt;</code></pre>
+<h4>为什么说它“隐形”</h4>
+<ul>
+<li>它不在 <code>system</code> 字段里，看 system 看不到</li>
+<li>它追加在<strong>工具返回</strong>里，而工具返回会进入消息历史，之后<strong>每一轮都跟着重发</strong></li>
+<li>去重只在单条 assistant 消息内生效 —— <code>claims</code> 用 <code>messageID</code> 做 key（<span class="loc">instruction.ts:196-213</span>），<strong>换一轮对话会把同样的内容再注入一遍</strong></li>
+</ul>
+<div class="warn">一个读了 6 个子包文件的会话，可能被塞进 <strong>6 × 1,600 ≈ 9,600 token</strong> 的重复项目规范 —— 比整个 system 还大，而且全程不可见。</div>
+<p><strong>slim 怎么改</strong>：① 注入内容限 2,000 字符，超出只给路径让模型自己 read；② <code>claims</code> 的 key 从 <code>messageID</code> 改成 <code>sessionID</code>，整个会话只注入一次；③ 只取最近一级目录的 AGENTS.md，不一路向上全带。</p>
+
+<h3>7.3 E1 到底是什么：首轮会多发一个完整请求只为起标题</h3>
+<p><strong>一句话</strong>：首轮的时候，opencode 在后台<strong>再发一个完整的模型请求</strong>，唯一目的是给会话起个标题。</p>
+<h4>发生过程（<span class="loc">prompt.ts:195-256</span>）</h4>
+<ol>
+<li><code>step === 1</code> 时 fork 一个 fiber，与主请求<strong>并行</strong></li>
+<li>用隐藏的 <code>title</code> agent，system = <code>title.txt</code>（2,120 字符 ≈ 530 token）</li>
+<li>messages = <code>"Generate a title for this conversation:
+"</code> + <strong>第一条用户消息的完整 model messages</strong></li>
+<li>走 small model，<code>tools: {}</code>，流式取文本，截断到 100 字符作为标题</li>
+</ol>
+<div class="warn"><strong>关键问题在第 3 步</strong>：“完整 model messages”包含 C1 展开的文件全文。如果用户 @ 了一个 1,000 行的文件，<strong>这个文件会被送两遍</strong> —— 一遍给主请求，一遍给标题生成。标题只需要知道用户想干什么，完全不需要文件内容。</div>
+<p><strong>它为什么不计入 9,583</strong>：这是一个独立的 HTTP 请求，有自己的 system、自己的 messages、自己的计费，不在主请求的请求体里。</p>
+<p><strong>slim 怎么改</strong>：① <code>title.txt</code> 压到 300 字符以内；② 传给它的 messages 只取用户文本前 500 字符，<strong>不带文件内容</strong>；③ 更彻底的做法 —— 标题改成本地取首句的启发式，或延迟到会话结束再生成，彻底省掉这次调用。</p>
+
+<h3>7.4 一个真实会话的总账</h3>
+<p>场景：10 轮对话，用户首轮 @ 了一个 1,000 行的 TS 文件，过程中模型读了 6 个子包里的文件。</p>
+<table>
+<tr><th style="width:34%">项</th><th class="num">full</th><th class="num">slim</th><th>说明</th></tr>
+<tr><td>首轮 system + tools</td><td class="num">9,583</td><td class="num">1,828</td><td>每个会话付一次全价（写入缓存）</td></tr>
+<tr><td>后 9 轮 system + tools</td><td class="num">8,625</td><td class="num">1,645</td><td>会话内 system 稳定则走缓存读取，按 10% 折算</td></tr>
+<tr><td>C1 用户 @ 的文件</td><td class="num">12,000</td><td class="num">2,000</td><td>slim 默认只带片段而非整文件</td></tr>
+<tr><td>D1 read 夹带的 AGENTS.md</td><td class="num">9,600</td><td class="num">600</td><td>full 是 6 次 × 1,600 跨轮重复；slim 整个会话一次 ≤600，并承接了 A4 的职责</td></tr>
+<tr><td>E1 标题生成（独立请求）</td><td class="num">12,530</td><td class="num">205</td><td>full 把 @ 的文件又送了一遍</td></tr>
+<tr class="total"><td>合计</td><td class="num">52,338</td><td class="num">6,278</td><td><strong>-84%</strong></td></tr>
+</table>
+<div class="note"><strong>这张表说明一件事</strong>：system 瘦身（9,583 → 1,828）只是收益的一半，另一半在 D1 和 E1 —— 它们不出现在任何“系统提示词”的讨论里，却合计占了 full 场景的 42%。所以实施顺序里把 D1 / E1 单独列成了步骤 5 和 7，不要只做 system。</div>
+<p class="sub">缓存折算假设：Anthropic 的 cache read 按 0.1× 计。会话内 system 稳定才能命中 —— 而 full 的 <code>system[0]</code> 里混着 A2 的 <code>Today's date</code> 和 A4 的文件内容，跨天或改了 AGENTS.md 就会整体失效，所以这里 full 的缓存命中是乐观估计。</p>
+
+<h3>7.5 分项汇总表</h3>
+<table><tr><th style="width:46%">区块</th><th class="num">full</th><th class="num">slim</th><th class="num">省下</th><th class="num">降幅</th></tr>
+<tr><td>A1 基座 provider 提示词</td><td class="num">1901</td><td class="num">100</td><td class="num">1801</td><td class="num">95%</td></tr>
+<tr><td>A2 env 块</td><td class="num">94</td><td class="num">22</td><td class="num">72</td><td class="num">77%</td></tr>
+<tr><td>A3 references</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td></tr>
+<tr><td>A4 AGENTS.md / CLAUDE.md（改为路径指针）</td><td class="num">2164</td><td class="num">20</td><td class="num">2144</td><td class="num">99%</td></tr>
+<tr><td>A5 MCP instructions</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td></tr>
+<tr><td>A6 skills 清单</td><td class="num">228</td><td class="num">95</td><td class="num">133</td><td class="num">58%</td></tr>
+<tr><td>A7 user.system</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td></tr>
+<tr><td>A8 结构化输出 system 提示</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td></tr>
+<tr class="total"><td>A 组 system 小计</td><td class="num">4387</td><td class="num">237</td><td class="num">4150</td><td class="num">95%</td></tr>
+<tr><td>B1 bash</td><td class="num">1280</td><td class="num">235</td><td class="num">1045</td><td class="num">82%</td></tr>
+<tr><td>B2 read</td><td class="num">409</td><td class="num">140</td><td class="num">269</td><td class="num">66%</td></tr>
+<tr><td>B3 glob</td><td class="num">257</td><td class="num">89</td><td class="num">168</td><td class="num">65%</td></tr>
+<tr><td>B4 grep</td><td class="num">272</td><td class="num">125</td><td class="num">147</td><td class="num">54%</td></tr>
+<tr><td>B5 edit</td><td class="num">467</td><td class="num">165</td><td class="num">302</td><td class="num">65%</td></tr>
+<tr><td>B6 write</td><td class="num">235</td><td class="num">79</td><td class="num">156</td><td class="num">66%</td></tr>
+<tr><td>B7 task</td><td class="num">982</td><td class="num">263</td><td class="num">719</td><td class="num">73%</td></tr>
+<tr><td>B8 todowrite</td><td class="num">637</td><td class="num">173</td><td class="num">464</td><td class="num">73%</td></tr>
+<tr><td>B9 question</td><td class="num">354</td><td class="num">168</td><td class="num">186</td><td class="num">53%</td></tr>
+<tr><td>B10 skill</td><td class="num">148</td><td class="num">54</td><td class="num">94</td><td class="num">64%</td></tr>
+<tr><td>B11 invalid</td><td class="num">45</td><td class="num">0</td><td class="num">45</td><td class="num">100%</td></tr>
+<tr><td>B12–B19 条件注册工具</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td></tr>
+<tr><td>B20–B21 MCP / plugin 工具</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td></tr>
+<tr><td>B22 schema 公共噪音（已计入上方各行）</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td></tr>
+<tr><td>工具包裹开销（11 个 → 10 个）</td><td class="num">110</td><td class="num">100</td><td class="num">10</td><td class="num">9%</td></tr>
+<tr class="total"><td>B 组 tools 小计</td><td class="num">5196</td><td class="num">1591</td><td class="num">3605</td><td class="num">69%</td></tr>
+<tr class="total"><td>首个请求固定开销（不含用户的话）</td><td class="num">9583</td><td class="num">1828</td><td class="num">7755</td><td class="num">81%</td></tr>
+</table>
+<p class="sub">C / D / E 组不计入"首个请求固定开销"：C 组按用户是否 @ 文件、是否用 plan agent 浮动；D 组按工具调用次数累积；E 组是独立请求。其中 <strong>E1 标题生成</strong>（530 → 80 token）与首个请求并行发出，<strong>D1 嵌套 AGENTS.md</strong>（单次可达 1,600 token）是隐形大头。</p>
+<div class="note"><strong>附带的缓存收益</strong>：<code>ProviderTransform</code> 会打 <code>cacheControl: ephemeral</code> 断点（<span class="loc">provider/transform.ts:327-368</span>）。现在 <code>system[0]</code> 里混着 A2 的 <code>Today's date</code> 和 A4 会变的文件内容，每天、每次改规范都让整个缓存前缀失效。slim 下把稳定段放 <code>system[0]</code>、易变段放 <code>system[1]</code>（<span class="loc">llm/request.ts:74-78</span> 已有两段折叠逻辑，直接复用），后续轮输入成本可降到 10% 档 —— 对长会话这一项比删字更值钱。</div>
+
+<h2 id="code"><span class="num">8</span>代码改动清单</h2>
+<h3>① Schema / 存储</h3>
+<table>
+<tr><th style="width:50%">文件</th><th>改动</th></tr>
+<tr><td class="path">packages/core/src/session/sql.ts:21-56</td><td>加 <code>prompt_profile: text()</code></td></tr>
+<tr><td class="path">packages/core/src/database/migration/{新}.ts</td><td><code>ALTER TABLE session ADD prompt_profile text;</code>，再跑 core/script/migration.ts 刷新 migration.gen.ts</td></tr>
+<tr><td class="path">packages/schema/src/session-v1.ts:543-568</td><td>SessionInfo 加 promptProfile</td></tr>
+<tr><td class="path">packages/opencode/src/session/session.ts</td><td>:267-277 CreateInput / :507-546 createNext / :687-709 create</td></tr>
+<tr><td class="path">packages/opencode/src/config/</td><td>加项目级 promptProfile 默认值</td></tr>
+</table>
+<h3>② 组装层（核心）</h3>
+<table>
+<tr><th style="width:50%">文件</th><th>改动</th></tr>
+<tr><td class="path">session/system.ts</td><td>environment / skills / mcp 三个方法加 profile 参数；provider() 在 slim 下直接返回 slim.txt（A1–A3、A5–A6）</td></tr>
+<tr><td class="path">session/instruction.ts:111-172</td><td>systemPaths / system 加 profile，slim 走"最近一级 + 2,400 字符截断 + 不读 CLAUDE.md + 不 fetch URL"（A4）；:181-225 resolve 加长度上限与 session 级去重（D1）</td></tr>
+<tr><td class="path">session/llm/request.ts:58-78</td><td>按 profile 选基座；稳定段 / 易变段分到 system[0] / system[1]</td></tr>
+<tr><td class="path">session/prompt.ts:1355-1371</td><td>读 session.promptProfile 并传下去；:85 压缩 A8；:433-450 删 C10；:1380-1383 改 C12</td></tr>
+<tr><td class="path">tool/registry.ts:209-225 / :241-253 / :270-293</td><td>tools() 加 profile：仅跳过 invalid（B11）；其余工具改用 6.4 的 DSH 式描述；describeTask 截断 agent description 到 100 字符（B7）；plugin 工具描述截断 300 字符（B21）</td></tr>
+<tr><td class="path">session/tools.ts:86-131</td><td>MCP 工具 description 截断 300 字符（B20）</td></tr>
+<tr><td class="path">tool/json-schema.ts:9-21</td><td><strong>B22</strong>：<code>fromSchema</code> 加 profile 分支 —— slim 下剥离 <code>$schema</code> 声明与整数的 MAX_SAFE_INTEGER 边界。注意现有 <code>cache</code> 是 <code>WeakMap&lt;Schema.Top, JSONSchema7&gt;</code>，加 profile 后缓存键要带上 profile，否则两种档位会互相污染</td></tr>
+<tr><td class="path">各工具的 Schema.annotate({ description })</td><td><strong>参数级删除</strong>（slim 下取空）：read.filePath、shell.command / timeout / workdir、edit.filePath / oldString、write.filePath / content、glob.pattern、grep.pattern、task.prompt / subagent_type、todo.content、skill.name。<br><strong>保留</strong>真正带新信息的：edit.newString（空串=删除）、task.description（3-5 words）、grep.include（不是列表、不支持取反）、read.offset / limit<br><strong>按决定不动</strong>：todo.priority 字段及其 description</td></tr>
+<tr><td class="path">session/reminders.ts:22-90</td><td>C6 / C8 改成只在 agent 切换时注入一次</td></tr>
+<tr><td class="path">tool/truncate.ts:128-140 · tool/skill.ts:44-62</td><td>D2 / D4 文案精简</td></tr>
+</table>
+<h3>③ 新增 prompt 文件（12 个，正文见 6.4）</h3>
+<pre><code>packages/opencode/src/session/prompt/slim.txt            # A1 基座，所有模型共用
+packages/opencode/src/tool/shell/shell-slim.txt          # B1  bash
+packages/opencode/src/tool/read-slim.txt                 # B2  read
+packages/opencode/src/tool/glob-slim.txt                 # B3  glob
+packages/opencode/src/tool/grep-slim.txt                 # B4  grep
+packages/opencode/src/tool/edit-slim.txt                 # B5  edit
+packages/opencode/src/tool/write-slim.txt                # B6  write
+packages/opencode/src/tool/task-slim.txt                 # B7  task
+packages/opencode/src/tool/todowrite-slim.txt            # B8  todowrite（保留）
+packages/opencode/src/tool/question-slim.txt             # B9  question（保留）
+packages/opencode/src/tool/skill-slim.txt                # B10 skill
+packages/opencode/src/agent/prompt/title-slim.txt        # E1  标题生成</code></pre>
+<p class="sub">参数级 description 不单独建文件，直接在各工具的 <code>Schema.annotate({ description })</code> 处按 profile 取值（涉及 B3 的 path、B4 的 include、B5 的 newString、B2 的 offset/limit）。</p>
+<h3>④ 补上 6.2 的 7 条缺失语义（与瘦身同一次改动）</h3>
+<table>
+<tr><th style="width:6%">#</th><th style="width:34%">落点</th><th>加什么</th></tr>
+<tr><td class="num">1·2</td><td class="path">tool/shell/shell-slim.txt</td><td>删除/移动前校验解析后的绝对路径；未设变量展开为空需用 <code>${VAR:?}</code> 守卫</td></tr>
+<tr><td class="num">3</td><td class="path">shell-slim.txt / edit-slim.txt / write-slim.txt</td><td>权限拒绝是终态，不要换方式重试</td></tr>
+<tr><td class="num">4</td><td class="path">tool/glob-slim.txt</td><td>只返回文件不返回目录；上限 100 条及超限行为</td></tr>
+<tr><td class="num">5</td><td class="path">tool/grep.ts:16（include 参数）</td><td>只接受单个 glob，不是列表，不支持取反</td></tr>
+<tr><td class="num">6</td><td class="path">tool/edit.ts:48（newString 参数）</td><td>传空字符串表示删除匹配内容</td></tr>
+<tr><td class="num">7</td><td class="path">tool/question-slim.txt</td><td>空答案 = 用户跳过：继续、不再问、不当作许可</td></tr>
+</table>
+<p class="sub">这 7 条合计约 530 字符 ≈ 133 token，其中 1/2/3 是安全与正确性收益，4/5/6 直接减少模型试错轮次。</p>
+
+<h3>⑤ 清理死代码（F 组）</h3>
+<pre><code>rm packages/opencode/src/session/prompt/copilot-gpt-5.txt          # 14,075 字符
+rm packages/opencode/src/session/prompt/plan-reminder-anthropic.txt #  4,056
+rm packages/opencode/src/tool/lsp.txt                               #  1,303
+rm packages/opencode/src/tool/plan-enter.txt                        #    613</code></pre>
+<p class="sub">删之前确认一下 copilot-gpt-5.txt 是不是本该接进 <code>SystemPrompt.provider()</code> 的 —— 目前 github-copilot 的 gpt-5 会落到 PROMPT_GPT。</p>
+<h3>⑥ SDK / TUI</h3>
+<pre><code>./packages/sdk/js/script/build.ts   # 重新生成类型</code></pre>
+<p>TUI 加 <code>/slim</code> 命令或创建参数，与 web 对齐。</p>
+
+<h2 id="ui"><span class="num">9</span>Web UI 需求</h2>
+<p>在现有「新建会话」按钮旁增加「新建 slim 会话」。</p>
+<h3>9.1 改哪个包、怎么才生效</h3>
+<table>
+<tr><th style="width:24%">问题</th><th>答案</th></tr>
+<tr><td>哪些命令提供网页</td><td><code>opencode serve</code> 和 <code>opencode web</code> <strong>都提供</strong>，同一个 <code>Server.listen</code>、同一个 catch-all 路由（<span class="loc">httpapi/server.ts:178-187</span>）。<code>web</code> 只是多做两件事：自动开浏览器、打印局域网地址</td></tr>
+<tr><td>前端源码在哪</td><td><span class="path">packages/app</span>（SolidJS + Vite）</td></tr>
+<tr><td>产物怎么进到 server</td><td>构建期 <code>script/build.ts:29,51</code> 对 <code>packages/app</code> 做 vite build，写进 <code>opencode-web-ui.gen.ts</code> 嵌入二进制；运行期 <code>serveUIEffect</code> 优先服务嵌入版，<strong>没有嵌入版就反向代理 app.opencode.ai</strong></td></tr>
+<tr><td>内网必须怎么做</td><td>构建时<strong>不要</strong>加 <code>--skip-embed-web-ui</code>，并确保 <code>disableEmbeddedWebUi</code> 未开启。<strong>只改前端源码不重新构建二进制，按钮不会出现</strong></td></tr>
+<tr><td>安全提醒</td><td>两个命令在 <code>OPENCODE_SERVER_PASSWORD</code> 未设置时都只打印一行 “server is unsecured” 警告就继续跑。内网部署建议设上，否则同网段任何人都能建会话</td></tr>
+</table>
+
+<h3>9.2 按钮位置</h3>
+<table>
+<tr><th style="width:42%">位置</th><th style="width:28%">现状</th><th>改动</th></tr>
+<tr><td class="path">components/titlebar.tsx:463-483</td><td><code>+</code> 图标 IconButtonV2，onClick=openNewTab（:314-335），tooltip 用 i18n key <code>command.session.new</code></td><td>右侧加第二个 IconButtonV2（图标建议 zap / feather），调 <code>openNewTab({ profile: "slim" })</code>。空间紧张则改 split button：主键新建，右侧箭头下拉选 full / slim</td></tr>
+<tr><td class="path">pages/home.tsx:325-336</td><td>openNewSession / openProjectNewSession</td><td>加 profile 参数</td></tr>
+<tr><td class="path">pages/home.tsx:806</td><td>项目右键菜单 MenuV2.Item</td><td>加一条“新建 slim 会话”</td></tr>
+<tr><td class="path">pages/home.tsx:831</td><td>项目卡片 onClick</td><td>默认 full，slim 入口走右键菜单</td></tr>
+</table>
+<h3>9.3 草稿要带住这个标记</h3>
+<p>Web 端“新建会话”先创建的是<strong>草稿 tab</strong>，用户敲完第一句提交时才真正调 <code>session.create</code>，所以档位必须在草稿里存住。</p>
+<table>
+<tr><th style="width:42%">文件</th><th>改动</th></tr>
+<tr><td class="path">context/tabs.tsx:20-26</td><td>DraftTab 类型加 <code>promptProfile?: "slim"</code></td></tr>
+<tr><td class="path">context/tabs.tsx:164-172</td><td>newDraft 透传该字段</td></tr>
+<tr><td class="path">components/prompt-input/submit.ts:363-365</td><td>现在是裸的 <code>client.session.create()</code>，改成 <code>client.session.create({ body: { promptProfile: draft.promptProfile } })</code></td></tr>
+</table>
+<h3>9.4 可见性</h3>
+<ul>
+<li>tab 上加视觉标记（<span class="path">components/titlebar-tab-strip.tsx</span>）—— 否则用户分不清当前会话是哪个模式，出现行为差异时无法归因</li>
+<li>会话详情页顶部显示当前档位并允许切换（调 PATCH）</li>
+<li>首次创建 slim 会话时给一次性提示：“精简模式：无待办追踪，适合短任务”</li>
+</ul>
+<h3>9.5 i18n</h3>
+<p>新增 key <code>command.session.newSlim</code>，必须补齐 <strong>18 个</strong> locale 文件（<span class="path">packages/app/src/i18n/</span>：ar, br, bs, da, de, en, es, fr, ja, ko, no, pl, ru, th, tr, uk, zh, zht）。<span class="path">i18n/parity.test.ts</span> 强制校验 key 一致，漏一个就挂测试。</p>
+<pre><code>// zh.ts
+"command.session.newSlim": "新建 slim 会话",
+// en.ts
+"command.session.newSlim": "New slim session",</code></pre>
+
+<h2 id="risk"><span class="num">10</span>风险与边界</h2>
+<div class="warn">
+<p><strong>以下三点是真实的能力损失，不是纸面优化：</strong></p>
+<ol>
+<li><strong>（已消除）待办追踪</strong> —— 初版方案打算删掉 todowrite，这是最大的能力损失。参考 DSH 后改为<strong>压缩保留</strong>（2,012 → 260 字符，见 6.4），多花 65 token 换回完整能力。A1 的 <code># Task Management</code> 节仍然删除，因为它与工具描述重复。</li>
+<li><strong>B1 里删掉“用 Read 别用 cat / 用 Edit 别用 sed”</strong> —— 模型会更多用 bash 做文件操作，绕过权限检查和 diff 展示。<strong>所以这一条在方案里被保留到了 slim.txt 的 # Tools 段</strong>（约 40 token，性价比最高）。</li>
+<li><strong>删掉参数的 description</strong>（B1–B10）—— 对 <code>filePath</code>、<code>command</code>、<code>pattern</code> 这类参数名已自解释的，风险极低；但如果换到参数名不自解释的工具（例如 MCP 来的工具），不要套用这条规则。所以 B20 对 MCP 工具只做<strong>截断</strong>而不是删除。</li>
+<li><strong>A4 截断 AGENTS.md</strong> —— 项目规范可能被截掉一半。截断处必须加 <code>[truncated — full rules at {path}]</code>，给模型一条自取的路。</li>
+</ol>
+</div>
+<h3>定位</h3>
+<p><strong>slim 适用</strong>：问答、代码解释、单文件改动、短修复、CI / 批量脚本调用。保留了 todowrite 和 question 之后，中等复杂度的任务也可以用。<br>
+<strong>仍用 full</strong>：跨多文件的大型重构、强依赖 A1 里那些示例对话风格引导的场景、plan 模式。<br>
+<strong>内网 ds 模型</strong>：建议直接默认 slim —— 本方案的工具描述就是按 DSH 的风格重写的，与 ds 模型的适配性应当更好，而不是更差。</p>
+<h3>兼容性</h3>
+<ul>
+<li>不传字段 = <code>"full"</code>，老客户端、老会话行为<strong>逐字节不变</strong></li>
+<li>新增列可空、迁移不回填，历史会话读出 <code>undefined</code> → 走 full</li>
+<li>slim 只影响 prompt 组装，不改变工具的<strong>执行</strong>语义、权限模型、事件流</li>
+<li><strong>没有全局改动</strong>：即使是 <code>$schema</code>、空 bullet、GitHub 反馈链接这种在 full 下也纯属浪费的东西，本方案也不动 full 路径。代价是多一层 profile 分支，换来的是现有业务零风险</li>
+<li>工具的参数<strong>名称、类型、required 列表在两种档位下完全一致</strong>，只有 description 和 schema 的装饰性字段不同 —— 所以 slim 与 full 的会话可以互相切换（PATCH）而不会让历史 tool-call 失效</li>
+<li>slim 会话派生的 subagent 应继承 slim profile（需在 <span class="loc">tool/task.ts</span> 里透传）</li>
+</ul>
+<h3>验收</h3>
+<ul>
+<li><strong>回归护栏（最关键的一条）</strong>：快照测试断言 <code>profile === "full"</code> 的组装结果与改动前<strong>逐字节一致</strong> —— system 字符串全文 + tools 数组的 JSON 序列化。这条测试保证新业务的 slim 不会伤到现有业务</li>
+<li>新增测试：同一条用户输入分别在 full / slim 下组装，断言 system 段数、各段长度上限、工具集合、以及 slim 的 schema 里不含 <code>$schema</code> 与 <code>9007199254740991</code></li>
+<li>在 <code>packages/opencode</code> 目录下跑 <code>bun typecheck</code> 与测试（仓库根有 <code>do-not-run-tests-from-root</code> 守卫）</li>
+<li>人工对比：取 10 个真实短任务，full / slim 各跑一遍，比对成功率与总 token</li>
+</ul>
+
+<h2 id="plan"><span class="num">11</span>实施顺序</h2>
+<table>
+<tr><th class="num" style="width:6%">#</th><th style="width:34%">步骤</th><th class="num" style="width:10%">收益</th><th>说明</th></tr>
+<tr><td class="num">0</td><td>清理 F 组 4 个死代码文件</td><td class="num">0</td><td>零风险，先把地基扫干净</td></tr>
+<tr><td class="num">1</td><td>schema + migration + CreateInput 透传</td><td class="num">0</td><td>纯管道，无行为变化，可单独合入</td></tr>
+<tr><td class="num">2</td><td>slim.txt + A1 / A2 / A6</td><td class="num">-2,003</td><td>改动最小、收益明确，到这步就能验证效果</td></tr>
+<tr><td class="num">3</td><td>B 组工具按 6.4 的 DSH 式文本重写</td><td class="num">-3,605</td><td>改动最大的一步；同时补上 6.2 的 7 条缺失语义</td></tr>
+<tr><td class="num">4</td><td><strong>A4 → D1</strong>：system 只留路径指针，正文改由首次 read 事件投送一次</td><td class="num">-2,144</td><td>和步骤 5 一起做，两边是同一个机制的两端</td></tr>
+<tr><td class="num">5</td><td><strong>D1</strong>：read 夹带 AGENTS.md 加长度上限 + 会话级去重；C6/C8 reminders 改一次性注入</td><td class="num">-8,800<span class="sub">/会话</span></td><td>见 7.2。单项收益比整个 system 瘦身还大，<strong>不要跳过</strong></td></tr>
+<tr><td class="num">6</td><td>Web UI（packages/app）+ i18n（18 个 locale）<strong>+ 重新构建嵌入前端的二进制</strong></td><td class="num">—</td><td>依赖步骤 1。按钮只在“构建时嵌入前端”的二进制里出现，见 9.1</td></tr>
+<tr><td class="num">7</td><td><strong>E1</strong>：标题生成不再重送文件内容 + title.txt 瘦身；SDK 重新生成 + TUI 对齐</td><td class="num">-12,325<span class="sub">/会话</span></td><td>见 7.3。只改 messages 组装，不动主流程</td></tr>
+<tr><td class="num">8</td><td>缓存分段优化（稳定段 / 易变段）</td><td class="num">—</td><td>对长会话收益最大，可独立于 slim 做</td></tr>
+</table>
+
+<p class="sub" style="margin-top:40px;padding-top:16px;border-top:1px solid var(--line)">
+所有行号基于分支 <code>on.1.17.11</code>（HEAD <code>660f1c3bcb</code>）。字符数为实测，token 为字符数÷4 的估算值。
+</p>
+
+</div>
+</body>
+</html>

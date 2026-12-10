@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Slim Prompt Profile</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<style>
+  /* Single column technical report: prose at reading width, measurement blocks full-bleed inside the column. */
+  :root {
+    --bg: #f4f6f7;
+    --surface: #ffffff;
+    --line: #d8dee1;
+    --ink: #13191c;
+    --muted: #5d686e;
+    --accent: #1f6d60;
+    --accent-soft: #d6e8e3;
+    --before: #8c969c;
+    --before-soft: #e2e6e8;
+    --warn: #9a5b22;
+    --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0e1416;
+      --surface: #151d20;
+      --line: #273337;
+      --ink: #e4ebed;
+      --muted: #94a3a9;
+      --accent: #4fb9a4;
+      --accent-soft: #17332e;
+      --before: #6c7a81;
+      --before-soft: #1e282c;
+      --warn: #d39a5e;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0e1416;
+    --surface: #151d20;
+    --line: #273337;
+    --ink: #e4ebed;
+    --muted: #94a3a9;
+    --accent: #4fb9a4;
+    --accent-soft: #17332e;
+    --before: #6c7a81;
+    --before-soft: #1e282c;
+    --warn: #d39a5e;
+    color-scheme: dark;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap {
+    max-width: 50rem;
+    margin: 0 auto;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: 3rem 4rem;
+    display: flex;
+    flex-direction: column;
+    gap: 3rem;
+  }
+  h1, h2, h3 { font-weight: 600; line-height: 1.2; text-wrap: balance; margin: 0; }
+  h1 { font-size: clamp(1.9rem, 5vw, 2.6rem); letter-spacing: -0.02em; }
+  h2 { font-size: 1.25rem; letter-spacing: -0.01em; }
+  h3 { font-size: 0.95rem; }
+  p { margin: 0; max-width: 65ch; }
+  .eyebrow {
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .lede { color: var(--muted); font-size: 1.02rem; }
+  section { display: flex; flex-direction: column; gap: 1.1rem; }
+  .num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+  /* headline */
+  .headline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.4rem 1rem;
+    padding-block: 1.25rem;
+    border-top: 2px solid var(--ink);
+    border-bottom: 1px solid var(--line);
+  }
+  .headline .big {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: clamp(2.4rem, 9vw, 3.6rem);
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    line-height: 1;
+    color: var(--accent);
+  }
+  .headline .cap { color: var(--muted); font-size: 0.95rem; }
+
+  /* bars */
+  .bars { display: flex; flex-direction: column; gap: 1.4rem; }
+  .row { display: flex; flex-direction: column; gap: 0.4rem; min-width: 0; }
+  .rowhead {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 1rem;
+    font-size: 0.85rem;
+  }
+  .rowhead strong { font-weight: 600; }
+  .rowhead .tot { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--muted); }
+  .track { background: var(--before-soft); border-radius: 2px; height: 2.4rem; overflow: hidden; }
+  .bar { display: flex; height: 100%; }
+  .seg {
+    display: flex;
+    align-items: center;
+    padding-inline: 0.5rem;
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    color: #fff;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .seg-sys { background: var(--before); }
+  .seg-tools { background: #aeb6bb; color: #13191c; }
+  .slim .seg-sys { background: var(--accent); }
+  .slim .seg-tools { background: #7fc9b9; color: #0d2b25; }
+  .legend { display: flex; flex-wrap: wrap; gap: 0.35rem 1.1rem; font-size: 0.8rem; color: var(--muted); }
+  .key { display: inline-flex; align-items: center; gap: 0.4rem; }
+  .sw { width: 0.7rem; height: 0.7rem; border-radius: 2px; }
+
+  /* table */
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.86rem; }
+  th, td { text-align: right; padding: 0.42rem 0.6rem; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  thead th { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; }
+  tbody td { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  tbody td:first-child { font-family: var(--font-sans); }
+  .minibar { display: flex; align-items: center; gap: 0.5rem; justify-content: flex-end; }
+  .minibar i { display: block; height: 0.55rem; background: var(--accent); border-radius: 1px; }
+
+  /* callouts */
+  .note {
+    border-left: 2px solid var(--line);
+    padding-left: 1rem;
+    color: var(--muted);
+    font-size: 0.88rem;
+  }
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 1.1rem 1.2rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+  }
+  .panel h3 { font-size: 0.9rem; }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; }
+  code, .mono { font-family: var(--font-mono); font-size: 0.85em; }
+  .tag {
+    display: inline-block;
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    padding: 0.1rem 0.4rem;
+    border-radius: 2px;
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .tag.warnt { background: transparent; color: var(--warn); border: 1px solid var(--warn); }
+  ul { margin: 0; padding-left: 1.1rem; display: flex; flex-direction: column; gap: 0.45rem; max-width: 65ch; }
+  li::marker { color: var(--muted); }
+  footer { color: var(--muted); font-size: 0.82rem; border-top: 1px solid var(--line); padding-top: 1.2rem; }
+</style>
+<style>
+  html, body { margin: 0; }
+  img { max-width: 100%; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header style="display:flex;flex-direction:column;gap:1.2rem">
+    <div class="eyebrow">opencode · per-session prompt profile</div>
+    <h1>Slim Prompt Profile</h1>
+    <p class="lede">A session can now be opened in <span class="mono">slim</span> mode, which rewrites the system prompt and every tool schema before they go on the wire. Everything below is measured from the actual request body an <span class="mono">opencode serve</span> instance sent, not estimated from source.</p>
+    <div class="headline">
+      <span class="big">9,543 → 2,062</span>
+      <span class="cap">tokens on the first request<br>system prompt + tool schemas · <strong>−78.4%</strong></span>
+    </div>
+  </header>
+
+  <section>
+    <div class="eyebrow">what the model reads before it answers</div>
+    <h2>First request, to scale</h2>
+    <div class="bars">
+      <div class="row">
+        <div class="rowhead"><strong>full</strong><span class="tot">9,543 tok</span></div>
+        <div class="track"><div class="bar" style="width:100%">
+          <div class="seg seg-sys" style="width:44.9%">system 4,284</div>
+          <div class="seg seg-tools" style="width:55.1%">tools 5,258</div>
+        </div></div>
+      </div>
+      <div class="row slim">
+        <div class="rowhead"><strong>slim</strong><span class="tot">2,062 tok</span></div>
+        <div class="track"><div class="bar" style="width:21.6%">
+          <div class="seg seg-sys" style="width:9.2%"></div>
+          <div class="seg seg-tools" style="width:90.8%">tools 1,872</div>
+        </div></div>
+      </div>
+    </div>
+    <div class="legend">
+      <span class="key"><span class="sw" style="background:var(--before)"></span>system prompt</span>
+      <span class="key"><span class="sw" style="background:#aeb6bb"></span>tool schemas</span>
+      <span class="key"><span class="sw" style="background:var(--accent)"></span>system, slim (190 tok)</span>
+      <span class="key"><span class="sw" style="background:#7fc9b9"></span>tools, slim</span>
+    </div>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Part</th><th>full</th><th>slim</th><th>saved</th><th>cut</th></tr></thead>
+        <tbody>
+          <tr><td>System prompt</td><td>4,284</td><td>190</td><td>4,094</td><td>95.6%</td></tr>
+          <tr><td>Tool schemas (10)</td><td>5,258</td><td>1,872</td><td>3,386</td><td>64.4%</td></tr>
+          <tr><td><strong>Total</strong></td><td><strong>9,543</strong></td><td><strong>2,062</strong></td><td><strong>7,481</strong></td><td><strong>78.4%</strong></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">Method: a local recording server stood in for the provider, and one session per profile sent the same message from the same project. Token counts are the serialized byte length ÷ 4 — there is no tokenizer in the repo, so these are consistent estimates, not provider-exact. The real provider count is in “Checked against a live model” below.</p>
+  </section>
+
+  <section>
+    <div class="eyebrow">where the tool savings come from</div>
+    <h2>Per tool</h2>
+    <p>Each tool keeps the same name, the same parameters and the same required list in both profiles — only prose and schema noise are cut, so a model that can call a tool in <span class="mono">full</span> can call it in <span class="mono">slim</span>.</p>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Tool</th><th>desc full</th><th>desc slim</th><th>params full</th><th>params slim</th><th>saved (tok)</th></tr></thead>
+        <tbody>
+          <tr><td>bash</td><td>4,628</td><td>696</td><td>492</td><td>161</td><td><div class="minibar"><i style="width:100%"></i>1,066</div></td></tr>
+          <tr><td>task</td><td>3,019</td><td>779</td><td>724</td><td>667</td><td><div class="minibar"><i style="width:54%"></i>574</div></td></tr>
+          <tr><td>todowrite</td><td>2,012</td><td>279</td><td>536</td><td>479</td><td><div class="minibar"><i style="width:42%"></i>448</div></td></tr>
+          <tr><td>edit</td><td>1,369</td><td>293</td><td>498</td><td>356</td><td><div class="minibar"><i style="width:29%"></i>304</div></td></tr>
+          <tr><td>read</td><td>1,158</td><td>341</td><td>479</td><td>164</td><td><div class="minibar"><i style="width:27%"></i>283</div></td></tr>
+          <tr><td>write</td><td>623</td><td>147</td><td>317</td><td>123</td><td><div class="minibar"><i style="width:16%"></i>168</div></td></tr>
+          <tr><td>glob</td><td>517</td><td>195</td><td>510</td><td>183</td><td><div class="minibar"><i style="width:15%"></i>162</div></td></tr>
+          <tr><td>grep</td><td>657</td><td>189</td><td>431</td><td>341</td><td><div class="minibar"><i style="width:13%"></i>140</div></td></tr>
+          <tr><td>question</td><td>657</td><td>332</td><td>760</td><td>703</td><td><div class="minibar"><i style="width:9%"></i>96</div></td></tr>
+          <tr><td>skill</td><td>399</td><td>147</td><td>194</td><td>77</td><td><div class="minibar"><i style="width:9%"></i>92</div></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">Description and parameter columns are characters; the saved column is tokens. The per-tool figures sum to ~3,330 of the 3,386 token tool saving — the rest is JSON structure around the tools.</p>
+  </section>
+
+  <section>
+    <div class="eyebrow">on your machine, not mine</div>
+    <h2>Checked against a live model</h2>
+    <div class="panel">
+      <h3>deepseek-v4-flash-0731 · first prompt of a slim session</h3>
+      <p><span class="num" style="font-size:1.6rem;color:var(--accent)">2,917</span> <span style="color:var(--muted)">input tokens reported by the provider</span></p>
+      <p class="note" style="border:0;padding:0">Higher than the 2,062 measured in this repo because that project also loads an MCP server and three skills, whose tools and instructions go into the same request. The session was created from the new slim button, persisted <span class="mono">promptProfile: slim</span>, and its title came from the first message with no model call.</p>
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">latency</div>
+    <h2>How much faster</h2>
+    <div class="grid2">
+      <div class="panel">
+        <h3><span class="tag">removed</span> One provider round trip per new session</h3>
+        <p>Titles were generated by a second model call. They are now taken from the session creation request, or derived from the first user message locally. In your own run the single remaining provider call took <span class="num">1.88 s</span>; that is the order of what a title call used to add before the session could settle.</p>
+        <p class="note" style="border:0;padding:0">Applies to every profile, not just slim.</p>
+      </div>
+      <div class="panel">
+        <h3><span class="tag">unchanged</span> Tool latency was never the problem</h3>
+        <p>A <span class="mono">glob</span> that looked like it took 6.7 s turned out to be test harness startup plus a missing timeout flag on my own command. In a real server the same call measures <span class="num">39 ms</span>, and ripgrep over the whole repo is <span class="num">28 ms</span>.</p>
+      </div>
+    </div>
+    <p class="note">Prompt assembly itself runs in about 300 ms in your log. The 78% cut is in what the model has to read before emitting its first token; that is payload measured on the wire, not a time-to-first-token benchmark.</p>
+  </section>
+
+  <section>
+    <div class="eyebrow">scope</div>
+    <h2>What changed for whom</h2>
+    <ul>
+      <li><strong>Only in slim:</strong> the model-agnostic system prompt, the compact environment line, compact skill and MCP listings, project rules sent as a path instead of a body, and the rewritten tool descriptions and schemas. Every one of these is behind a <span class="mono">profile === "slim"</span> branch.</li>
+      <li><strong>For every profile, by request:</strong> titles no longer cost a model call, and references whose repository never materialized are no longer advertised to the model as readable directories.</li>
+      <li><strong>Bug found and fixed along the way:</strong> an instance whose project has no version control was reporting the filesystem root as its working root, so tools built wrong relative paths and user permission rules stopped matching. It now uses the directory the instance was opened in.</li>
+    </ul>
+  </section>
+
+  <section>
+    <div class="eyebrow">state of the tree</div>
+    <h2>Checks</h2>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Package</th><th>type errors before</th><th>now</th></tr></thead>
+        <tbody>
+          <tr><td>app</td><td>32</td><td>0</td></tr>
+          <tr><td>opencode</td><td>170</td><td>68</td></tr>
+          <tr><td>tui</td><td>18</td><td>9</td></tr>
+          <tr><td>core</td><td>5</td><td>5</td></tr>
+          <tr><td>sdk, schema, ui, plugin</td><td>0</td><td>0</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>The app package went to zero because regenerating the SDK exposed, and then removing one duplicated schema fixed, eleven conflicting <span class="mono">Session</span> types in the generated client.</p>
+    <p><span class="tag warnt">in progress</span> The test suite was at 2,638 passing and 115 failing. 53 of those failures are cleared and verified file by file; the rest are being worked through. Almost all of them guard features that earlier commits removed — git project identity, cloud account login, LSP, formatting, vcs diffs — and are being marked skipped with the reason rather than deleted, so they still describe what restoring those features would have to satisfy.</p>
+  </section>
+
+  <footer>
+    Measured 7 December 2026 against branch <span class="mono">on.1.17.11</span>. Token figures come from recorded request bodies; the live-model figure comes from the provider's own usage report.
+  </footer>
+
+</div>
+</body>
+</html>

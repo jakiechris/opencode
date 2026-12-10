@@ -15,6 +15,7 @@ import { ConfigMarkdown } from "@/config/markdown"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { Glob } from "@opencode-ai/core/util/glob"
 import { Discovery } from "./discovery"
+import { Warmup } from "@/project/warmup"
 import { isRecord } from "@/util/record"
 
 const CLAUDE_EXTERNAL_DIR = ".claude"
@@ -96,8 +97,40 @@ export interface Interface {
   readonly available: (agent?: Agent.Info) => Effect.Effect<Info[]>
 }
 
-const add = Effect.fnUntraced(function* (state: State, match: string, events: EventV2Bridge.Service["Service"]) {
-  const md = yield* Effect.tryPromise({
+// Parsing a SKILL.md depends only on the file, never on the instance directory.
+// One fixed `.opencode` serves many session directories, so the first discovery
+// of each file pays the parse and every other directory reuses it.
+const parseCache = new Map<string, { mtimeMs: number; info?: Info }>()
+
+const remember = Effect.fnUntraced(function* (state: State, match: string, info: Info) {
+  if (state.skills[info.name]) {
+    yield* Effect.logWarning("duplicate skill name", {
+      name: info.name,
+      existing: state.skills[info.name].location,
+      duplicate: match,
+    })
+  }
+
+  state.dirs.add(path.dirname(match))
+  state.skills[info.name] = info
+})
+
+const add = Effect.fnUntraced(function* (
+  state: State,
+  match: string,
+  events: EventV2Bridge.Service["Service"],
+  fsys: FSUtil.Interface,
+) {
+  const stat = yield* fsys.stat(match).pipe(Effect.option)
+  const mtimeMs = Option.isSome(stat) ? Option.getOrElse(stat.value.mtime, () => new Date(0)).getTime() : 0
+
+  const cached = parseCache.get(match)
+  if (cached?.mtimeMs === mtimeMs) {
+    if (cached.info) yield* remember(state, match, cached.info)
+    return
+  }
+
+  const info = yield* Effect.tryPromise({
     try: () => ConfigMarkdown.parse(match),
     catch: (err) => err,
   }).pipe(
@@ -110,27 +143,15 @@ const add = Effect.fnUntraced(function* (state: State, match: string, events: Ev
         return undefined
       }),
     ),
+    Effect.map((md): Info | undefined =>
+      md && isSkillFrontmatter(md.data)
+        ? { name: md.data.name, description: md.data.description, location: match, content: md.content }
+        : undefined,
+    ),
   )
 
-  if (!md) return
-
-  if (!isSkillFrontmatter(md.data)) return
-
-  if (state.skills[md.data.name]) {
-    yield* Effect.logWarning("duplicate skill name", {
-      name: md.data.name,
-      existing: state.skills[md.data.name].location,
-      duplicate: match,
-    })
-  }
-
-  state.dirs.add(path.dirname(match))
-  state.skills[md.data.name] = {
-    name: md.data.name,
-    description: md.data.description,
-    location: match,
-    content: md.content,
-  }
+  parseCache.set(match, { mtimeMs, info })
+  if (info) yield* remember(state, match, info)
 })
 
 // Scan results are shared across instances of the same directory tree. The key
@@ -257,8 +278,9 @@ const loadSkills = Effect.fnUntraced(function* (
   state: State,
   discovered: DiscoveryState,
   events: EventV2Bridge.Service["Service"],
+  fsys: FSUtil.Interface,
 ) {
-  yield* Effect.forEach(discovered.matches, (match) => add(state, match, events), {
+  yield* Effect.forEach(discovered.matches, (match) => add(state, match, events, fsys), {
     concurrency: "unbounded",
     discard: true,
   })
@@ -280,7 +302,7 @@ export const layer = Layer.effect(
     const flags = yield* RuntimeFlags.Service
     const discovered = yield* InstanceState.make(
       Effect.fn("Skill.discovery")(function* (ctx) {
-        return yield* discoverSkills(
+        return yield* Warmup.get("skill.discovery", ctx, () => discoverSkills(
           config,
           discovery,
           fsys,
@@ -289,14 +311,18 @@ export const layer = Layer.effect(
           flags.disableClaudeCodeSkills,
           ctx.directory,
           ctx.worktree,
-        )
+        ))
       }),
     )
     const state = yield* InstanceState.make(
-      Effect.fn("Skill.state")(function* () {
-        const s: State = { skills: {}, dirs: new Set() }
-                yield* loadSkills(s, yield* InstanceState.get(discovered), events)
-        return s
+      Effect.fn("Skill.state")(function* (ctx) {
+        return yield* Warmup.get("skill.state", ctx, () =>
+          Effect.gen(function* () {
+            const s: State = { skills: {}, dirs: new Set() }
+            yield* loadSkills(s, yield* InstanceState.get(discovered), events, fsys)
+            return s
+          }),
+        )
       }),
     )
 

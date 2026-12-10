@@ -244,8 +244,7 @@ export const layer: Layer.Layer<
         set.add(found)
         const content = yield* read(found)
         if (content) {
-          const body = slim && content.length > SLIM_MAX_CHARS ? content.slice(0, SLIM_MAX_CHARS).trimEnd() : content
-          results.push({ filepath: found, content: `Instructions from: ${found}\n${body}` })
+          results.push({ filepath: found, content: `Instructions from: ${found}\n${content}` })
         }
 
         if (current === root) break

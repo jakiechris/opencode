@@ -53,11 +53,6 @@ export function webSearchEnabled(providerID: ProviderV2.ID, flags = { exa: false
   return providerID === ProviderV2.ID.opencode || flags.exa || flags.parallel
 }
 
-// MCP servers and plugins own their own description text, so slim can only cap it.
-function clampDescription(text: string, max: number) {
-  return text.length <= max ? text : text.slice(0, max).trimEnd() + "..."
-}
-
 type TaskDef = Tool.InferDef<typeof TaskTool>
 type ReadDef = Tool.InferDef<typeof ReadTool>
 
@@ -258,7 +253,7 @@ export const layer = Layer.effect(
       const description = list
         .map((item) => {
           const text = item.description ?? fallback
-          return `- ${item.name}: ${profile === "slim" ? clampDescription(text, 100) : text}`
+          return `- ${item.name}: ${text}`
         })
         .join("\n")
       return [
@@ -289,7 +284,7 @@ export const layer = Layer.effect(
         filtered,
         Effect.fnUntraced(function* (tool: Tool.Def) {
           const output = {
-            description: slim ? (tool.slim?.description ?? clampDescription(tool.description, 300)) : tool.description,
+            description: slim ? (tool.slim?.description ?? tool.description) : tool.description,
             parameters: tool.parameters,
             jsonSchema: tool.jsonSchema,
           }

@@ -54,11 +54,6 @@ export interface Interface {
   ) => Effect.Effect<string | undefined>
 }
 
-// slim keeps every list entry short enough that adding one more never costs a turn.
-function clamp(text: string, max: number) {
-  return text.length <= max ? text : text.slice(0, max).trimEnd() + "..."
-}
-
 export class Service extends Context.Service<Service, Interface>()("@opencode/SystemPrompt") {}
 
 export const layer = Layer.effect(
@@ -106,7 +101,7 @@ export const layer = Layer.effect(
                       .map(
                         (reference) =>
                           `- ${reference.name}: ${reference.path}` +
-                          (reference.description === undefined ? "" : ` - ${clamp(reference.description, 100)}`),
+                          (reference.description === undefined ? "" : ` - ${reference.description}`),
                       ),
                   ].join("\n"),
                 ]),
@@ -156,7 +151,7 @@ export const layer = Layer.effect(
             "Skills (complete list; load one with the skill tool by name, do not search for more):",
             ...described
               .toSorted((a, b) => a.name.localeCompare(b.name))
-              .map((item) => `- ${item.name}: ${clamp(item.description, 100)}`),
+              .map((item) => `- ${item.name}: ${item.description}`),
           ].join("\n")
         }
 
@@ -185,7 +180,7 @@ export const layer = Layer.effect(
             "<mcp_instructions>",
             ...instructions.flatMap((item) => [
               `<server name="${item.name}">`,
-              clamp(item.instructions, 600),
+              item.instructions,
               "</server>",
             ]),
             "</mcp_instructions>",

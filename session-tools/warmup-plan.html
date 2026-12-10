@@ -1,0 +1,493 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Warmup 缓存区方案</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --fg: #1c1e21;
+    --muted: #5c6570;
+    --line: #e3e7ec;
+    --code-bg: #f5f7fa;
+    --accent: #2563eb;
+    --accent-soft: #eef4ff;
+    --warn-bg: #fff8e6;
+    --warn-line: #f0d48a;
+    --ok-bg: #eefbf2;
+    --ok-line: #9fd8b4;
+    --bad-bg: #fdf0f0;
+    --bad-line: #e8b4b4;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #16181d;
+      --fg: #e6e8eb;
+      --muted: #98a2b0;
+      --line: #2b3038;
+      --code-bg: #1d2127;
+      --accent: #7aa2f7;
+      --accent-soft: #1e2733;
+      --warn-bg: #2a2417;
+      --warn-line: #5c4a1e;
+      --ok-bg: #16241b;
+      --ok-line: #2c5138;
+      --bad-bg: #2a1a1a;
+      --bad-line: #5c2c2c;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #16181d; --fg: #e6e8eb; --muted: #98a2b0; --line: #2b3038;
+    --code-bg: #1d2127; --accent: #7aa2f7; --accent-soft: #1e2733;
+    --warn-bg: #2a2417; --warn-line: #5c4a1e;
+    --ok-bg: #16241b; --ok-line: #2c5138;
+    --bad-bg: #2a1a1a; --bad-line: #5c2c2c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 0;
+    background: var(--bg); color: var(--fg);
+    font: 15px/1.7 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+          "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 48px 24px 96px; }
+  h1 { font-size: 30px; line-height: 1.3; margin: 0 0 8px; letter-spacing: -0.01em; }
+  h2 {
+    font-size: 20px; margin: 44px 0 14px; padding-top: 18px;
+    border-top: 1px solid var(--line); letter-spacing: -0.005em;
+  }
+  h3 { font-size: 16px; margin: 26px 0 10px; }
+  p { margin: 10px 0; }
+  .sub { color: var(--muted); font-size: 14px; margin-bottom: 28px; }
+  code {
+    background: var(--code-bg); padding: 1.5px 5px; border-radius: 4px;
+    font: 13px/1.5 ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+    word-break: break-word;
+  }
+  pre {
+    background: var(--code-bg); padding: 14px 16px; border-radius: 8px;
+    overflow-x: auto; border: 1px solid var(--line); margin: 14px 0;
+  }
+  pre code { background: none; padding: 0; font-size: 13px; line-height: 1.6; }
+  table {
+    width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14px;
+    display: block; overflow-x: auto;
+  }
+  th, td { border: 1px solid var(--line); padding: 8px 12px; text-align: left; vertical-align: top; }
+  th { background: var(--code-bg); font-weight: 600; white-space: nowrap; }
+  td code { white-space: nowrap; }
+  ul, ol { margin: 10px 0; padding-left: 24px; }
+  li { margin: 5px 0; }
+  .note {
+    border-left: 3px solid var(--accent); background: var(--accent-soft);
+    padding: 12px 16px; border-radius: 0 6px 6px 0; margin: 16px 0;
+  }
+  .warn { border-left: 3px solid var(--warn-line); background: var(--warn-bg); padding: 12px 16px; border-radius: 0 6px 6px 0; margin: 16px 0; }
+  .ok { border-left: 3px solid var(--ok-line); background: var(--ok-bg); padding: 12px 16px; border-radius: 0 6px 6px 0; margin: 16px 0; }
+  .bad { border-left: 3px solid var(--bad-line); background: var(--bad-bg); padding: 12px 16px; border-radius: 0 6px 6px 0; margin: 16px 0; }
+  .note p:first-child, .warn p:first-child, .ok p:first-child, .bad p:first-child { margin-top: 0; }
+  .note p:last-child, .warn p:last-child, .ok p:last-child, .bad p:last-child { margin-bottom: 0; }
+  .tag {
+    display: inline-block; font-size: 12px; padding: 1px 7px; border-radius: 10px;
+    background: var(--code-bg); border: 1px solid var(--line); color: var(--muted);
+    margin-left: 6px; vertical-align: middle;
+  }
+  .state-diagram { display: grid; gap: 10px; margin: 18px 0; }
+  .state {
+    border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px;
+    background: var(--code-bg);
+  }
+  .state .name { font-weight: 600; font-size: 14px; }
+  .state .cond { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .state .act { font-size: 14px; margin-top: 6px; }
+  .summary {
+    background: var(--accent-soft); border: 1px solid var(--accent);
+    border-radius: 10px; padding: 6px 22px 18px; margin: 30px 0 8px;
+  }
+  .summary h2.summary-title {
+    font-size: 16px; margin: 16px 0 12px; padding-top: 0; border-top: none;
+    letter-spacing: 0.02em; color: var(--accent);
+  }
+  .summary p { font-size: 14.5px; }
+  .summary ol { font-size: 14.5px; }
+  .kbd {
+    font: 12px ui-monospace, monospace; background: var(--code-bg);
+    border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>Warmup 缓存区方案</h1>
+<p class="sub">固定 <code>.opencode</code> 服务一票兄弟 session 目录的预热方案 · 最终对齐后的规格 · 尚未写代码</p>
+
+<div class="summary">
+<h2 class="summary-title">摘要</h2>
+
+<p><strong>目的。</strong> 一个 <code>opencode serve</code> 进程服务同一个沙箱下的许多应用级会话目录（<code>sess1</code>、<code>sess2</code>……），而它们都向上解析到同一个只读的 <code>.opencode</code>。这些目录的 skills、agents、commands、config 内容完全一样，但缓存是按 <code>ctx.directory</code> 字符串分键的，所以每开一个新会话都要把同样的东西重新解析一遍，首次约 <strong>94 ms</strong>。目标是让第一个会话付一次这个成本，后续兄弟会话直接复用。</p>
+
+<p><strong>方案。</strong> 在进程级加一个 warmup 缓存区（不挂 <code>InstanceState</code>，活过兄弟目录的 dispose），用上游已知的固定路径做 key：</p>
+
+<ol>
+<li>上游在会话到来前调 <code>GET /global/warmup?confpath=&lt;绝对路径&gt;/.opencode</code>，把该 <code>.opencode</code> 下的 skills / agents / commands / config 一次性解析好存进缓存区，同时置一个 <code>enabled</code> 标识表示「进入 warmup 模式」。</li>
+<li>之后任何 directory 初始化时，沿它向上找最近的 <code>.opencode</code>：等于缓存区的 root 且数据在 → <strong>直接共享引用</strong>；等于但数据被 dispose 清了 → <strong>自动从盘重建再引用</strong>；不等于或从未启用 → <strong>走老逻辑，一字不差</strong>。</li>
+<li>任何 dispose（单个或全量）都清空缓存数据但<strong>保留 <code>enabled</code> 和 root</strong>，所以下一个目录会自行重建，上游不需要重发 warmup。</li>
+<li>不做 mtime / 哈希 / 版本校验——<code>.opencode</code> 在整个进程生命周期内只读且不变，进程重启缓存自然清空。</li>
+</ol>
+
+<p><strong>不改的东西。</strong> 不写盘（不补 <code>$schema</code>）；不共享 ToolRegistry、插件 hooks、MCP 连接、Watcher、instructions、provider SDK；没调过 warmup 的部署行为与今天完全一致。</p>
+</div>
+
+<h2>1. 要解决的问题</h2>
+
+<p>部署形态：</p>
+<pre><code>/data/agentic/hub/domain4/sandbox4/.opencode        ← 固定，只读，进程在线期间不变
+/data/agentic/hub/domain4/sandbox4/sess1            ← 应用级会话目录
+/data/agentic/hub/domain4/sandbox4/sess2
+/data/agentic/hub/domain4/sandbox4/sess3 ...</code></pre>
+
+<p>一个 <code>opencode serve</code> 进程服务全部这些 directory。</p>
+
+<p>现状：所有服务缓存都是 <code>InstanceState</code> 的 <code>ScopedCache</code>，key 就是 <code>ctx.directory</code> 字符串（<code>packages/opencode/src/effect/instance-state.ts:35</code>）。因此预热 <code>.opencode</code> 对 <code>sess1</code> 毫无帮助——它们是不同的 key。</p>
+
+<p>每开一个新会话，都要重新付一遍：</p>
+
+<table>
+<thead><tr><th>项目</th><th>实测耗时（首次）</th><th>兄弟目录第二次起</th></tr></thead>
+<tbody>
+<tr><td><code>config.get()</code></td><td>48 ms</td><td>9~33 ms</td></tr>
+<tr><td><code>skill.dirs()</code>（glob 扫描）</td><td>20 ms</td><td>2 ms</td></tr>
+<tr><td><code>skill.all()</code>（解析）</td><td>20 ms</td><td>2~3 ms</td></tr>
+<tr><td><code>agent.list()</code></td><td>3 ms</td><td>1 ms</td></tr>
+<tr><td><code>command.list()</code></td><td>3 ms</td><td>1 ms</td></tr>
+<tr><td><strong>合计</strong></td><td><strong>约 94 ms</strong></td><td>约 15 ms</td></tr>
+</tbody>
+</table>
+
+<p>目标：把首次那约 94 ms 降下来。</p>
+
+<div class="note">
+<p>它不能省掉全部。插件加载、MCP spawn、ToolRegistry、Watcher 都绑实例，不可共享。</p>
+</div>
+
+<h2>2. 已证伪的前提（避免重复踩坑）</h2>
+
+<p>实测逐字节对比 sess1 / sess2 / sess1 的子目录，以下产物<strong>完全相同</strong>（差异只在数组顺序，排序后一致）：</p>
+
+<table>
+<thead><tr><th>产物</th><th>兄弟目录</th><th>嵌套子目录</th></tr></thead>
+<tbody>
+<tr><td><code>config.get()</code> 完整 JSON</td><td>相同</td><td>相同</td></tr>
+<tr><td><code>config.directories()</code></td><td>相同</td><td>相同</td></tr>
+<tr><td>skills（名字 / location）</td><td>相同</td><td>相同</td></tr>
+<tr><td><code>skill.dirs()</code> 白名单</td><td>相同</td><td>相同</td></tr>
+<tr><td>agents（含完整 permission，308KB）</td><td>相同</td><td>相同</td></tr>
+<tr><td>commands</td><td>相同</td><td>相同</td></tr>
+</tbody>
+</table>
+
+<p>给某个目录放自己的 <code>opencode.json</code> 时，结果立刻不同。</p>
+
+<div class="ok">
+<p><strong>结论：directory 本身不是内容的一部分；决定内容的是「向上找到的配置文件集合 + 目录树里的文件」。所以整块产物可以跨目录共享。</strong></p>
+</div>
+
+<h2>3. 数据结构与三态状态机</h2>
+
+<p>warmup 区是进程级模块级单例，<strong>不挂在 <code>InstanceState</code> 上</strong>（必须活过兄弟目录的 dispose）。</p>
+
+<pre><code>type Products = {
+  skills:   { skills: Record&lt;string, Skill.Info&gt;, dirs: Set&lt;string&gt; }
+  agents:   Agent.Info[]
+  commands: Command.Info[]
+  config:   { config: Config.Info, directories: string[] }
+}
+
+const state = {
+  enabled: false,                            // 标识：是否下发过 warmup，进入 warmup 模式
+  root:    undefined as string | undefined,  // 唯一的 confpath
+  data:    undefined as Products | undefined // 产物，可能被 dispose 清空
+}</code></pre>
+
+<p>只有 <strong>一个</strong> root —— 上游确认一个进程只有一个 <code>.opencode</code>。</p>
+
+<h3>三个字段各自的生命周期</h3>
+
+<table>
+<thead><tr><th>字段</th><th>warmup 请求</th><th>dispose</th><th>进程重启</th></tr></thead>
+<tbody>
+<tr><td><code>enabled</code></td><td>置 <code>true</code></td><td><strong>保持 <code>true</code></strong></td><td>回到 <code>false</code></td></tr>
+<tr><td><code>root</code></td><td>设为 confpath</td><td><strong>保留</strong></td><td>清空</td></tr>
+<tr><td><code>data</code></td><td>设为产物</td><td><strong>清空</strong></td><td>清空</td></tr>
+</tbody>
+</table>
+
+<div class="warn">
+<p><strong>关键点：<code>enabled</code> 是「模式开关」，不是「数据是否存在」。</strong> dispose 只清数据，不清模式。这样「下发过 warmup」这件事在整个进程生命周期内被记住，后续 directory 到来时知道该走 warmup 路径（并在必要时重建），而不是退回老逻辑。</p>
+</div>
+
+<h2>3.1 三态状态机（核心）</h2>
+
+<p>一个 directory 加载、<code>InstanceState</code> 初始化时，先解析 <code>found</code> = 沿 directory 向上找到的最近 <code>.opencode</code>，然后按下面判定：</p>
+
+<table>
+<thead><tr><th><code>enabled</code></th><th><code>data</code></th><th><code>found === root</code></th><th>状态</th><th>行为</th></tr></thead>
+<tbody>
+<tr><td><code>false</code></td><td>—</td><td>—</td><td><strong>未启用</strong></td><td>老逻辑，与现在一字不差</td></tr>
+<tr><td><code>true</code></td><td>有</td><td>是</td><td><strong>命中</strong></td><td>直接引用共享产物</td></tr>
+<tr><td><code>true</code></td><td>无</td><td>是</td><td><strong>待重建</strong></td><td>从磁盘重建 → 写入 <code>data</code> → 引用</td></tr>
+<tr><td><code>true</code></td><td>有 / 无</td><td>否</td><td><strong>不适用</strong></td><td>老逻辑，且不覆盖 warmup 区</td></tr>
+</tbody>
+</table>
+
+<div class="state-diagram">
+  <div class="state">
+    <div class="name">① 未启用 <span class="tag">enabled = false</span></div>
+    <div class="cond">从没调过 warmup 接口</div>
+    <div class="act">走老逻辑。零行为变化。</div>
+  </div>
+  <div class="state">
+    <div class="name">② 命中 <span class="tag">enabled = true · data 有 · found === root</span></div>
+    <div class="cond">下发过 warmup，且产物还在</div>
+    <div class="act">直接引用共享产物，省掉约 94 ms。</div>
+  </div>
+  <div class="state">
+    <div class="name">③ 待重建 <span class="tag">enabled = true · data 无 · found === root</span></div>
+    <div class="cond">下发过 warmup，但产物被 dispose 清掉了</div>
+    <div class="act">先从磁盘重建该 root 的产物，写入 <code>data</code>，再引用。不需要上层再调一次 warmup。</div>
+  </div>
+  <div class="state">
+    <div class="name">④ 不适用 <span class="tag">enabled = true · found !== root</span></div>
+    <div class="cond">这个 directory 向上找到的是另一个 .opencode</div>
+    <div class="act">走老逻辑，且不读也不写 warmup 区。</div>
+  </div>
+</div>
+
+<div class="note">
+<p><strong>「待重建」这一态是 dispose 之后的主要路径：</strong> dispose 清了 <code>data</code>，但 <code>enabled</code> 还在，所以下一个 directory 会自动重建，不需要上层再调一次 warmup。</p>
+</div>
+
+<div class="warn">
+<p><strong>没有 <code>enabled</code> 这个标识会怎样：</strong> dispose 之后 <code>data</code> 为空，directory 无法区分「从没启用过 warmup」和「启用过但被 dispose 清了」。前者应该走老逻辑（零行为变化），后者应该重建。标识就是用来区分这两者的。</p>
+</div>
+
+<h2>4. 入口</h2>
+
+<pre><code>GET /global/warmup?confpath=/abs/path/to/.opencode</code></pre>
+
+<ul>
+<li>挂在 <code>GlobalApi</code>（<code>groups/global.ts</code>），与 <code>/global/health</code> 同级。</li>
+<li><strong>不创建实例</strong>、不碰 <code>InstanceStore</code>、不 spawn MCP、不加载插件 hooks。</li>
+<li>参数校验：<strong>绝对路径、存在、是目录、<code>basename === ".opencode"</code></strong>，否则 400。</li>
+<li><strong>同步执行完再返回。</strong></li>
+<li><strong>同一 confpath 单飞</strong>：并发调用后来者 join 前一个。</li>
+</ul>
+
+<p>返回：</p>
+
+<pre><code>{
+  "root": "/abs/path/.opencode",
+  "counts": { "skills": 101, "agents": 27, "commands": 123 },
+  "duration": 87,
+  "errors": [ { "path": "...", "message": "..." } ]
+}</code></pre>
+
+<p>调用成功后：<code>enabled = true</code>，<code>root = confpath</code>，<code>data = 产物</code>。</p>
+
+<h2>5. 产物内容与来源</h2>
+
+<table>
+<thead><tr><th>块</th><th>内容</th><th>依赖</th></tr></thead>
+<tbody>
+<tr><td>skills</td><td><code>Skill.State</code> 的 skills map + dirs</td><td>文件解析（含 <code>~/.claude</code>、<code>~/.agents</code>、<code>config.skills.paths/urls</code>）</td></tr>
+<tr><td>agents</td><td><code>Agent.Info[]</code> 完整 list（含 permission）</td><td><code>skill.dirs()</code> + config</td></tr>
+<tr><td>commands</td><td><code>Command.Info[]</code>（含从 skill 派生的）</td><td><code>config.get()</code> + <code>skill.all()</code></td></tr>
+<tr><td>config</td><td>合并后的 config + <code>directories</code></td><td><strong>只合并纯文件来源</strong></td></tr>
+</tbody>
+</table>
+
+<h3>config 的「纯文件来源」界定</h3>
+
+<p><strong>纳入：</strong></p>
+<ul>
+<li>全局 config 目录下的 <code>config.json</code> / <code>opencode.json</code> / <code>opencode.jsonc</code></li>
+<li>从 directory 向上找到的 <code>opencode.json[c]</code>（<code>ConfigPaths.files</code>）</li>
+<li>每个 <code>.opencode</code> 下的 <code>opencode.json[c]</code></li>
+<li>各目录里的 <code>command/**/*.md</code>、<code>agent(s)/**/*.md</code>、<code>mode(s)/*.md</code>、<code>plugin(s)/*</code></li>
+</ul>
+
+<p><strong>排除</strong>（环境敏感，会让产物不适用）：</p>
+<ul>
+<li>active account / console config</li>
+<li><code>OPENCODE_CONFIG_CONTENT</code> 环境变量</li>
+<li>auth 里的 wellknown 远程配置</li>
+<li><code>OPENCODE_PERMISSION</code> 等环境变量注入</li>
+<li>managed preferences（MDM）</li>
+</ul>
+
+<h3>写盘禁止</h3>
+
+<div class="bad">
+<p>warmup 期间<strong>不补写 <code>$schema</code></strong>。<code>loadConfig</code> 现有逻辑会在缺 <code>$schema</code> 时写回源文件，warmup 需要绕开这条路径（加只读开关）。在只读目录上这个写回本来就会失败，但失败会破坏「进程内文件不变」这个前提的正确性保证。</p>
+</div>
+
+<h2>6. 命中判定的实现细节</h2>
+
+<p>入口是 <code>InstanceState.make</code> 的 init 函数。每个服务（Skill / Agent / Command / Config）都按第 3.1 节的状态机走，但<strong>只由第一个到达的服务真正触发重建</strong>，其余通过单飞 join。</p>
+
+<ol>
+<li>向上解析 <code>found</code>：
+<pre><code>FSUtil.up({ targets: [".opencode"], start: ctx.directory, stop: ctx.worktree })</code></pre>
+取最近的一个（<code>up</code> 返回的顺序是自底向上）。</li>
+<li>查 <code>enabled</code> / <code>data</code> / <code>found === root</code>，按 3.1 表判定。</li>
+<li>「额外输入」检查：若当前环境存在 account / <code>OPENCODE_CONFIG_CONTENT</code> / wellknown 等，<strong>回退完整现算，不回写 warmup 区</strong>。</li>
+<li>重建时按 <code>root</code>（即 confpath）为起点，不是以 <code>ctx.directory</code> 为起点——因为产物必须对所有兄弟目录通用。</li>
+</ol>
+
+<h3>引用方式</h3>
+
+<p><strong>共享引用，不深拷贝。</strong> 所有兄弟目录指向同一份对象。</p>
+
+<p>已核对：<code>Skill.State</code>、<code>Command.State</code>、<code>Agent.Info[]</code> 构建后不再被原地修改，共享安全。<code>ToolRegistry</code> 例外（见第 8 节）。</p>
+
+<h3>重建单飞</h3>
+
+<p>多个兄弟 directory 同时到达、都发现 <code>data</code> 为空时，只有一个真正重建，其余 join。</p>
+
+<h2>7. dispose 语义</h2>
+
+<table>
+<thead><tr><th>触发</th><th>动作</th></tr></thead>
+<tbody>
+<tr><td><code>dispose(ctx)</code> / <code>disposeDirectory(dir)</code></td><td><strong><code>data = undefined</code></strong>（清空全部产物）</td></tr>
+<tr><td><code>disposeAll()</code></td><td><strong><code>data = undefined</code></strong></td></tr>
+<tr><td>以上两者</td><td><code>enabled</code> 和 <code>root</code> <strong>保留不变</strong></td></tr>
+</tbody>
+</table>
+
+<div class="ok">
+<p><strong>dispose 只清数据、不动标识。</strong> 之后第一个 <code>found === root</code> 的 directory 自动重建，不需要上层再调 warmup。</p>
+</div>
+
+<p>挂载位置：<code>packages/opencode/src/project/instance-store.ts</code> 的 <code>disposeContext</code>，紧跟 <code>runDisposers(ctx.directory)</code> 之后。同步 <code>Map.delete</code> 级别，不增加 dispose 响应延迟，不做后台重建。</p>
+
+<h2>8. 不纳入 warmup 的东西</h2>
+
+<table>
+<thead><tr><th>项</th><th>原因</th></tr></thead>
+<tbody>
+<tr><td>ToolRegistry</td><td><code>fromPlugin</code> 闭包捕获 <code>ctx.directory</code> / <code>ctx.worktree</code>（<code>tool/registry.ts</code>），不可共享。实测 3~9 ms，本来不是瓶颈</td></tr>
+<tr><td>Plugin hooks</td><td>闭包绑死 <code>ctx.directory</code>、SDK client、<code>events.listen</code> 的 directory 过滤</td></tr>
+<tr><td>MCP 连接</td><td>每实例必须自己 spawn 子进程，连接不可共享</td></tr>
+<tr><td>Watcher / Pty</td><td>绑实例</td></tr>
+<tr><td>instructions / AGENTS.md</td><td><code>globUp</code> 起点 per-directory</td></tr>
+<tr><td>provider SDK</td><td>绑实例的 connection</td></tr>
+</tbody>
+</table>
+
+<h2>9. 失效机制</h2>
+
+<p><strong>不做 mtime、不做哈希、不做版本校验。</strong></p>
+
+<p>理由：<code>.opencode</code> 在 <code>opencode serve</code> 进程在线期间只读且不变；warmup 区是进程内内存，进程重启即清。唯一失效入口是 dispose（清数据、保留标识）。</p>
+
+<h2>10. 待定的三个实现细节</h2>
+
+<table>
+<thead><tr><th>项</th><th>推荐</th></tr></thead>
+<tbody>
+<tr><td>A. 「额外输入」怎么查</td><td>命中前查一次 <code>hasExtraInputs()</code>；有则回退现算</td></tr>
+<tr><td>B. 单个 SKILL.md 解析失败</td><td>跳过坏文件，产物照常生成，返回带 <code>errors</code>（与 <code>Skill.add</code> 现有行为一致）</td></tr>
+<tr><td>C. 共享产物是否 <code>Object.freeze</code></td><td>不加，只在模块注释里声明「共享产物，调用方不得修改」</td></tr>
+</tbody>
+</table>
+
+<h2>10.1 不变性的含义（澄清）</h2>
+
+<p><code>.opencode</code> 的「不变」是<strong>进程在线期间只读</strong>，而不是「镜像构建后永远不变」。</p>
+
+<p>不变性的边界是<strong>进程生命周期</strong>：</p>
+
+<ul>
+<li><strong>进程内：</strong> 文件内容不会变，所以不需要 mtime / 哈希 / 版本校验。</li>
+<li><strong>进程外：</strong> 进程重启后 warmup 区本来就是空的，会重新从磁盘读，自然一致。</li>
+<li><strong>因此不存在</strong>「warmup 区持有陈旧数据而进程还活着」这个状态——这正是可以不做失效检测的依据。</li>
+</ul>
+
+<div class="warn">
+<p><strong>唯一需要保证的是「只读」。</strong> warmup 期间绝对不写盘（不补 <code>$schema</code>），否则会试图往只读目录写，或者在可写目录里破坏「进程内不变」这个前提，让已 warm 好的产物与磁盘不一致。</p>
+</div>
+
+<h2>11. 关键耗时数据（备查）</h2>
+
+<h3>扫描 / 解析 / 哈希</h3>
+
+<table>
+<thead><tr><th>场景</th><th>mtime+size</th><th>sha256（异步）</th><th>全量重建</th></tr></thead>
+<tbody>
+<tr><td>500 × 2.6KB</td><td>2.9 ms</td><td>5.1 ms</td><td>~10 ms</td></tr>
+<tr><td>500 × 26KB</td><td>4.1 ms</td><td>14.1 ms</td><td>~30 ms</td></tr>
+<tr><td>2000 × 2.6KB</td><td>11.9 ms</td><td>21.2 ms</td><td>~35 ms</td></tr>
+<tr><td>2000 × 26KB</td><td>13.3 ms</td><td>55.2 ms</td><td>~110 ms</td></tr>
+</tbody>
+</table>
+
+<h3>目录 mtime 的行为（说明为什么单看目录 mtime 不够）</h3>
+
+<table>
+<thead><tr><th>变化</th><th>父目录 mtime</th><th>自身 mtime</th></tr></thead>
+<tbody>
+<tr><td>改文件内容</td><td>不变</td><td>变</td></tr>
+<tr><td>新增子目录</td><td>变</td><td>—</td></tr>
+<tr><td>深度 &gt;1 层的内容改动</td><td>不变</td><td>变</td></tr>
+</tbody>
+</table>
+
+<h3>真实 server bootstrap 日志（sess11）</h3>
+
+<pre><code>creating instance          43.400
+bootstrapping              43.414   ← config + plugin 同步 await，约 40ms
+tools preloaded    +9ms  → 43.480
+mcp preloaded      +0ms  → 43.633
+agents preloaded  +169ms → 43.649
+commands          +22ms  → 43.655
+skills            +187ms → 43.657   ← 七个 preload 并发抢同一事件循环
+instructions       +28ms  → 43.662
+provider          +184ms → 43.665</code></pre>
+
+<p><code>creating → 全部 preload 完成</code> 约 <strong>265 ms</strong>，<code>/path</code> 只要 41 ms（只等 config + plugin）。那 220 ms 的差额主要是七个 <code>forkDetach</code> 并发互抢，不是文件读取——这一条与 warmup 无关，是另一个可独立优化点。</p>
+
+<h2>12. 涉及改动的文件（预估）</h2>
+
+<table>
+<thead><tr><th>文件</th><th>改动</th></tr></thead>
+<tbody>
+<tr><td><code>packages/opencode/src/project/warmup.ts</code></td><td><strong>新增</strong>：warmup 区状态机、产物构建、单飞、清理</td></tr>
+<tr><td><code>packages/opencode/src/config/config.ts</code></td><td><code>loadConfig</code> 加只读开关（不写 <code>$schema</code>）；暴露纯文件来源的合并入口</td></tr>
+<tr><td><code>packages/opencode/src/server/routes/instance/httpapi/groups/global.ts</code></td><td>新增 <code>GET /global/warmup</code> 路由定义</td></tr>
+<tr><td><code>packages/opencode/src/server/routes/instance/httpapi/handlers/global.ts</code></td><td>新增 handler</td></tr>
+<tr><td><code>packages/opencode/src/project/instance-store.ts</code></td><td><code>disposeContext</code> 里加 <code>warmup.clear()</code></td></tr>
+<tr><td><code>packages/opencode/src/skill/index.ts</code></td><td><code>InstanceState.make</code> 的 init 先查 warmup 区</td></tr>
+<tr><td><code>packages/opencode/src/agent/agent.ts</code></td><td>同上</td></tr>
+<tr><td><code>packages/opencode/src/command/index.ts</code></td><td>同上</td></tr>
+</tbody>
+</table>
+
+<h2>13. 行为保证</h2>
+
+<table>
+<thead><tr><th>场景</th><th>保证</th></tr></thead>
+<tbody>
+<tr><td>没调过 warmup</td><td><code>enabled = false</code>，所有路径与现在完全一致，零行为变化</td></tr>
+<tr><td>调过 warmup 且命中</td><td>只影响性能，不影响产物内容（已实测跨目录产物一致）</td></tr>
+<tr><td>调错 confpath</td><td>只影响该 root 的覆盖范围，其它目录走老逻辑</td></tr>
+<tr><td>dispose 之后</td><td>清数据、保留标识；下一个目录自动重建</td></tr>
+<tr><td>warmup 期间的文件写盘</td><td>禁止（不补 <code>$schema</code>）</td></tr>
+</tbody>
+</table>
+
+</div>
+</body>
+</html>

@@ -7,6 +7,7 @@ import "@/server/event"
 import { Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/unstable/httpapi"
 import { described } from "./metadata"
+import { InvalidRequestError } from "../errors"
 
 const GlobalHealth = Schema.Struct({
   healthy: Schema.Literal(true),
@@ -62,12 +63,32 @@ const GlobalUpgradeResult = Schema.Union([
   }),
 ])
 
+export const GlobalWarmupQuery = Schema.Struct({
+  confpath: Schema.String,
+})
+
+const GlobalWarmupResult = Schema.Struct({
+  root: Schema.String,
+  counts: Schema.Struct({
+    skills: Schema.Finite,
+    configDirectories: Schema.Finite,
+  }),
+  duration: Schema.Finite,
+  errors: Schema.Array(
+    Schema.Struct({
+      path: Schema.String,
+      message: Schema.String,
+    }),
+  ),
+})
+
 export const GlobalPaths = {
   health: "/global/health",
   event: "/global/event",
   config: "/global/config",
   dispose: "/global/dispose",
   upgrade: "/global/upgrade",
+  warmup: "/global/warmup",
 } as const
 
 export const GlobalApi = HttpApi.make("global").add(
@@ -118,6 +139,18 @@ export const GlobalApi = HttpApi.make("global").add(
           identifier: "global.dispose",
           summary: "Dispose instance",
           description: "Clean up and dispose all OpenCode instances, releasing all resources.",
+        }),
+      ),
+      HttpApiEndpoint.get("warmup", GlobalPaths.warmup, {
+        query: GlobalWarmupQuery,
+        success: described(GlobalWarmupResult, "Warmup result"),
+        error: InvalidRequestError,
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "global.warmup",
+          summary: "Warm a shared .opencode directory",
+          description:
+            "Build the config and skill products for one fixed `.opencode` once, so sibling session directories under it reuse them.",
         }),
       ),
       HttpApiEndpoint.post("upgrade", GlobalPaths.upgrade, {

@@ -185,6 +185,18 @@ export const layer = Layer.effect(
         return
       }
 
+      // Never create a fresh node_modules inside a config directory. Managed deployments mount
+      // their config directories as read-only mirrors, and a node_modules created next to a
+      // plugin shadows the packages that ship with opencode. Only pre-existing trees are updated.
+      const configDir = path.basename(dir) === ".opencode" || dir === process.env["OPENCODE_CONFIG_DIR"]
+      if (configDir && !(yield* afs.existsSafe(path.join(dir, "node_modules")))) {
+        yield* Effect.logWarning("skipping dependency install; config directory would need a new node_modules", {
+          dir,
+          add,
+        })
+        return
+      }
+
       if (
         yield* Effect.gen(function* () {
           const nodeModulesExists = yield* afs.existsSafe(path.join(dir, "node_modules"))

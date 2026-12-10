@@ -30,6 +30,14 @@ const skills: Skill.Info[] = [
     content: "# middle-skill",
   },
   {
+    name: "long-skill",
+    // Skill descriptions are listed in full even when long, because selection
+    // depends on all of it.
+    description: "Trigger condition. ".repeat(15) + "Trailing clause without a period",
+    location: "/tmp/long-skill/SKILL.md",
+    content: "# long-skill",
+  },
+  {
     name: "manual-skill",
     location: "/tmp/manual-skill/SKILL.md",
     content: "# manual-skill",
@@ -134,6 +142,7 @@ describe("session.system", () => {
         [
           "Skills (complete list; load one with the skill tool by name, do not search for more):",
           "- alpha-skill: Alpha skill.",
+          "- long-skill: " + "Trigger condition. ".repeat(15) + "Trailing clause without a period",
           "- middle-skill: Middle skill.",
           "- zeta-skill: Zeta skill.",
         ].join("\n"),
