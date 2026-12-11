@@ -16,6 +16,20 @@ import fs from "fs/promises"
 const node = CrossSpawnSpawner.defaultLayer
 
 const it = testEffect(Layer.mergeAll(Skill.defaultLayer, node, testInstanceStoreLayer))
+const itWithClaudeCodeSkills = testEffect(
+  Layer.mergeAll(
+    Skill.layer.pipe(
+      Layer.provide(Discovery.defaultLayer),
+      Layer.provide(Config.defaultLayer),
+      Layer.provide(EventV2Bridge.defaultLayer),
+      Layer.provide(FSUtil.defaultLayer),
+      Layer.provide(Global.layer),
+      Layer.provide(RuntimeFlags.layer({ disableClaudeCodeSkills: false })),
+    ),
+    node,
+    testInstanceStoreLayer,
+  ),
+)
 const itWithoutClaudeCodeSkills = testEffect(
   Layer.mergeAll(
     Skill.layer.pipe(
@@ -262,7 +276,7 @@ Instructions here.
     ),
   )
 
-  it.live("discovers skills from .claude/skills/ directory", () =>
+  itWithClaudeCodeSkills.live("discovers skills from .claude/skills/ directory", () =>
     provideTmpdirInstance(
       (dir) =>
         Effect.gen(function* () {
@@ -290,7 +304,7 @@ description: A skill in the .claude/skills directory.
     ),
   )
 
-  it.live("discovers global skills from ~/.claude/skills/ directory", () =>
+  itWithClaudeCodeSkills.live("discovers global skills from ~/.claude/skills/ directory", () =>
     Effect.gen(function* () {
       const tmp = yield* Effect.acquireRelease(
         Effect.promise(() => tmpdir({ git: true })),
@@ -424,7 +438,7 @@ This skill is loaded from the global home directory.
     }),
   )
 
-  it.live("discovers skills from both .claude/skills/ and .agents/skills/", () =>
+  itWithClaudeCodeSkills.live("discovers skills from both .claude/skills/ and .agents/skills/", () =>
     provideTmpdirInstance(
       (dir) =>
         Effect.gen(function* () {
@@ -547,7 +561,7 @@ description: A skill in the .opencode/skill directory.
     ),
   )
 
-  it.live("properly resolves directories that skills live in", () =>
+  itWithClaudeCodeSkills.live("properly resolves directories that skills live in", () =>
     provideTmpdirInstance(
       (dir) =>
         Effect.gen(function* () {

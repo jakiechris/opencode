@@ -9,8 +9,6 @@ import PROMPT_BEAST from "./prompt/beast.txt"
 import PROMPT_GEMINI from "./prompt/gemini.txt"
 import PROMPT_GPT from "./prompt/gpt.txt"
 import PROMPT_KIMI from "./prompt/kimi.txt"
-import PROMPT_SLIM from "./prompt/slim.txt"
-import PROMPT_SLIM_CN from "./prompt/slim-cn.txt"
 
 import PROMPT_CODEX from "./prompt/codex.txt"
 import PROMPT_TRINITY from "./prompt/trinity.txt"
@@ -28,10 +26,10 @@ import { PermissionV1 } from "@opencode-ai/core/v1/permission"
 import { SessionV1 } from "@opencode-ai/core/v1/session"
 
 export function provider(model: Provider.Model, profile?: SessionV1.PromptProfile) {
-  // slim uses one model-agnostic prompt instead of branching into the per-family files;
-  // slim-cn is the same prompt assembled in Simplified Chinese.
-  if (profile === "slim") return [PROMPT_SLIM]
-  if (profile === "slim-cn") return [PROMPT_SLIM_CN]
+  // slim and slim-cn inject no base prompt of their own: the agent's prompt (when set)
+  // is the whole persona, and the remaining slim segments (env, rules, skills, MCP) are
+  // assembled from the actual session state.
+  if (profile === "slim" || profile === "slim-cn") return []
   if (model.api.id.includes("gpt-4") || model.api.id.includes("o1") || model.api.id.includes("o3"))
     return [PROMPT_BEAST]
   if (model.api.id.includes("gpt")) {
@@ -168,7 +166,10 @@ export const layer = Layer.effect(
               : "Skills (complete list; load one with the skill tool by name, do not search for more):",
             ...described
               .toSorted((a, b) => a.name.localeCompare(b.name))
-              .map((item) => `- ${item.name}: ${item.description}`),
+              // The location lets the model read SKILL.md, scripts, and references
+              // directly; without it a slim session can trigger a skill but cannot
+              // find anything the skill ships alongside it.
+              .map((item) => `- ${item.name}: ${item.description} (${item.location})`),
           ].join("\n")
         }
 

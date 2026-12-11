@@ -11,7 +11,7 @@ import {
 import { ConfigPlugin } from "@/config/plugin"
 import { ConfigPluginV1 } from "@opencode-ai/core/v1/config/plugin"
 import { InstallationVersion } from "@opencode-ai/core/installation/version"
-import { readFileSync, writeFileSync, unlinkSync, mkdirSync } from "node:fs"
+import { readFileSync, statSync, writeFileSync, unlinkSync, mkdirSync } from "node:fs"
 import { join, dirname, basename, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { tmpdir } from "node:os"
@@ -19,6 +19,13 @@ import { createRequire } from "node:module"
 
 // Cache for @opencode-ai/plugin package resolution info
 let pluginPackageInfo: { exportsMap: Record<string, string>; pkgRoot: string } | null | undefined = undefined
+
+// A file plugin is read, transpiled, and evaluated again for every directory
+// instance, but the file itself is identical. Cache the evaluated module by path +
+// mtime + size so each directory only calls the exported factory with its own
+// input; module-level state is shared exactly as it already is for plugins loaded
+// through `import()`, which the runtime caches per URL.
+const fileModuleCache = new Map<string, { mtimeMs: number; size: number; mod: Record<string, unknown> }>()
 
 function getPluginPackageInfo() {
   if (pluginPackageInfo !== undefined) return pluginPackageInfo
@@ -286,6 +293,11 @@ export namespace PluginLoader {
       // loaded from a temp directory (the plugins directory may be read-only).
       if (row.entry.startsWith("file://")) {
         const filePath = fileURLToPath(row.entry)
+        const file = statSync(filePath)
+        const cached = fileModuleCache.get(filePath)
+        if (cached && cached.mtimeMs === file.mtimeMs && cached.size === file.size) {
+          return { ok: true, value: { ...row, mod: cached.mod } }
+        }
         const content = readFileSync(filePath, "utf-8")
         if (content.includes("@opencode-ai/plugin")) {
           const info = getPluginPackageInfo()
@@ -306,6 +318,7 @@ export namespace PluginLoader {
                 const fn = new Function("require", "module", "exports", "__dirname", "__filename", cjsCode)
                 fn(req, m, m.exports, fileDir, filePath)
                 mod = m.exports
+                fileModuleCache.set(filePath, { mtimeMs: file.mtimeMs, size: file.size, mod })
               } else {
                 // Fallback for non-Bun environments: write temp file and import
                 const tmpDirPath = join(tmpdir(), "opencode-plugins")
@@ -421,5 +434,12 @@ export namespace PluginLoader {
     const ready: R[] = []
     for (const item of out) if (item.value !== undefined) ready.push(item.value)
     return ready
+  }
+
+  // Warm plugin resolution and module evaluation without creating hooks, so the
+  // first directory instance under a warmed `.opencode` does not pay for them.
+  export async function preload(input: { items: ConfigPlugin.Origin[]; kind: PluginKind }): Promise<void> {
+    if (input.items.length === 0) return
+    await loadExternal({ items: input.items, kind: input.kind, finish: async (load) => load })
   }
 }

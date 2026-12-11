@@ -14,9 +14,6 @@ import { Global } from "@opencode-ai/core/global"
 import type { MessageV2 } from "./message-v2"
 import type { MessageID } from "./schema"
 
-// Cap for a slim-profile instruction body attached to a read result.
-const SLIM_MAX_CHARS = 2400
-
 function extract(messages: SessionV1.WithParts[]) {
   const paths = new Set<string>()
   for (const msg of messages) {
@@ -160,31 +157,30 @@ export const layer: Layer.Layer<
     const system = Effect.fn("Instruction.system")(function* (profile?: SessionV1.PromptProfile) {
       const config = yield* cfg.get()
       const paths = yield* systemPaths()
-      if (profile === "slim" || profile === "slim-cn") {
-        // A bare path makes the model shell out to read it on the very first turn, which
-        // costs an extra provider round trip and interrupts the user for bash permission.
-        // Inlining a small rules file is cheaper than that hunt; oversized ones stay paths
-        // and Instruction.resolve still attaches them when a file under that directory is read.
-        const globals = new Set(globalFiles.map((item) => path.resolve(item)))
-        const project = [...paths].filter((item) => !globals.has(item))
-        if (project.length === 0) return []
-        const bodies = yield* Effect.forEach(project, read, { concurrency: 8 })
-        const oversized = project.filter((_, index) => (bodies[index]?.length ?? 0) > SLIM_MAX_CHARS)
-        const zh = profile === "slim-cn"
-        return [
-          ...project.flatMap((item, index) =>
-            bodies[index] && bodies[index]!.length <= SLIM_MAX_CHARS
-              ? [zh ? `项目规则（来自：${item}）\n${bodies[index]}` : `Project rules from: ${item}\n${bodies[index]}`]
-              : [],
-          ),
-          ...(oversized.length === 0
-            ? []
-            : [zh ? `项目规则，编辑前请先阅读：${oversized.join(" ")}` : `Project rules, read before editing: ${oversized.join(" ")}`]),
-        ]
-      }
       const urls = (config.instructions ?? []).filter(
         (item) => item.startsWith("https://") || item.startsWith("http://"),
       )
+
+      if (profile === "slim" || profile === "slim-cn") {
+        // Rules are functionality, not scaffolding: slim inlines every instruction file
+        // (global and project) in full. Pointing at a path made the model read it on the
+        // first turn, and dropping the global file or remote URLs lost rules the full
+        // profile keeps.
+        const list = Array.from(paths)
+        const bodies = yield* Effect.forEach(list, read, { concurrency: 8 })
+        const remote = yield* Effect.forEach(urls, fetch, { concurrency: 4 })
+        const zh = profile === "slim-cn"
+        return [
+          ...list.flatMap((item, index) =>
+            bodies[index]
+              ? [zh ? `规则（来自：${item}）\n${bodies[index]}` : `Rules from: ${item}\n${bodies[index]}`]
+              : [],
+          ),
+          ...urls.flatMap((item, index) =>
+            remote[index] ? [zh ? `规则（来自：${item}）\n${remote[index]}` : `Rules from: ${item}\n${remote[index]}`] : [],
+          ),
+        ]
+      }
 
       const files = yield* Effect.forEach(Array.from(paths), read, { concurrency: 8 })
       const remote = yield* Effect.forEach(urls, fetch, { concurrency: 4 })
@@ -217,17 +213,12 @@ export const layer: Layer.Layer<
 
       const target = path.resolve(filepath)
       let current = path.dirname(target)
-      // slim keeps instruction bodies out of the system prompt, so the ones the
-      // system prompt only points at have to arrive here instead: the walk
-      // reaches the root and no longer skips those files, capped so a long
-      // AGENTS.md cannot blow up a single read. `already` makes it once per
-      // session, since it reads the paths off the transcript.
-      const slim = profile === "slim" || profile === "slim-cn"
-
-      // Walk upward from the file being read and attach nearby instruction files once per message.
-      while (current.startsWith(root) && (slim || current !== root)) {
+      // Walk upward from the file being read and attach nearby instruction files once per
+      // message. Files already in the system prompt are skipped for every profile now that
+      // slim inlines them too.
+      while (current.startsWith(root) && current !== root) {
         const found = yield* find(current)
-        if (!found || found === target || (!slim && sys.has(found)) || already.has(found)) {
+        if (!found || found === target || sys.has(found) || already.has(found)) {
           if (current === root) break
           current = path.dirname(current)
           continue

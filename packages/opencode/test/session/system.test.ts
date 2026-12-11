@@ -141,10 +141,10 @@ describe("session.system", () => {
       expect(output).toBe(
         [
           "Skills (complete list; load one with the skill tool by name, do not search for more):",
-          "- alpha-skill: Alpha skill.",
-          "- long-skill: " + "Trigger condition. ".repeat(15) + "Trailing clause without a period",
-          "- middle-skill: Middle skill.",
-          "- zeta-skill: Zeta skill.",
+          "- alpha-skill: Alpha skill. (/tmp/alpha-skill/SKILL.md)",
+          "- long-skill: " + "Trigger condition. ".repeat(15) + "Trailing clause without a period (/tmp/long-skill/SKILL.md)",
+          "- middle-skill: Middle skill. (/tmp/middle-skill/SKILL.md)",
+          "- zeta-skill: Zeta skill. (/tmp/zeta-skill/SKILL.md)",
         ].join("\n"),
       )
       expect(output).not.toContain("manual-skill")
@@ -160,10 +160,10 @@ describe("session.system", () => {
       expect(output).toBe(
         [
           "技能（完整列表；需要时用 skill 工具按名称加载，不要再搜索）：",
-          "- alpha-skill: Alpha skill.",
-          "- long-skill: " + "Trigger condition. ".repeat(15) + "Trailing clause without a period",
-          "- middle-skill: Middle skill.",
-          "- zeta-skill: Zeta skill.",
+          "- alpha-skill: Alpha skill. (/tmp/alpha-skill/SKILL.md)",
+          "- long-skill: " + "Trigger condition. ".repeat(15) + "Trailing clause without a period (/tmp/long-skill/SKILL.md)",
+          "- middle-skill: Middle skill. (/tmp/middle-skill/SKILL.md)",
+          "- zeta-skill: Zeta skill. (/tmp/zeta-skill/SKILL.md)",
         ].join("\n"),
       )
     }),

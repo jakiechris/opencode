@@ -44,7 +44,7 @@ describe("RuntimeFlags", () => {
       expect(flags.disableEmbeddedWebUi).toBe(true)
       expect(flags.disableExternalSkills).toBe(true)
       expect(flags.disableLspDownload).toBe(true)
-      expect(flags.disableClaudeCodePrompt).toBe(false)
+      expect(flags.disableClaudeCodePrompt).toBe(true)
       expect(flags.enableExa).toBe(true)
       expect(flags.enableParallel).toBe(true)
       expect(flags.enableExperimentalModels).toBe(true)
@@ -110,8 +110,8 @@ describe("RuntimeFlags", () => {
       expect(flags.disableEmbeddedWebUi).toBe(false)
       expect(flags.disableExternalSkills).toBe(false)
       expect(flags.disableLspDownload).toBe(false)
-      expect(flags.disableClaudeCodePrompt).toBe(false)
-      expect(flags.disableClaudeCodeSkills).toBe(false)
+      expect(flags.disableClaudeCodePrompt).toBe(true)
+      expect(flags.disableClaudeCodeSkills).toBe(true)
       expect(flags.enableExa).toBe(false)
       expect(flags.experimentalIconDiscovery).toBe(false)
       expect(flags.experimentalOxfmt).toBe(false)
@@ -162,11 +162,44 @@ describe("RuntimeFlags", () => {
     }),
   )
 
-  it.effect("disableClaudeCodePrompt defaults to false", () =>
+  it.effect("disableClaudeCodePrompt defaults to true", () =>
     Effect.gen(function* () {
       const flags = yield* readFlags.pipe(Effect.provide(fromConfig({})))
 
+      expect(flags.disableClaudeCodePrompt).toBe(true)
+    }),
+  )
+
+  it.effect("OPENCODE_ENABLE_CLAUDE_CODE_PROMPT opts back in", () =>
+    Effect.gen(function* () {
+      const flags = yield* readFlags.pipe(
+        Effect.provide(fromConfig({ OPENCODE_ENABLE_CLAUDE_CODE_PROMPT: "true" })),
+      )
+
       expect(flags.disableClaudeCodePrompt).toBe(false)
+    }),
+  )
+
+  it.effect("OPENCODE_ENABLE_CLAUDE_CODE opts back in broadly", () =>
+    Effect.gen(function* () {
+      const flags = yield* readFlags.pipe(Effect.provide(fromConfig({ OPENCODE_ENABLE_CLAUDE_CODE: "true" })))
+
+      expect(flags.disableClaudeCodePrompt).toBe(false)
+    }),
+  )
+
+  it.effect("an explicit disable still wins over enable", () =>
+    Effect.gen(function* () {
+      const flags = yield* readFlags.pipe(
+        Effect.provide(
+          fromConfig({
+            OPENCODE_ENABLE_CLAUDE_CODE: "true",
+            OPENCODE_DISABLE_CLAUDE_CODE_PROMPT: "true",
+          }),
+        ),
+      )
+
+      expect(flags.disableClaudeCodePrompt).toBe(true)
     }),
   )
 
@@ -336,8 +369,8 @@ describe("RuntimeFlags", () => {
       expect(flags.disableEmbeddedWebUi).toBe(false)
       expect(flags.disableExternalSkills).toBe(false)
       expect(flags.disableLspDownload).toBe(false)
-      expect(flags.disableClaudeCodePrompt).toBe(false)
-      expect(flags.disableClaudeCodeSkills).toBe(false)
+      expect(flags.disableClaudeCodePrompt).toBe(true)
+      expect(flags.disableClaudeCodeSkills).toBe(true)
       expect(flags.enableExa).toBe(false)
       expect(flags.experimentalIconDiscovery).toBe(false)
       expect(flags.experimentalOxfmt).toBe(false)
@@ -347,11 +380,36 @@ describe("RuntimeFlags", () => {
     }),
   )
 
-  it.effect("disableClaudeCodeSkills defaults to false", () =>
+  it.effect("disableClaudeCodeSkills defaults to true", () =>
     Effect.gen(function* () {
       const flags = yield* readFlags.pipe(Effect.provide(fromConfig({})))
 
+      expect(flags.disableClaudeCodeSkills).toBe(true)
+    }),
+  )
+
+  it.effect("OPENCODE_ENABLE_CLAUDE_CODE_SKILLS opts back in", () =>
+    Effect.gen(function* () {
+      const flags = yield* readFlags.pipe(
+        Effect.provide(fromConfig({ OPENCODE_ENABLE_CLAUDE_CODE_SKILLS: "true" })),
+      )
+
       expect(flags.disableClaudeCodeSkills).toBe(false)
+    }),
+  )
+
+  it.effect("an explicit skills disable still wins over enable", () =>
+    Effect.gen(function* () {
+      const flags = yield* readFlags.pipe(
+        Effect.provide(
+          fromConfig({
+            OPENCODE_ENABLE_CLAUDE_CODE: "true",
+            OPENCODE_DISABLE_CLAUDE_CODE_SKILLS: "true",
+          }),
+        ),
+      )
+
+      expect(flags.disableClaudeCodeSkills).toBe(true)
     }),
   )
 

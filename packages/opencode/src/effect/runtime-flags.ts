@@ -20,14 +20,36 @@ export class Service extends ConfigService.Service<Service>()("@opencode/Runtime
   disableEmbeddedWebUi: bool("OPENCODE_DISABLE_EMBEDDED_WEB_UI"),
   disableExternalSkills: bool("OPENCODE_DISABLE_EXTERNAL_SKILLS"),
   disableLspDownload: bool("OPENCODE_DISABLE_LSP_DOWNLOAD"),
+  // Claude Code prompt compatibility is off unless explicitly enabled: silently
+  // picking up ~/.claude/CLAUDE.md and project CLAUDE.md as rules surprised users
+  // whose home directory is shared with Claude Code.
   disableClaudeCodePrompt: Config.all({
-    broad: bool("OPENCODE_DISABLE_CLAUDE_CODE"),
-    direct: bool("OPENCODE_DISABLE_CLAUDE_CODE_PROMPT"),
-  }).pipe(Config.map((flags) => flags.broad || flags.direct)),
+    disableBroad: bool("OPENCODE_DISABLE_CLAUDE_CODE"),
+    disableDirect: bool("OPENCODE_DISABLE_CLAUDE_CODE_PROMPT"),
+    enableBroad: bool("OPENCODE_ENABLE_CLAUDE_CODE"),
+    enableDirect: bool("OPENCODE_ENABLE_CLAUDE_CODE_PROMPT"),
+  }).pipe(
+    Config.map(
+      (flags) =>
+        flags.disableBroad ||
+        flags.disableDirect ||
+        !(flags.enableBroad || flags.enableDirect),
+    ),
+  ),
+  // Same default as the prompt flag: do not discover .claude/skills unless asked.
   disableClaudeCodeSkills: Config.all({
-    broad: bool("OPENCODE_DISABLE_CLAUDE_CODE"),
-    direct: bool("OPENCODE_DISABLE_CLAUDE_CODE_SKILLS"),
-  }).pipe(Config.map((flags) => flags.broad || flags.direct)),
+    disableBroad: bool("OPENCODE_DISABLE_CLAUDE_CODE"),
+    disableDirect: bool("OPENCODE_DISABLE_CLAUDE_CODE_SKILLS"),
+    enableBroad: bool("OPENCODE_ENABLE_CLAUDE_CODE"),
+    enableDirect: bool("OPENCODE_ENABLE_CLAUDE_CODE_SKILLS"),
+  }).pipe(
+    Config.map(
+      (flags) =>
+        flags.disableBroad ||
+        flags.disableDirect ||
+        !(flags.enableBroad || flags.enableDirect),
+    ),
+  ),
   enableExa: Config.all({
     experimental,
     enabled: bool("OPENCODE_ENABLE_EXA"),

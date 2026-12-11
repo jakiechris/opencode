@@ -221,7 +221,7 @@ describe("Instruction.system", () => {
     }),
   )
 
-  it.live("slim inlines a small project AGENTS.md and drops the global one", () =>
+  it.live("slim inlines project and global AGENTS.md", () =>
     Effect.gen(function* () {
       const globalTmp = yield* tmpWithFiles({ "AGENTS.md": "# Global Instructions" })
       const projectTmp = yield* tmpWithFiles({ "AGENTS.md": "# Project Instructions" })
@@ -229,27 +229,28 @@ describe("Instruction.system", () => {
       yield* Effect.gen(function* () {
         const svc = yield* Instruction.Service
         expect(yield* svc.system("slim")).toEqual([
-          `Project rules from: ${path.join(projectTmp, "AGENTS.md")}\n# Project Instructions`,
+          `Rules from: ${path.join(globalTmp, "AGENTS.md")}\n# Global Instructions`,
+          `Rules from: ${path.join(projectTmp, "AGENTS.md")}\n# Project Instructions`,
         ])
       }).pipe(provideInstance(projectTmp), provideInstruction({ home: globalTmp, config: globalTmp }))
     }),
   )
 
-  it.live("slim lists an oversized project AGENTS.md as a path instead of inlining it", () =>
+  it.live("slim inlines an oversized AGENTS.md in full", () =>
     Effect.gen(function* () {
       const globalTmp = yield* tmpdirScoped()
-      const projectTmp = yield* tmpWithFiles({ "AGENTS.md": "x".repeat(2401) })
+      const projectTmp = yield* tmpWithFiles({ "AGENTS.md": "x".repeat(4000) })
 
       yield* Effect.gen(function* () {
         const svc = yield* Instruction.Service
         expect(yield* svc.system("slim")).toEqual([
-          `Project rules, read before editing: ${path.join(projectTmp, "AGENTS.md")}`,
+          `Rules from: ${path.join(projectTmp, "AGENTS.md")}\n${"x".repeat(4000)}`,
         ])
       }).pipe(provideInstance(projectTmp), provideInstruction({ home: globalTmp, config: globalTmp }))
     }),
   )
 
-  it.live("slim-cn labels inlined and oversized rules in Chinese", () =>
+  it.live("slim-cn labels rules in Chinese", () =>
     Effect.gen(function* () {
       const globalTmp = yield* tmpdirScoped()
       const smallTmp = yield* tmpWithFiles({ "AGENTS.md": "# 规则" })
@@ -257,16 +258,16 @@ describe("Instruction.system", () => {
       yield* Effect.gen(function* () {
         const svc = yield* Instruction.Service
         expect(yield* svc.system("slim-cn")).toEqual([
-          `项目规则（来自：${path.join(smallTmp, "AGENTS.md")}）\n# 规则`,
+          `规则（来自：${path.join(smallTmp, "AGENTS.md")}）\n# 规则`,
         ])
       }).pipe(provideInstance(smallTmp), provideInstruction({ home: globalTmp, config: globalTmp }))
 
-      const largeTmp = yield* tmpWithFiles({ "AGENTS.md": "x".repeat(2401) })
+      const largeTmp = yield* tmpWithFiles({ "AGENTS.md": "x".repeat(4000) })
 
       yield* Effect.gen(function* () {
         const svc = yield* Instruction.Service
         expect(yield* svc.system("slim-cn")).toEqual([
-          `项目规则，编辑前请先阅读：${path.join(largeTmp, "AGENTS.md")}`,
+          `规则（来自：${path.join(largeTmp, "AGENTS.md")}）\n${"x".repeat(4000)}`,
         ])
       }).pipe(provideInstance(largeTmp), provideInstruction({ home: globalTmp, config: globalTmp }))
     }),

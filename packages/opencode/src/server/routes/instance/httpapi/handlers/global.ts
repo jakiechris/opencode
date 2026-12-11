@@ -15,6 +15,8 @@ import { GlobalUpgradeInput } from "../groups/global"
 import { InvalidRequestError } from "../errors"
 import { InstanceRef } from "@/effect/instance-ref"
 import { Skill } from "@/skill"
+import { PluginLoader } from "@/plugin/loader"
+import { RuntimeFlags } from "@/effect/runtime-flags"
 import { Warmup } from "@/project/warmup"
 import path from "path"
 import { stat } from "fs/promises"
@@ -93,6 +95,7 @@ function eventResponse() {
 export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handlers) =>
   Effect.gen(function* () {
     const config = yield* Config.Service
+    const flags = yield* RuntimeFlags.Service
     const skill = yield* Skill.Service
     const installation = yield* Installation.Service
     const bridge = yield* EffectBridge.make()
@@ -185,9 +188,26 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
             const instance = Warmup.context(root)
             const errors: { path: string; message: string }[] = []
 
-            yield* config
+            const conf = yield* config
               .get()
               .pipe(Effect.provideService(InstanceRef, instance), captureError(errors, "config"))
+
+            // Load plugin modules here so every directory instance under this root only
+            // calls the plugin factory instead of reading, transpiling, and evaluating
+            // the file again. Hooks stay per-directory because each still runs
+            // `plugin(input)` with its own context.
+            const pluginOrigins = conf?.plugin_origins ?? []
+            if (!flags.pure && pluginOrigins.length > 0) {
+              const pluginStarted = Date.now()
+              yield* Effect.promise(() => PluginLoader.preload({ items: pluginOrigins, kind: "server" })).pipe(
+                captureError(errors, "plugins"),
+              )
+              yield* Effect.logInfo("[warmup] plugins preloaded", {
+                root,
+                count: pluginOrigins.length,
+                duration: Date.now() - pluginStarted,
+              })
+            }
 
             const skills = yield* skill
               .all()
