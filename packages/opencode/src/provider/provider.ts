@@ -108,6 +108,19 @@ function headerRecord(raw: unknown): Record<string, string> {
 // at the fetch exit and drop the header, so the provider never sees it.
 const URL_QUERY_HEADER = "x-opencode-url-query"
 
+// Generic transport headers add no diagnostic value; every other header is logged as-is,
+// including credentials, so a model call can be reproduced from the log.
+const NOISE_HEADERS = new Set(["content-type", "user-agent"])
+
+function loggableHeaders(raw: unknown) {
+  return Object.fromEntries(
+    Object.entries(headerRecord(raw)).filter(([name]) => {
+      const key = name.toLowerCase()
+      return key !== URL_QUERY_HEADER && !NOISE_HEADERS.has(key)
+    }),
+  )
+}
+
 function takeUrlQuery(input: any, init?: BunFetchRequestInit) {
   const record = headerRecord(init?.headers ?? input?.headers)
   const key = Object.keys(record).find((name) => name.toLowerCase() === URL_QUERY_HEADER)
@@ -1871,6 +1884,8 @@ export const layer = Layer.effect(
       const log: ModelRequestLog = {
         request: (request) => {
           const logData: Record<string, string> = {}
+          const headers = loggableHeaders(request.headers)
+          if (Object.keys(headers).length > 0) logData.headers = LogBody.clampBody(JSON.stringify(headers))
           if (request.body) {
             const bodyText = typeof request.body === "string" ? request.body : JSON.stringify(request.body)
             logData.body = LogBody.clampBody(bodyText)
@@ -1884,6 +1899,9 @@ export const layer = Layer.effect(
               Effect.catch(() => Effect.succeed("")),
               Effect.flatMap((body) => {
                 const logData: Record<string, string> = {}
+                const headers = loggableHeaders(res.headers)
+                if (Object.keys(headers).length > 0)
+                  logData.headers = LogBody.clampBody(JSON.stringify(headers))
                 if (body) logData.body = LogBody.clampBody(body)
                 return Effect.logInfo(`[← model] ${res.status} ${response.url} (${response.model})`, logData)
               }),
