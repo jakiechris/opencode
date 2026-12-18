@@ -1,5 +1,5 @@
 import path from "path"
-import { Effect, Schema } from "effect"
+import { Cause, Effect, Schema } from "effect"
 import { Ripgrep } from "@opencode-ai/core/ripgrep"
 import { Skill } from "../skill"
 import * as Tool from "./tool"
@@ -29,7 +29,12 @@ export const SkillTool = Tool.define(
         Effect.gen(function* () {
           const info = yield* skill
             .require(params.name)
-            .pipe(Effect.catchTag("Skill.NotFoundError", (error) => Effect.die(new Error(error.message))))
+            .pipe(
+              Effect.tapError((error) =>
+                Effect.logError("skill tool failed to load skill", { name: params.name, error: String(error) }),
+              ),
+              Effect.catchTag("Skill.NotFoundError", (error) => Effect.die(new Error(error.message))),
+            )
 
           yield* ctx.ask({
             permission: "skill",
@@ -47,7 +52,11 @@ export const SkillTool = Tool.define(
             follow: false,
             signal: ctx.abort,
             limit: 10,
-          })
+          }).pipe(
+            Effect.tapError((error) =>
+              Effect.logError("skill tool failed to list files", { name: params.name, dir, error: String(error) }),
+            ),
+          )
 
           return {
             title: `Loaded skill: ${info.name}`,
@@ -71,7 +80,12 @@ export const SkillTool = Tool.define(
               dir,
             },
           }
-        }).pipe(Effect.orDie),
+        }).pipe(
+          Effect.tapCause((cause) =>
+            Effect.logError("skill tool failed", { name: params.name, cause: Cause.pretty(cause) }),
+          ),
+          Effect.orDie,
+        ),
     }
   }),
 )

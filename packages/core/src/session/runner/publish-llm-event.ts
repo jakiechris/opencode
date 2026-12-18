@@ -217,6 +217,15 @@ export const createLLMEventPublisher = (events: EventV2.Interface, input: Input)
     for (const [callID, tool] of tools) {
       if (tool.settled || (hostedOnly && !tool.providerExecuted)) continue
       tool.settled = true
+      yield* Effect.logError(`[← tool] ${tool.name}`, {
+        kind: "v2",
+        status: "error",
+        stage: "unsettled",
+        callID,
+        sessionID: input.sessionID,
+        assistantMessageID: tool.assistantMessageID,
+        error: message,
+      })
       yield* events.publish(SessionEvent.Tool.Failed, {
         sessionID: input.sessionID,
         timestamp: yield* timestamp,

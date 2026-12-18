@@ -66,12 +66,35 @@ const registryLayer = Layer.effect(
       }).pipe(
         Effect.map((output) => ({ output })),
         Effect.catchTag("LLM.ToolFailure", (failure) =>
-          Effect.succeed({ result: { type: "error" as const, value: failure.message } }),
+          Effect.logError(`[← tool] ${input.call.name}`, {
+            kind: "v2",
+            status: "error",
+            callID: input.call.id,
+            sessionID: input.sessionID,
+            assistantMessageID: input.assistantMessageID,
+            agent: input.agent,
+            input: input.call.input,
+            error: failure.message,
+          }).pipe(Effect.as({ result: { type: "error" as const, value: failure.message } })),
         ),
       )
       if ("result" in pending) return pending
       const output = pending.output
-      const bounded = yield* resources.bound({ sessionID: input.sessionID, toolCallID: input.call.id, output })
+      const bounded = yield* resources.bound({ sessionID: input.sessionID, toolCallID: input.call.id, output }).pipe(
+        Effect.tapError((error) =>
+          Effect.logError(`[← tool] ${input.call.name}`, {
+            kind: "v2",
+            status: "error",
+            stage: "store-output",
+            callID: input.call.id,
+            sessionID: input.sessionID,
+            assistantMessageID: input.assistantMessageID,
+            agent: input.agent,
+            input: input.call.input,
+            error: String(error),
+          }),
+        ),
+      )
       const result = ToolOutput.toResultValue(bounded.output)
       if (result.type === "error")
         return bounded.outputPaths.length > 0 ? { result, outputPaths: bounded.outputPaths } : { result }

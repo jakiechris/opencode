@@ -89,6 +89,26 @@ const failure = (message: string, cause?: unknown) => new Error({ message, cause
 const isInvalidPattern = (stderr: string) =>
   stderr.includes("regex parse error") || stderr.includes("error parsing regex")
 
+const describeCause = (cause: unknown): string => {
+  if (cause instanceof globalThis.Error) {
+    const record = cause as unknown as Record<string, unknown>
+    const tag = typeof record._tag === "string" ? `${record._tag}: ` : ""
+    const code = typeof record.code === "string" ? ` [${record.code}]` : ""
+    return `${tag}${cause.name}${code}: ${cause.message || String(cause)}`
+  }
+  if (cause && typeof cause === "object") {
+    const record = cause as Record<string, unknown>
+    const tag = typeof record._tag === "string" ? record._tag : undefined
+    const message = typeof record.message === "string" ? record.message : undefined
+    if (tag || message) return [tag, message].filter(Boolean).join(": ")
+    try {
+      const json = JSON.stringify(cause)
+      if (json && json !== "{}") return json
+    } catch {}
+  }
+  return String(cause)
+}
+
 export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
@@ -143,10 +163,18 @@ export const layer = Layer.effect(
       )
       const abortable = input.signal ? program.pipe(Effect.raceFirst(waitForAbort(input.signal))) : program
       return abortable.pipe(
+        Effect.tapError((cause) =>
+          Effect.logError("ripgrep command failed", {
+            cwd: input.cwd,
+            args: input.args,
+            error: describeCause(cause),
+            stack: cause instanceof globalThis.Error ? cause.stack : undefined,
+          }),
+        ),
         Effect.mapError((cause) =>
           cause instanceof Error || cause instanceof InvalidPatternError
             ? cause
-            : failure("ripgrep execution failed", cause),
+            : failure(`ripgrep execution failed: ${describeCause(cause)}`, cause),
         ),
       )
     }

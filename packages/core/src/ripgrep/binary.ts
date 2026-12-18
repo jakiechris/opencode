@@ -1,5 +1,5 @@
 import path from "path"
-import { Context, Effect, Layer, Stream } from "effect"
+import { Cause, Context, Effect, Layer, Stream } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/unstable/http"
 import { ChildProcess } from "effect/unstable/process"
 import { ChildProcessSpawner } from "effect/unstable/process/ChildProcessSpawner"
@@ -63,18 +63,36 @@ export namespace RipgrepBinary {
             "-Command",
             `$global:ProgressPreference = 'SilentlyContinue'; Expand-Archive -LiteralPath '${archive.replaceAll("'", "''")}' -DestinationPath '${dir.replaceAll("'", "''")}' -Force`,
           ])
-          if (result.code !== 0)
-            throw new Error(
-              result.stderr.trim() || result.stdout.trim() || `ripgrep extraction failed with code ${result.code}`,
-            )
+          if (result.code !== 0) {
+            const detail =
+              result.stderr.trim() || result.stdout.trim() || `ripgrep extraction failed with code ${result.code}`
+            yield* Effect.logError("ripgrep extraction failed", {
+              command: shell,
+              archive,
+              dir,
+              code: result.code,
+              stderr: result.stderr,
+              stdout: result.stdout,
+            })
+            throw new Error(detail)
+          }
         }
 
         if (config.extension === "tar.gz") {
           const result = yield* run("tar", ["-xzf", archive, "-C", dir])
-          if (result.code !== 0)
-            throw new Error(
-              result.stderr.trim() || result.stdout.trim() || `ripgrep extraction failed with code ${result.code}`,
-            )
+          if (result.code !== 0) {
+            const detail =
+              result.stderr.trim() || result.stdout.trim() || `ripgrep extraction failed with code ${result.code}`
+            yield* Effect.logError("ripgrep extraction failed", {
+              command: "tar",
+              archive,
+              dir,
+              code: result.code,
+              stderr: result.stderr,
+              stdout: result.stdout,
+            })
+            throw new Error(detail)
+          }
         }
 
         const extracted = path.join(
@@ -82,7 +100,10 @@ export namespace RipgrepBinary {
           `ripgrep-${VERSION}-${config.platform}`,
           process.platform === "win32" ? "rg.exe" : "rg",
         )
-        if (!(yield* fs.isFile(extracted))) throw new Error(`ripgrep archive did not contain executable: ${extracted}`)
+        if (!(yield* fs.isFile(extracted))) {
+          yield* Effect.logError("ripgrep archive did not contain executable", { extracted, archive, dir })
+          throw new Error(`ripgrep archive did not contain executable: ${extracted}`)
+        }
 
         yield* fs.copyFile(extracted, target)
         if (process.platform !== "win32") yield* fs.chmod(target, 0o755)
@@ -92,33 +113,57 @@ export namespace RipgrepBinary {
         filepath: yield* Effect.cached(
           Effect.gen(function* () {
             const system = yield* Effect.sync(() => which(process.platform === "win32" ? "rg.exe" : "rg"))
-            if (system && (yield* fs.isFile(system).pipe(Effect.orDie))) return system
+            if (system && (yield* fs.isFile(system).pipe(Effect.orDie))) {
+              yield* Effect.logInfo("ripgrep binary resolved", { source: "system", path: system })
+              return system
+            }
 
             const target = path.join(Global.Path.bin, `rg${process.platform === "win32" ? ".exe" : ""}`)
-            if (yield* fs.isFile(target).pipe(Effect.orDie)) return target
+            if (yield* fs.isFile(target).pipe(Effect.orDie)) {
+              yield* Effect.logInfo("ripgrep binary resolved", { source: "cache", path: target })
+              return target
+            }
 
             const platformKey = `${process.arch}-${process.platform}` as keyof typeof PLATFORM
             const config = PLATFORM[platformKey]
-            if (!config) throw new Error(`unsupported platform for ripgrep: ${platformKey}`)
+            if (!config) {
+              yield* Effect.logError("unsupported platform for ripgrep", { platformKey })
+              throw new Error(`unsupported platform for ripgrep: ${platformKey}`)
+            }
 
             const filename = `ripgrep-${VERSION}-${config.platform}.${config.extension}`
             const url = `https://github.com/BurntSushi/ripgrep/releases/download/${VERSION}/${filename}`
             const archive = path.join(Global.Path.bin, filename)
 
-            yield* Effect.logInfo("downloading ripgrep", { url })
+            yield* Effect.logInfo("downloading ripgrep", { url, target })
             yield* fs.ensureDir(Global.Path.bin).pipe(Effect.orDie)
             const bytes = yield* HttpClientRequest.get(url).pipe(
               http.execute,
               Effect.flatMap((response) => response.arrayBuffer),
               Effect.mapError((cause) => (cause instanceof Error ? cause : new Error(String(cause)))),
+              Effect.tapError((cause) =>
+                Effect.logError("ripgrep download failed", {
+                  url,
+                  target,
+                  error: cause.message,
+                }),
+              ),
             )
-            if (bytes.byteLength === 0) throw new Error(`failed to download ripgrep from ${url}`)
+            if (bytes.byteLength === 0) {
+              yield* Effect.logError("ripgrep download returned empty body", { url, target })
+              throw new Error(`failed to download ripgrep from ${url}`)
+            }
 
             yield* fs.writeWithDirs(archive, new Uint8Array(bytes))
             yield* extract(archive, config, target)
             yield* fs.remove(archive, { force: true }).pipe(Effect.ignore)
+            yield* Effect.logInfo("ripgrep binary installed", { source: "download", path: target })
             return target
-          }),
+          }).pipe(
+            Effect.tapCause((cause) =>
+              Effect.logError("ripgrep binary resolution failed", { cause: Cause.pretty(cause) }),
+            ),
+          ),
         ),
       })
     }),

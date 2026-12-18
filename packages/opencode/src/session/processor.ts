@@ -19,7 +19,7 @@ import { SessionStatus } from "./status"
 import { SessionSummary } from "./summary"
 import type { Provider } from "@/provider/provider"
 import { Question } from "@/question"
-import { errorMessage } from "@/util/error"
+import { errorData, errorMessage } from "@/util/error"
 import { isRecord } from "@/util/record"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { Database } from "@opencode-ai/core/database/database"
@@ -226,7 +226,39 @@ export const layer = Layer.effect(
 
       const failToolCall = Effect.fn("SessionProcessor.failToolCall")(function* (toolCallID: string, error: unknown) {
         const match = yield* readToolCall(toolCallID)
-        if (!match || match.part.state.status !== "running") return false
+        const data = errorData(error)
+        const fields = isRecord(data) ? data : {}
+        if (!match || match.part.state.status !== "running") {
+          yield* Effect.logError(`[← tool] ${match?.part.tool ?? toolCallID}`, {
+            kind: "processor",
+            status: "error",
+            skipped: true,
+            reason: !match ? "tool call not found" : `unexpected tool state: ${match.part.state.status}`,
+            callID: toolCallID,
+            sessionID: ctx.sessionID,
+            messageID: ctx.assistantMessage.id,
+            input: match?.part.state.status === "running" ? match.part.state.input : undefined,
+            error: errorMessage(error),
+            errorType: typeof fields.type === "string" ? fields.type : undefined,
+            stack: typeof fields.stack === "string" ? fields.stack : undefined,
+            cause: typeof fields.cause === "string" ? fields.cause : undefined,
+            formatted: typeof fields.formatted === "string" ? fields.formatted : undefined,
+          })
+          return false
+        }
+        yield* Effect.logError(`[← tool] ${match.part.tool}`, {
+          kind: "processor",
+          status: "error",
+          callID: toolCallID,
+          sessionID: match.part.sessionID,
+          messageID: match.part.messageID,
+          input: match.part.state.input,
+          error: errorMessage(error),
+          errorType: typeof fields.type === "string" ? fields.type : undefined,
+          stack: typeof fields.stack === "string" ? fields.stack : undefined,
+          cause: typeof fields.cause === "string" ? fields.cause : undefined,
+          formatted: typeof fields.formatted === "string" ? fields.formatted : undefined,
+        })
         yield* session.updatePart({
           ...match.part,
           state: {

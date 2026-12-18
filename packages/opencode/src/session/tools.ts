@@ -14,7 +14,7 @@ import { LogBody } from "@opencode-ai/core/observability/body"
 import { Plugin } from "@/plugin"
 import type { TaskPromptOps } from "@/tool/task"
 import { type Tool as AITool, tool, jsonSchema, type ToolExecutionOptions, asSchema } from "ai"
-import { Effect } from "effect"
+import { Cause, Effect, Exit } from "effect"
 import { MessageV2 } from "./message-v2"
 import { Session } from "./session"
 import { SessionProcessor } from "./processor"
@@ -23,6 +23,7 @@ import { EffectBridge } from "@/effect/bridge"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { ModelV2 } from "@opencode-ai/core/model"
 import { isRecord } from "@/util/record"
+import { errorData, errorMessage } from "@/util/error"
 
 const MCP_RESOURCE_TOOLS = {
   list: "list_mcp_resources",
@@ -162,7 +163,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
               yield* input.processor.completeToolCall(options.toolCallId, output)
             }
             return output
-          }),
+          }).pipe(logToolFailure(item.id, "builtin", args)),
         )
       },
     })
@@ -260,7 +261,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
               yield* input.processor.completeToolCall(opts.toolCallId, output)
             }
             return output
-          }),
+          }).pipe(logToolFailure(MCP_RESOURCE_TOOLS.list, "mcp.resource", args)),
         )
       },
     })
@@ -353,7 +354,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
               yield* input.processor.completeToolCall(opts.toolCallId, output)
             }
             return output
-          }),
+          }).pipe(logToolFailure(MCP_RESOURCE_TOOLS.listTemplates, "mcp.resource", args)),
         )
       },
     })
@@ -448,7 +449,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
               yield* input.processor.completeToolCall(opts.toolCallId, output)
             }
             return output
-          }),
+          }).pipe(logToolFailure(MCP_RESOURCE_TOOLS.read, "mcp.resource", args)),
         )
       },
     })
@@ -558,13 +559,38 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             yield* input.processor.completeToolCall(opts.toolCallId, output)
           }
           return output
-        }),
+        }).pipe(logToolFailure(key, "mcp", args)),
       )
     tools[key] = item
   }
 
   return tools
 })
+
+function logToolFailure(id: string, kind: string, args: unknown) {
+  return <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(
+      Effect.onExit((exit) => {
+        if (Exit.isSuccess(exit)) return Effect.void
+        const error = Cause.squash(exit.cause)
+        const data = errorData(error)
+        const fields = isRecord(data) ? data : {}
+        const intercepted = isRecord(args) && Boolean(args.metagagu)
+        return Effect.logError(`[← tool] ${id}`, {
+          kind: intercepted ? "plugin" : kind,
+          intercepted,
+          status: "error",
+          args: LogBody.clampBody(JSON.stringify(args) ?? ""),
+          error: typeof fields.message === "string" ? fields.message : errorMessage(error),
+          errorType: typeof fields.type === "string" ? fields.type : undefined,
+          stack: typeof fields.stack === "string" ? fields.stack : undefined,
+          cause: typeof fields.cause === "string" ? fields.cause : undefined,
+          formatted: typeof fields.formatted === "string" ? fields.formatted : undefined,
+          causeTree: Cause.pretty(exit.cause),
+        })
+      }),
+    )
+}
 
 function toRecord(value: unknown) {
   if (isRecord(value)) return value
