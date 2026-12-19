@@ -1,9 +1,10 @@
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
+import { PgTenant } from "@opencode-ai/core/database/pg-tenant"
 import { InstanceState } from "@/effect/instance-state"
 import { SessionV1 } from "@opencode-ai/core/v1/session"
 import { Runner } from "@/effect/runner"
 import { BackgroundJob } from "@/background/job"
-import { Effect, Latch, Layer, Scope, Context } from "effect"
+import { Effect, Latch, Layer, Option, Scope, Context } from "effect"
 import { Session } from "./session"
 import { SessionID } from "./schema"
 import { SessionStatus } from "./status"
@@ -32,10 +33,14 @@ export const layer = Layer.effect(
     const background = yield* BackgroundJob.Service
     const status = yield* SessionStatus.Service
 
+    const currentTenant = Effect.serviceOption(PgTenant.TenantContext).pipe(Effect.map(Option.getOrUndefined))
+    const keyOf = (sessionID: SessionID, tenant: PgTenant.Tenant | undefined) =>
+      `${tenant ? PgTenant.tenantKey(tenant) : ""}\u0000${sessionID}`
+
     const state = yield* InstanceState.make(
       Effect.fn("SessionRunState.state")(function* () {
         const scope = yield* Scope.Scope
-        const runners = new Map<SessionID, Runner.Runner<SessionV1.WithParts>>()
+        const runners = new Map<string, Runner.Runner<SessionV1.WithParts>>()
         yield* Effect.addFinalizer(
           Effect.fnUntraced(function* () {
             yield* Effect.forEach(runners.values(), (runner) => runner.cancel, {
@@ -53,31 +58,35 @@ export const layer = Layer.effect(
       sessionID: SessionID,
       onInterrupt: Effect.Effect<SessionV1.WithParts>,
     ) {
+      const tenant = yield* currentTenant
+      const key = keyOf(sessionID, tenant)
       const data = yield* InstanceState.get(state)
-      const existing = data.runners.get(sessionID)
+      const existing = data.runners.get(key)
       if (existing) return existing
       const next = Runner.make<SessionV1.WithParts>(data.scope, {
         onIdle: Effect.gen(function* () {
-          data.runners.delete(sessionID)
-          yield* status.set(sessionID, { type: "idle" })
+          data.runners.delete(key)
+          yield* tenant ? Effect.provideService(status.set(sessionID, { type: "idle" }), PgTenant.TenantContext, tenant) : status.set(sessionID, { type: "idle" })
         }),
-        onBusy: status.set(sessionID, { type: "busy" }),
+        onBusy: tenant ? Effect.provideService(status.set(sessionID, { type: "busy" }), PgTenant.TenantContext, tenant) : status.set(sessionID, { type: "busy" }),
         onInterrupt,
       })
-      data.runners.set(sessionID, next)
+      data.runners.set(key, next)
       return next
     })
 
     const assertNotBusy = Effect.fn("SessionRunState.assertNotBusy")(function* (sessionID: SessionID) {
+      const tenant = yield* currentTenant
       const data = yield* InstanceState.get(state)
-      const existing = data.runners.get(sessionID)
+      const existing = data.runners.get(keyOf(sessionID, tenant))
       if (existing?.busy) yield* busyError(sessionID)
     })
 
     const cancel = Effect.fn("SessionRunState.cancel")(function* (sessionID: SessionID) {
       yield* cancelBackgroundJobs(background, sessionID)
+      const tenant = yield* currentTenant
       const data = yield* InstanceState.get(state)
-      const existing = data.runners.get(sessionID)
+      const existing = data.runners.get(keyOf(sessionID, tenant))
       if (!existing) {
         yield* status.set(sessionID, { type: "idle" })
         return

@@ -2,9 +2,12 @@ export * as EventV2 from "./event"
 
 import { Cause, Context, Effect, Layer, Option, PubSub, Schema, Stream } from "effect"
 import { Event } from "@opencode-ai/schema/event"
-import type { Data, Definition, Payload } from "@opencode-ai/schema/event"
+import type { Data, Definition, Payload as SchemaPayload } from "@opencode-ai/schema/event"
 import { and, asc, eq, gt } from "drizzle-orm"
 import { Database } from "./database/database"
+import { PgEvent } from "./database/pg-event"
+import { PgScope } from "./database/pg-scope"
+import { PgTenant } from "./database/pg-tenant"
 import { EventSequenceTable, EventTable } from "./event/sql"
 import { Location } from "./location"
 import { LayerNode } from "./effect/layer-node"
@@ -13,16 +16,24 @@ import { Durable } from "@opencode-ai/schema/durable-event-manifest"
 
 export const ID = Event.ID
 export type ID = import("@opencode-ai/schema/event").ID
-export type { Data, Definition, Payload } from "@opencode-ai/schema/event"
+export type { Data, Definition } from "@opencode-ai/schema/event"
+
+export type Payload<D extends Definition = Definition> = SchemaPayload<D> & {
+  readonly tenant?: PgTenant.Tenant
+}
 
 export type Subscriber<D extends Definition = Definition> = (event: Payload<D>) => Effect.Effect<void>
 export type Unsubscribe = Effect.Effect<void>
 
 export const latestSequence = Effect.fn("EventV2.latestSequence")(function* (
-  db: Database.Interface["db"],
+  database: Database.Interface | Database.Interface["db"],
   aggregateID: string,
 ) {
-  const row = yield* db
+  if (isDatabase(database)) {
+    if (database.storage === "postgres") return yield* PgEvent.latestSequence(database, aggregateID)
+    database = database.db
+  }
+  const row = yield* database
     .select({ seq: EventSequenceTable.seq })
     .from(EventSequenceTable)
     .where(eq(EventSequenceTable.aggregate_id, aggregateID))
@@ -30,6 +41,10 @@ export const latestSequence = Effect.fn("EventV2.latestSequence")(function* (
     .pipe(Effect.orDie)
   return row?.seq ?? -1
 })
+
+function isDatabase(value: unknown): value is Database.Interface {
+  return typeof value === "object" && value !== null && "storage" in value
+}
 
 export type SerializedEvent = {
   readonly id: ID
@@ -112,7 +127,12 @@ export const layerWith = (options?: LayerOptions) =>
       const projectors = new Map<string, Subscriber[]>()
       // TODO: Bind durable projectors to exact type+version before supporting incompatible historical payloads.
       const listeners = new Array<Subscriber>()
-      const { db } = yield* Database.Service
+      const database = yield* Database.Service
+      const db = database.db
+      const isPg = database.storage === "postgres"
+
+      const durableKey = (tenant: PgTenant.Tenant | undefined, aggregateID: string) =>
+        tenant ? `${PgTenant.tenantKey(tenant)}\u0000${aggregateID}` : aggregateID
 
       const getOrCreate = (definition: Definition) =>
         Effect.gen(function* () {
@@ -135,6 +155,146 @@ export const layerWith = (options?: LayerOptions) =>
         }),
       )
 
+      function commitDurableEventPg(
+        definition: Definition,
+        event: Payload,
+        input?: {
+          readonly seq: number
+          readonly aggregateID: string
+          readonly ownerID?: string
+          readonly strictOwner?: boolean
+        },
+        commit?: (seq: number) => Effect.Effect<void>,
+      ) {
+        return Effect.gen(function* () {
+          const durable = definition?.durable
+          if (!durable) return undefined
+          const aggregateID = (event.data as Record<string, unknown>)[durable.aggregate]
+          if (typeof aggregateID !== "string") {
+            return yield* Effect.die(
+              new InvalidDurableEventError({
+                type: event.type,
+                message: `Expected string aggregate field ${durable.aggregate}`,
+              }),
+            )
+          }
+          if (input && input.aggregateID !== aggregateID) {
+            return yield* Effect.die(
+              new InvalidDurableEventError({
+                type: event.type,
+                message: `Aggregate mismatch: expected ${input.aggregateID}, got ${aggregateID}`,
+              }),
+            )
+          }
+          const list = projectors.get(event.type) ?? []
+          const started = Date.now()
+          const step = { read: 0, project: 0, sequence: 0, record: 0 }
+          return yield* Effect.uninterruptible(
+            Effect.gen(function* () {
+              const committed = yield* PgScope.transaction(
+                database,
+                Effect.gen(function* () {
+                  const scope = yield* PgScope.accessWith(database)
+                  yield* PgEvent.lockAggregate(scope, aggregateID)
+                  const at = Date.now()
+                  const row = yield* PgEvent.sequence(scope, aggregateID)
+                  step.read = Date.now() - at
+                  const latest = row?.seq ?? -1
+                  const encoded = Schema.encodeUnknownSync(definition.data)(event.data) as Record<string, unknown>
+                  if (input?.strictOwner && row?.ownerID && row.ownerID !== input.ownerID) {
+                    return yield* Effect.die(
+                      new InvalidDurableEventError({
+                        type: event.type,
+                        message: `Replay owner mismatch for aggregate ${aggregateID}: expected ${row.ownerID}, got ${input.ownerID ?? "none"}`,
+                      }),
+                    )
+                  }
+                  if (input && input.seq <= latest) {
+                    const stored = yield* PgEvent.findEventBySequence(scope, aggregateID, input.seq)
+                    if (
+                      stored?.id === event.id &&
+                      stored.type === versionedType(definition.type, durable.version) &&
+                      isDeepStrictEqual(stored.data, encoded)
+                    ) {
+                      if (input.ownerID && row?.ownerID == null) {
+                        yield* PgEvent.setOwner(scope, aggregateID, input.ownerID)
+                      }
+                      return undefined
+                    }
+                    return yield* Effect.die(
+                      new InvalidDurableEventError({
+                        type: event.type,
+                        message: `Replay diverged at aggregate ${aggregateID} sequence ${input.seq}`,
+                      }),
+                    )
+                  }
+                  if (input && row?.ownerID && row.ownerID !== input.ownerID) return undefined
+                  const seq = input?.seq ?? latest + 1
+                  if (input && seq !== latest + 1) {
+                    return yield* Effect.die(
+                      new InvalidDurableEventError({
+                        type: event.type,
+                        message: `Sequence mismatch for aggregate ${aggregateID}: expected ${latest + 1}, got ${seq}`,
+                      }),
+                    )
+                  }
+                  const stored = yield* PgEvent.findEventByID(scope, event.id)
+                  if (stored)
+                    return yield* Effect.die(
+                      new InvalidDurableEventError({
+                        type: event.type,
+                        message: `Event ${event.id} already exists at aggregate ${stored.aggregate_id} sequence ${stored.seq}`,
+                      }),
+                    )
+                  const committedEvent = {
+                    ...event,
+                    durable: { aggregateID, seq, version: durable.version },
+                  } as Payload
+                  const projectStarted = Date.now()
+                  for (const projector of list) {
+                    yield* projector(committedEvent)
+                  }
+                  step.project = Date.now() - projectStarted
+                  if (commit) yield* commit(seq)
+                  const sequenceStarted = Date.now()
+                  yield* PgEvent.upsertSequence(scope, aggregateID, seq, row?.ownerID ?? input?.ownerID)
+                  step.sequence = Date.now() - sequenceStarted
+                  const recordStarted = Date.now()
+                  yield* PgEvent.insertEvent(scope, {
+                    id: event.id,
+                    aggregateID,
+                    seq,
+                    type: versionedType(definition.type, durable.version),
+                    data: encoded,
+                    time: Date.now(),
+                  })
+                  step.record = Date.now() - recordStarted
+                  return { aggregateID, seq }
+                }),
+              )
+              if (committed) {
+                yield* Effect.forEach(
+                  pubsub.durable.get(durableKey(event.tenant, committed.aggregateID)) ?? [],
+                  (wake) => PubSub.publish(wake, undefined),
+                  { discard: true },
+                )
+              }
+              yield* Effect.logInfo("[event] durable commit", {
+                type: event.type,
+                aggregateID,
+                duration: Date.now() - started,
+                read: step.read,
+                project: step.project,
+                sequence: step.sequence,
+                record: step.record,
+                wake: 0,
+              })
+              return committed
+            }),
+          )
+        })
+      }
+
       function commitDurableEvent(
         definition: Definition,
         event: Payload,
@@ -147,6 +307,7 @@ export const layerWith = (options?: LayerOptions) =>
         commit?: (seq: number) => Effect.Effect<void>,
       ) {
         return Effect.gen(function* () {
+          if (isPg) return yield* commitDurableEventPg(definition, event, input, commit)
           const durable = definition?.durable
           if (durable) {
             const aggregateID = (event.data as Record<string, unknown>)[durable.aggregate]
@@ -300,7 +461,7 @@ export const layerWith = (options?: LayerOptions) =>
                   const wakeStarted = Date.now()
                   if (committed) {
                     yield* Effect.forEach(
-                      pubsub.durable.get(committed.aggregateID) ?? [],
+                      pubsub.durable.get(durableKey(event.tenant, committed.aggregateID)) ?? [],
                       (wake) => PubSub.publish(wake, undefined),
                       { discard: true },
                     )
@@ -375,6 +536,7 @@ export const layerWith = (options?: LayerOptions) =>
 
       function publish<D extends Definition>(definition: D, data: Data<D>, options?: PublishOptions) {
         return Effect.gen(function* () {
+          const tenant = yield* captureTenant()
           const serviceLocation = Option.getOrUndefined(yield* Effect.serviceOption(Location.Service))
           const location =
             options?.location ??
@@ -388,6 +550,7 @@ export const layerWith = (options?: LayerOptions) =>
               ...(options?.metadata ? { metadata: options.metadata } : {}),
               type: definition.type,
               ...(location ? { location } : {}),
+              ...(tenant ? { tenant } : {}),
               data,
             } as Payload<D>,
             options?.commit,
@@ -395,9 +558,20 @@ export const layerWith = (options?: LayerOptions) =>
         })
       }
 
+      const captureTenant = () =>
+        Effect.gen(function* () {
+          const option = yield* Effect.serviceOption(PgTenant.TenantContext)
+          const tenant = Option.getOrUndefined(option)
+          if (isPg && !tenant) {
+            return yield* Effect.die(new PgTenant.TenantMissingError("tenant context is missing for event publication"))
+          }
+          return tenant
+        })
+
       function publishBatch(entries: ReadonlyArray<BatchEntry>) {
         return Effect.gen(function* () {
           if (entries.length === 0) return []
+          const tenant = yield* captureTenant()
           const serviceLocation = Option.getOrUndefined(yield* Effect.serviceOption(Location.Service))
           const payloads = entries.map((entry) => {
             const location =
@@ -413,6 +587,7 @@ export const layerWith = (options?: LayerOptions) =>
                 ...(entry.options?.metadata ? { metadata: entry.options.metadata } : {}),
                 type: entry.definition.type,
                 ...(location ? { location } : {}),
+                ...(tenant ? { tenant } : {}),
                 data: entry.data,
               } as Payload,
             }
@@ -444,6 +619,52 @@ export const layerWith = (options?: LayerOptions) =>
                   message: "Batch durable events must belong to the same aggregate",
                 }),
               )
+            if (isPg) {
+              yield* Effect.uninterruptible(
+                PgScope.transaction(
+                  database,
+                  Effect.gen(function* () {
+                    const scope = yield* PgScope.accessWith(database)
+                    yield* PgEvent.lockAggregate(scope, aggregateID)
+                    const row = yield* PgEvent.sequence(scope, aggregateID)
+                    let latest = row?.seq ?? -1
+                    yield* PgEvent.upsertSequence(scope, aggregateID, latest + durable.length, row?.ownerID)
+                    for (const entry of durable) {
+                      const encoded = Schema.encodeUnknownSync(entry.definition.data)(entry.payload.data) as Record<
+                        string,
+                        unknown
+                      >
+                      const stored = yield* PgEvent.findEventByID(scope, entry.payload.id)
+                      if (stored)
+                        yield* Effect.die(
+                          new InvalidDurableEventError({
+                            type: entry.definition.type,
+                            message: `Event ${entry.payload.id} already exists at aggregate ${stored.aggregate_id} sequence ${stored.seq}`,
+                          }),
+                        )
+                      const seq = latest + 1
+                      latest = seq
+                      const committed = {
+                        ...entry.payload,
+                        durable: { aggregateID, seq, version: entry.durable.version },
+                      } as Payload
+                      for (const projector of projectors.get(entry.definition.type) ?? []) {
+                        yield* projector(committed)
+                      }
+                      yield* PgEvent.insertEvent(scope, {
+                        id: entry.payload.id,
+                        aggregateID,
+                        seq,
+                        type: versionedType(entry.definition.type, entry.durable.version),
+                        data: encoded,
+                        time: Date.now(),
+                      })
+                      results[entry.index] = committed
+                    }
+                  }),
+                ),
+              )
+            } else {
             yield* Effect.uninterruptible(
               db
                 .transaction(
@@ -514,8 +735,9 @@ export const layerWith = (options?: LayerOptions) =>
                 )
                 .pipe(Effect.orDie),
             )
+            }
             yield* Effect.uninterruptible(
-              Effect.forEach(pubsub.durable.get(aggregateID) ?? [], (wake) => PubSub.publish(wake, undefined), {
+              Effect.forEach(pubsub.durable.get(durableKey(tenant, aggregateID)) ?? [], (wake) => PubSub.publish(wake, undefined), {
                 discard: true,
               }),
             )
@@ -545,8 +767,10 @@ export const layerWith = (options?: LayerOptions) =>
               new InvalidDurableEventError({ type: event.type, message: `Unknown durable event type ${event.type}` }),
             )
           } else {
+            const tenant = yield* captureTenant()
             const payload = {
               id: event.id,
+              ...(tenant ? { tenant } : {}),
               type: definition.type,
               data: Schema.decodeUnknownSync(definition.data)(event.data),
             } as Payload
@@ -608,6 +832,15 @@ export const layerWith = (options?: LayerOptions) =>
       }
 
       function remove(aggregateID: string) {
+        if (isPg) {
+          return PgScope.transaction(
+            database,
+            Effect.gen(function* () {
+              const scope = yield* PgScope.accessWith(database)
+              yield* PgEvent.deleteAggregate(scope, aggregateID)
+            }),
+          )
+        }
         return db
           .transaction(() =>
             Effect.gen(function* () {
@@ -619,6 +852,12 @@ export const layerWith = (options?: LayerOptions) =>
       }
 
       function claim(aggregateID: string, ownerID: string) {
+        if (isPg) {
+          return Effect.gen(function* () {
+            const scope = yield* PgScope.accessWith(database)
+            yield* PgEvent.setOwner(scope, aggregateID, ownerID)
+          })
+        }
         return db
           .update(EventSequenceTable)
           .set({ owner_id: ownerID })
@@ -628,11 +867,25 @@ export const layerWith = (options?: LayerOptions) =>
       }
 
       const subscribe = <D extends Definition>(definition: D): Stream.Stream<Payload<D>> =>
-        Stream.unwrap(getOrCreate(definition).pipe(Effect.map((pubsub) => Stream.fromPubSub(pubsub)))).pipe(
-          Stream.map((event) => event as Payload<D>),
-        )
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const tenant = yield* captureTenant()
+            const typed = yield* getOrCreate(definition)
+            return Stream.fromPubSub(typed).pipe(
+              Stream.filter((event) => PgTenant.matches(tenant, event.tenant)),
+            )
+          }),
+        ).pipe(Stream.map((event) => event as Payload<D>))
 
-      const streamAll = (): Stream.Stream<Payload> => Stream.fromPubSub(pubsub.all)
+      const streamAll = (): Stream.Stream<Payload> =>
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const tenant = yield* captureTenant()
+            return Stream.fromPubSub(pubsub.all).pipe(
+              Stream.filter((event) => PgTenant.matches(tenant, event.tenant)),
+            )
+          }),
+        )
 
       const decodeSerializedEvent = (event: SerializedEvent) => {
         const definition = Durable.get(event.type)
@@ -647,45 +900,71 @@ export const layerWith = (options?: LayerOptions) =>
         }
       }
 
-      const readAfter = (aggregateID: string, after: number) =>
-        (options?.beforeAggregateRead?.(aggregateID) ?? Effect.void).pipe(
+      const mapStoredEvent = (
+        event: {
+          readonly id: string
+          readonly aggregate_id: string
+          readonly seq: number
+          readonly type: string
+          readonly data: unknown
+        },
+        tenant?: PgTenant.Tenant,
+      ) =>
+        ({
+          ...decodeSerializedEvent({
+            id: event.id as ID,
+            aggregateID: event.aggregate_id,
+            seq: event.seq,
+            type: event.type,
+            data: event.data as Record<string, unknown>,
+          }),
+          ...(tenant ? { tenant } : {}),
+        }) as Payload
+
+      const readAfter = (aggregateID: string, after: number) => {
+        const before = options?.beforeAggregateRead?.(aggregateID) ?? Effect.void
+        if (isPg) {
+          return before.pipe(
+            Effect.andThen(
+              Effect.gen(function* () {
+                const scope = yield* PgScope.accessWith(database)
+                const rows = yield* PgEvent.readAfter(scope, aggregateID, after)
+                return rows.map((row) => mapStoredEvent(row, scope.tenant))
+              }),
+            ),
+          )
+        }
+        return before.pipe(
           Effect.andThen(
             db
               .select()
               .from(EventTable)
               .where(and(eq(EventTable.aggregate_id, aggregateID), gt(EventTable.seq, after)))
               .orderBy(asc(EventTable.seq))
-              .all(),
+              .all()
+              .pipe(Effect.orDie),
           ),
-          Effect.orDie,
-          Effect.map((rows) =>
-            rows.map((event) =>
-              decodeSerializedEvent({
-                id: event.id,
-                aggregateID: event.aggregate_id,
-                seq: event.seq,
-                type: event.type,
-                data: event.data,
-              }),
-            ),
-          ),
+          Effect.map((rows) => rows.map((row) => mapStoredEvent(row))),
         )
+      }
 
       const subscribeDurable = (aggregateID: string) =>
         Effect.gen(function* () {
+          const tenant = yield* captureTenant()
+          const key = durableKey(tenant, aggregateID)
           const wake = yield* PubSub.sliding<void>(1)
           const subscription = yield* PubSub.subscribe(wake)
           yield* Effect.acquireRelease(
             Effect.sync(() => {
-              const wakes = pubsub.durable.get(aggregateID) ?? new Set()
+              const wakes = pubsub.durable.get(key) ?? new Set()
               wakes.add(wake)
-              pubsub.durable.set(aggregateID, wakes)
+              pubsub.durable.set(key, wakes)
             }),
             () =>
               Effect.sync(() => {
-                const wakes = pubsub.durable.get(aggregateID)
+                const wakes = pubsub.durable.get(key)
                 wakes?.delete(wake)
-                if (wakes?.size === 0) pubsub.durable.delete(aggregateID)
+                if (wakes?.size === 0) pubsub.durable.delete(key)
               }).pipe(Effect.andThen(PubSub.shutdown(wake))),
           )
           return subscription

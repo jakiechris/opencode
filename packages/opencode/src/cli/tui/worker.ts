@@ -20,8 +20,11 @@ const onUncaughtException = (_error: Error) => {}
 process.on("unhandledRejection", onUnhandledRejection)
 process.on("uncaughtException", onUncaughtException)
 
-// Subscribe to global events and forward them via RPC
+// Subscribe to global events and forward them via RPC. Tenant-scoped events
+// belong only to HTTP/SSE connections that validated that tenant, never to the
+// tenantless local TUI RPC bridge.
 GlobalBus.on("event", (event) => {
+  if (event.tenant !== undefined) return
   Rpc.emit("global.event", event)
 })
 

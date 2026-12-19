@@ -19,6 +19,8 @@ import {
 import { NamedError } from "@opencode-ai/core/util/error"
 import { APICallError, convertToModelMessages, LoadAPIKeyError, type ModelMessage, type UIMessage } from "ai"
 import { Database } from "@opencode-ai/core/database/database"
+import { PgLegacy } from "@opencode-ai/core/database/pg-legacy"
+import { PgScope } from "@opencode-ai/core/database/pg-scope"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { NotFoundError } from "@/storage/storage"
 import { and } from "drizzle-orm"
@@ -80,16 +82,30 @@ export const cursor = {
   },
 }
 
-const info = (row: typeof MessageTable.$inferSelect) =>
+type MessageRow = {
+  readonly id: string
+  readonly session_id: string
+  readonly time_created: number
+  readonly data: unknown
+}
+
+type PartRow = {
+  readonly id: string
+  readonly session_id: string
+  readonly message_id: string
+  readonly data: unknown
+}
+
+const info = (row: MessageRow) =>
   ({
-    ...row.data,
+    ...(row.data as Record<string, unknown>),
     id: row.id,
     sessionID: row.session_id,
   }) as Info
 
-const part = (row: typeof PartTable.$inferSelect) =>
+const part = (row: PartRow) =>
   ({
-    ...row.data,
+    ...(row.data as Record<string, unknown>),
     id: row.id,
     sessionID: row.session_id,
     messageID: row.message_id,
@@ -98,18 +114,33 @@ const part = (row: typeof PartTable.$inferSelect) =>
 const older = (row: Cursor) =>
   or(lt(MessageTable.time_created, row.time), and(eq(MessageTable.time_created, row.time), lt(MessageTable.id, row.id)))
 
-function hydrate(db: Database.Interface["db"], rows: (typeof MessageTable.$inferSelect)[]) {
+
+function loadParts(database: Database.Interface, ids: string[]) {
+  if (database.storage === "postgres") {
+    return PgScope.accessWith(database).pipe(
+      Effect.flatMap((scope) => PgLegacy.partsByMessageIDs(scope, ids)),
+      Effect.orDie,
+      Effect.map((rows) => rows as unknown as PartRow[]),
+    )
+  }
+  return database.db
+    .select()
+    .from(PartTable)
+    .where(inArray(PartTable.message_id, ids as MessageID[]))
+    .orderBy(PartTable.message_id, PartTable.id)
+    .all()
+    .pipe(
+      Effect.orDie,
+      Effect.map((rows) => rows as unknown as PartRow[]),
+    )
+}
+
+function hydrate(database: Database.Interface, rows: MessageRow[]) {
   const ids = rows.map((row) => row.id)
   const partByMessage = new Map<string, Part[]>()
   return Effect.gen(function* () {
     if (ids.length > 0) {
-      const partRows = yield* db
-        .select()
-        .from(PartTable)
-        .where(inArray(PartTable.message_id, ids))
-        .orderBy(PartTable.message_id, PartTable.id)
-        .all()
-        .pipe(Effect.orDie)
+      const partRows = yield* loadParts(database, ids)
       for (const row of partRows) {
         const next = part(row)
         const list = partByMessage.get(row.message_id)
@@ -430,8 +461,38 @@ export const page = Effect.fn("MessageV2.page")(function* (input: {
   limit: number
   before?: string
 }) {
-  const { db } = yield* Database.Service
+  const database = yield* Database.Service
   const before = input.before ? cursor.decode(input.before) : undefined
+  if (database.storage === "postgres") {
+    const scope = yield* PgScope.accessWith(database)
+    const rows = (yield* PgLegacy.pageMessages(scope, {
+      sessionID: input.sessionID,
+      limit: input.limit + 1,
+      before,
+    }).pipe(Effect.orDie)) as unknown as MessageRow[]
+    if (rows.length === 0) {
+      const exists = yield* PgLegacy.sessionExists(scope, input.sessionID).pipe(Effect.orDie)
+      if (!exists) return yield* new NotFoundError({ message: `Session not found: ${input.sessionID}` })
+      return {
+        items: [] as WithParts[],
+        more: false,
+      }
+    }
+    const more = rows.length > input.limit
+    const slice = more ? rows.slice(0, input.limit) : rows
+    const items = yield* hydrate(database, slice)
+    items.reverse()
+    const tail = slice.at(-1)
+    return {
+      items,
+      more,
+      cursor:
+        more && tail
+          ? cursor.encode({ id: MessageID.make(tail.id), time: tail.time_created })
+          : undefined,
+    }
+  }
+  const { db } = database
   const where = before
     ? and(eq(MessageTable.session_id, input.sessionID), older(before))
     : eq(MessageTable.session_id, input.sessionID)
@@ -459,7 +520,7 @@ export const page = Effect.fn("MessageV2.page")(function* (input: {
 
   const more = rows.length > input.limit
   const slice = more ? rows.slice(0, input.limit) : rows
-  const items = yield* hydrate(db, slice)
+  const items = yield* hydrate(database, slice as unknown as MessageRow[])
   items.reverse()
   const tail = slice.at(-1)
   return {
@@ -475,7 +536,17 @@ export const range = Effect.fn("MessageV2.range")(function* (input: {
   limit: number
   offset: number
 }) {
-  const { db } = yield* Database.Service
+  const database = yield* Database.Service
+  if (database.storage === "postgres") {
+    const scope = yield* PgScope.accessWith(database)
+    const rows = (yield* PgLegacy.rangeMessages(scope, {
+      sessionID: input.sessionID,
+      limit: input.limit,
+      offset: input.offset,
+    }).pipe(Effect.orDie)) as unknown as MessageRow[]
+    return yield* hydrate(database, rows)
+  }
+  const { db } = database
   const rows = yield* db
     .select()
     .from(MessageTable)
@@ -485,7 +556,7 @@ export const range = Effect.fn("MessageV2.range")(function* (input: {
     .offset(input.offset)
     .all()
     .pipe(Effect.orDie)
-  return yield* hydrate(db, rows)
+  return yield* hydrate(database, rows as unknown as MessageRow[])
 })
 
 export function stream(sessionID: SessionID) {
@@ -513,7 +584,13 @@ export function stream(sessionID: SessionID) {
 
 export function parts(messageID: MessageID) {
   return Effect.gen(function* () {
-    const { db } = yield* Database.Service
+    const database = yield* Database.Service
+    if (database.storage === "postgres") {
+      const scope = yield* PgScope.accessWith(database)
+      const rows = (yield* PgLegacy.parts(scope, messageID).pipe(Effect.orDie)) as unknown as PartRow[]
+      return rows.map(part)
+    }
+    const { db } = database
     const rows = yield* db
       .select()
       .from(PartTable)
@@ -526,7 +603,20 @@ export function parts(messageID: MessageID) {
 }
 
 export const get = Effect.fn("MessageV2.get")(function* (input: { sessionID: SessionID; messageID: MessageID }) {
-  const { db } = yield* Database.Service
+  const database = yield* Database.Service
+  if (database.storage === "postgres") {
+    const scope = yield* PgScope.accessWith(database)
+    const row = (yield* PgLegacy.getMessage(scope, {
+      sessionID: input.sessionID,
+      messageID: input.messageID,
+    }).pipe(Effect.orDie)) as unknown as MessageRow | undefined
+    if (!row) return yield* new NotFoundError({ message: `Message not found: ${input.messageID}` })
+    return {
+      info: info(row),
+      parts: yield* parts(input.messageID),
+    }
+  }
+  const { db } = database
   const row = yield* db
     .select()
     .from(MessageTable)

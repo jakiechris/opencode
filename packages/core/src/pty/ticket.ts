@@ -1,9 +1,10 @@
 export * as PtyTicket from "./ticket"
 
+import { PgTenant } from "../database/pg-tenant"
 import { WorkspaceV2 } from "../workspace"
 import { PtyTicket } from "@opencode-ai/schema/pty-ticket"
 import { PtyID } from "./schema"
-import { Cache, Context, Duration, Effect, Layer } from "effect"
+import { Cache, Context, Duration, Effect, Layer, Option } from "effect"
 import { LayerNode } from "../effect/layer-node"
 
 const DEFAULT_TTL = Duration.seconds(60)
@@ -15,18 +16,28 @@ export type Scope = {
   readonly ptyID: PtyID
   readonly directory?: string
   readonly workspaceID?: WorkspaceV2.ID
+  readonly tenant?: PgTenant.Tenant
 }
 
 export interface Interface {
   issue(input: Scope): Effect.Effect<typeof ConnectToken.Type>
+  peek(input: { readonly ticket: string }): Effect.Effect<Scope | undefined>
   consume(input: Scope & { readonly ticket: string }): Effect.Effect<boolean>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/PtyTicket") {}
 
+function matchesTenant(left: Scope["tenant"], right: Scope["tenant"]) {
+  if (left === undefined || right === undefined) return left === right
+  return PgTenant.sameTenant(left, right)
+}
+
 function matches(record: Scope, input: Scope) {
   return (
-    record.ptyID === input.ptyID && record.directory === input.directory && record.workspaceID === input.workspaceID
+    record.ptyID === input.ptyID &&
+    record.directory === input.directory &&
+    record.workspaceID === input.workspaceID &&
+    matchesTenant(record.tenant, input.tenant)
   )
 }
 
@@ -44,6 +55,10 @@ export const make = (ttl: Duration.Input = DEFAULT_TTL) =>
         const ticket = crypto.randomUUID()
         yield* Cache.set(cache, ticket, input)
         return { ticket, expires_in: expiresIn }
+      }),
+      peek: Effect.fn("PtyTicket.peek")(function* (input) {
+        const stored = yield* Cache.getSuccess(cache, input.ticket)
+        return Option.isSome(stored) ? stored.value : undefined
       }),
       consume: Effect.fn("PtyTicket.consume")(function* (input) {
         return yield* Cache.invalidateWhen(cache, input.ticket, (stored) => matches(stored, input))

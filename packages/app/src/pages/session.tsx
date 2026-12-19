@@ -31,6 +31,7 @@ import { useLocation, useNavigate, useSearchParams } from "@solidjs/router"
 import { NewSessionView, SessionHeader } from "@/components/session"
 import { useComments } from "@/context/comments"
 import { useServerSync } from "@/context/server-sync"
+import { useNewSessionTenant } from "@/context/new-session-tenant"
 import { useLanguage } from "@/context/language"
 import { useLayout } from "@/context/layout"
 import { usePrompt } from "@/context/prompt"
@@ -127,6 +128,7 @@ export default function Page() {
   const { params, sessionKey, workspaceKey, tabs, view } = useSessionLayout()
   const sessionOwnership = createSessionOwnership(sessionKey)
   const newSessionDesign = createMemo(() => settings.general.newLayoutDesigns())
+  const newSessionTenant = useNewSessionTenant(() => !params.id && !newSessionDesign())
 
   createEffect(() => {
     if (!prompt.ready()) return
@@ -1442,6 +1444,8 @@ export default function Page() {
           inputRef = el
         },
         newSessionWorktree: newSessionWorktree(),
+        newSessionTenant: newSessionTenant.tenant(),
+        promptNewSessionTenant: newSessionTenant.prompt,
         onSubmit: () => {
           comments.clear()
           resumeScroll()

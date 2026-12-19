@@ -1,0 +1,228 @@
+import { describe, expect, test } from "bun:test"
+import { PgConfig } from "@opencode-ai/core/database/pg-config"
+import { PgClient } from "@opencode-ai/core/database/pg-client"
+import { PgValidate } from "@opencode-ai/core/database/pg-validate"
+import { PgWindow } from "@opencode-ai/core/database/pg-window"
+import { PgTenant } from "@opencode-ai/core/database/pg-tenant"
+import { PgDdl } from "@opencode-ai/core/database/pg-ddl"
+
+const env = {
+  OPENCODE_PG_URL: "postgresql://db.example:3019/laipllma?connect_timeout=10&statement_timeout=30000",
+  OPENCODE_PG_USERNAME: "laipllmaopr",
+  OPENCODE_PG_PASSWORD: "0I40T_!Yd",
+}
+
+describe("PgConfig", () => {
+  test("defaults to sqlite", () => {
+    expect(PgConfig.storage({})).toBe("sqlite")
+    expect(PgConfig.load({})).toBeUndefined()
+  })
+
+  test("parses postgres config from environment", () => {
+    expect(PgConfig.load({ ...env, OPENCODE_STORAGE: "postgres" })).toEqual({
+      storage: "postgres",
+      url: env.OPENCODE_PG_URL,
+      username: "laipllmaopr",
+      password: "0I40T_!Yd",
+      schema: "opencode",
+      tablePrefix: "",
+      maxPoolSize: 20,
+      connectTimeoutMs: 10000,
+      statementTimeoutMs: 30000,
+      eventRetentionDays: 30,
+      recentMonths: 6,
+      database: "laipllma",
+    })
+  })
+
+  test("public schema switches to oc_ prefix", () => {
+    const config = PgConfig.load({ ...env, OPENCODE_STORAGE: "postgres", OPENCODE_PG_SCHEMA: "public" })!
+    expect(config.schema).toBe("public")
+    expect(config.tablePrefix).toBe("oc_")
+    expect(PgConfig.tableName(config, "session")).toBe("oc_session")
+  })
+
+  test("rejects invalid storage, missing credentials, URL userinfo and recent months", () => {
+    expect(() => PgConfig.load({ OPENCODE_STORAGE: "mysql" })).toThrow()
+    expect(() => PgConfig.load({ OPENCODE_STORAGE: "postgres" })).toThrow(/OPENCODE_PG_URL/)
+    expect(() => PgConfig.load({ ...env, OPENCODE_STORAGE: "postgres", OPENCODE_PG_URL: "postgres://u:p@h/db" })).toThrow(/userinfo/)
+    expect(() => PgConfig.load({ ...env, OPENCODE_STORAGE: "postgres", OPENCODE_PG_URL: "postgresql://h:1" })).toThrow(/database/)
+    expect(() => PgConfig.load({ ...env, OPENCODE_STORAGE: "postgres", OPENCODE_PG_RECENT_MONTHS: "0" })).toThrow()
+    expect(() => PgConfig.load({ ...env, OPENCODE_STORAGE: "postgres", OPENCODE_PG_RECENT_MONTHS: "37" })).toThrow()
+    expect(() => PgConfig.load({ ...env, OPENCODE_STORAGE: "postgres", OPENCODE_PG_RECENT_MONTHS: "6.5" })).toThrow()
+    expect(() => PgConfig.load({ ...env, OPENCODE_STORAGE: "postgres", OPENCODE_PG_SCHEMA: "other" })).toThrow()
+    expect(() => PgConfig.load({ ...env, OPENCODE_STORAGE: "postgres", OPENCODE_PG_MAX_POOL_SIZE: "-1" })).toThrow()
+    expect(() => PgConfig.load({ ...env, OPENCODE_STORAGE: "postgres", OPENCODE_PG_EVENT_RETENTION_DAYS: "0" })).not.toThrow()
+  })
+
+  test("defaults SSL to prefer unless the URL configures it", () => {
+    const config = PgConfig.load({ ...env, OPENCODE_STORAGE: "postgres" })!
+    expect(PgClient.options(config).ssl).toBe("prefer")
+    const explicit = PgConfig.load({
+      ...env,
+      OPENCODE_STORAGE: "postgres",
+      OPENCODE_PG_URL: "postgresql://db.example:3019/laipllma?sslmode=require",
+    })!
+    expect("ssl" in PgClient.options(explicit)).toBe(false)
+  })
+})
+
+describe("PgValidate", () => {
+  test("includes the underlying connection error", async () => {
+    const config = PgConfig.load({ ...env, OPENCODE_STORAGE: "postgres" })!
+    const error = await PgValidate.run(async () => {
+      throw new Error("ECONNREFUSED 30.181.76.210:3019")
+    }, config, 1).then(
+      () => undefined,
+      (error) => error,
+    )
+    expect(error).toBeInstanceOf(PgValidate.PgSchemaError)
+    expect(error.message).toContain("ECONNREFUSED 30.181.76.210:3019")
+  })
+})
+
+describe("PgWindow", () => {
+  test("computes Asia/Shanghai month boundaries as UTC ms", () => {
+    expect(PgWindow.monthBounds(2026, 1)).toEqual({ timeFrom: 1767196800000, timeTo: 1769875200000 })
+    expect(PgWindow.monthBounds(2026, 12)).toEqual({ timeFrom: 1796054400000, timeTo: 1798732800000 })
+  })
+
+  test("computes recent N calendar months", () => {
+    const now = Date.parse("2026-12-18T00:00:00Z")
+    expect(PgWindow.recent(6, now)).toEqual({
+      timeFrom: PgWindow.monthStart(2026, 7),
+      timeTo: PgWindow.monthStart(2027, 1),
+    })
+    expect(PgWindow.recent(1, now)).toEqual(PgWindow.monthBounds(2026, 12))
+    const jan = Date.parse("2026-01-02T00:00:00Z")
+    expect(PgWindow.recent(2, jan)).toEqual({
+      timeFrom: PgWindow.monthStart(2025, 12),
+      timeTo: PgWindow.monthStart(2026, 2),
+    })
+  })
+
+  test("resolves explicit endpoints and rejects invalid ranges", () => {
+    const now = Date.parse("2026-12-18T00:00:00Z")
+    const def = PgWindow.recent(6, now)
+    expect(PgWindow.resolve(6, now)).toEqual(def)
+    expect(PgWindow.resolve(6, now, String(def.timeTo - 1000))).toEqual({
+      timeFrom: def.timeTo - 1000,
+      timeTo: def.timeTo,
+    })
+    expect(PgWindow.resolve(6, now, undefined, "1800000000000")).toEqual({ timeFrom: def.timeFrom, timeTo: 1800000000000 })
+    expect(() => PgWindow.resolve(6, now, "abc")).toThrow()
+    expect(() => PgWindow.resolve(6, now, "-1")).toThrow()
+    expect(() => PgWindow.resolve(6, now, "200", "200")).toThrow()
+    expect(() => PgWindow.resolve(6, now, "200", "100")).toThrow()
+  })
+})
+
+describe("PgTenant", () => {
+  test("parses and strips tenant fields while preserving metadata", () => {
+    const parsed = PgTenant.parseHeader(
+      JSON.stringify({ app_id: "my-app", user_id: "user-123", "trace-source": "gateway", reqId: "req-001" }),
+    )
+    expect(parsed).toEqual({
+      tenant: { app_id: "my-app", user_id: "user-123" },
+      metadata: { "trace-source": "gateway", reqId: "req-001" },
+    })
+    expect(JSON.parse(PgTenant.serializeHeader(parsed.tenant, parsed.metadata))).toEqual({
+      "trace-source": "gateway",
+      reqId: "req-001",
+      app_id: "my-app",
+      user_id: "user-123",
+    })
+  })
+
+  test("rejects missing, malformed and invalid identifiers", () => {
+    expect(() => PgTenant.parseHeader(undefined)).toThrow()
+    expect(() => PgTenant.parseHeader("not-json")).toThrow()
+    expect(() => PgTenant.parseHeader("[]")).toThrow()
+    expect(() => PgTenant.parseHeader("null")).toThrow()
+    expect(() => PgTenant.parseHeader(JSON.stringify({ app_id: "a" }))).toThrow()
+    expect(() => PgTenant.parseHeader(JSON.stringify({ app_id: "", user_id: "u" }))).toThrow()
+    expect(() => PgTenant.parseHeader(JSON.stringify({ app_id: "a b", user_id: "u" }))).toThrow()
+    expect(() => PgTenant.parseHeader(JSON.stringify({ app_id: "a", user_id: "u".repeat(129) }))).toThrow()
+    expect(() => PgTenant.parseHeader(JSON.stringify({ app_id: 1, user_id: "u" }))).toThrow()
+  })
+
+  test("strips reserved tenant fields from persisted metadata", () => {
+    const metadata = { app_id: "spoofed", user_id: "spoofed", reqId: "req-1", nested: { app_id: "kept" } }
+    expect(PgTenant.sanitizeMetadata(metadata)).toEqual({ reqId: "req-1", nested: { app_id: "kept" } })
+    expect(metadata).toEqual({ app_id: "spoofed", user_id: "spoofed", reqId: "req-1", nested: { app_id: "kept" } })
+    expect(PgTenant.sanitizeMetadata(undefined)).toBeUndefined()
+    expect(PgTenant.sanitizeMetadata({ app_id: "a", user_id: "u" })).toEqual({})
+  })
+
+  test("matches only identical tenants and never mixes tenantless and scoped values", () => {
+    const alice = { app_id: "app-a", user_id: "alice" }
+    const sameAlice = { app_id: "app-a", user_id: "alice" }
+    const bob = { app_id: "app-a", user_id: "bob" }
+    const otherApp = { app_id: "app-b", user_id: "alice" }
+
+    expect(PgTenant.sameTenant(alice, sameAlice)).toBe(true)
+    expect(PgTenant.sameTenant(alice, bob)).toBe(false)
+    expect(PgTenant.sameTenant(alice, otherApp)).toBe(false)
+    expect(PgTenant.sameTenant(undefined, alice)).toBe(false)
+    expect(PgTenant.sameTenant(alice, undefined)).toBe(false)
+    expect(PgTenant.sameTenant(undefined, undefined)).toBe(false)
+
+    expect(PgTenant.matches(alice, sameAlice)).toBe(true)
+    expect(PgTenant.matches(alice, bob)).toBe(false)
+    expect(PgTenant.matches(alice, undefined)).toBe(false)
+    expect(PgTenant.matches(undefined, alice)).toBe(false)
+    expect(PgTenant.matches(undefined, undefined)).toBe(true)
+    expect(PgTenant.tenantKey(alice)).toBe("app-a\u0000alice")
+  })
+
+  test("exempts only global, static UI, auth entry and admin paths", () => {
+    expect(PgTenant.isTenantExempt("GET", "/global/health")).toBe(true)
+    expect(PgTenant.isTenantExempt("GET", "/doc")).toBe(true)
+    expect(PgTenant.isTenantExempt("GET", "/site.webmanifest")).toBe(true)
+    expect(PgTenant.isTenantExempt("GET", "/web-app-manifest-192x192.png")).toBe(true)
+    expect(PgTenant.isTenantExempt("GET", "/web-app-manifest-512x512.png")).toBe(true)
+    expect(PgTenant.isTenantExempt("PATCH", "/global/config")).toBe(true)
+    expect(PgTenant.isTenantExempt("POST", "/global/dispose")).toBe(true)
+    expect(PgTenant.isTenantExempt("POST", "/global/warmup")).toBe(true)
+    expect(PgTenant.isTenantExempt("POST", "/global/upgrade")).toBe(true)
+    expect(PgTenant.isTenantExempt("GET", "/control/status")).toBe(true)
+    expect(PgTenant.isTenantExempt("POST", "/log")).toBe(true)
+    expect(PgTenant.isTenantExempt("PUT", "/auth/github")).toBe(true)
+    expect(PgTenant.isTenantExempt("DELETE", "/auth/github")).toBe(true)
+
+    expect(PgTenant.isTenantExempt("GET", "/global/event")).toBe(false)
+    expect(PgTenant.isTenantExempt("GET", "/event")).toBe(false)
+    expect(PgTenant.isTenantExempt("GET", "/api/event")).toBe(false)
+    expect(PgTenant.isTenantExempt("GET", "/api/health")).toBe(false)
+    expect(PgTenant.isTenantExempt("GET", "/api/location")).toBe(false)
+    expect(PgTenant.isTenantExempt("POST", "/auth/github")).toBe(false)
+    expect(PgTenant.isTenantExempt("GET", "/log")).toBe(false)
+    expect(PgTenant.isTenantExempt("GET", "/instance/dispose")).toBe(false)
+  })
+})
+
+describe("PgDdl", () => {
+  const sql = PgDdl.generate({ completedAt: 1 })
+
+  test("covers all tables and 36 monthly partitions per partitioned table", () => {
+    expect(PgDdl.TABLES).toHaveLength(19)
+    expect(PgDdl.partitions({ months: 36 })).toHaveLength(180)
+    expect(sql).toContain(`CREATE TABLE "opencode"."session"`)
+    expect(sql).toContain(`PARTITION BY RANGE (time_created)`)
+    expect(sql).toContain(`PARTITION BY RANGE (time)`)
+    expect(sql).toContain(`CREATE TABLE "opencode"."event_2026_12" PARTITION OF "opencode"."event" FOR VALUES FROM (1796054400000) TO (1798732800000);`)
+    expect(sql).toContain(`CREATE TABLE "opencode"."session_2029_11" PARTITION OF "opencode"."session"`)
+    expect(sql).toContain(`WHERE promoted_seq IS NOT NULL`)
+    expect(sql).toContain(`VALUES ('postgres_b2_v1', 1)`)
+    expect(sql).not.toContain("now()")
+  })
+
+  test("supports public schema with oc_ prefix", () => {
+    const pub = PgDdl.generate({ schema: "public", role: "app", completedAt: 1 })
+    expect(pub).toContain(`CREATE TABLE "public"."oc_session"`)
+    expect(pub).toContain(`CREATE TABLE "public"."oc_session_2026_12" PARTITION OF "public"."oc_session"`)
+    expect(pub).toContain(`GRANT USAGE ON SCHEMA "public" TO "app";`)
+    expect(pub).toContain(`GRANT SELECT ON "public"."oc_data_migration" TO "app";`)
+    expect(pub).not.toContain("CREATE SCHEMA")
+  })
+})

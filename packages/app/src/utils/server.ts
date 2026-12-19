@@ -1,6 +1,7 @@
 import { createOpencodeClient } from "@opencode-ai/sdk/v2/client"
 import type { ServerConnection } from "@/context/server"
 import { decode64 } from "@/utils/base64"
+import { createTenantFetch, type Tenant } from "@/utils/tenant"
 
 export function authTokenFromCredentials(input: { username?: string; password: string }) {
   return btoa(`${input.username ?? "opencode"}:${input.password}`)
@@ -19,9 +20,11 @@ export function authFromToken(token: string | null) {
 
 export function createSdkForServer({
   server,
+  tenant,
   ...config
 }: Omit<NonNullable<Parameters<typeof createOpencodeClient>[0]>, "baseUrl"> & {
   server: ServerConnection.HttpBase
+  tenant?: Tenant
 }) {
   const auth = (() => {
     if (!server.password) return
@@ -32,6 +35,7 @@ export function createSdkForServer({
 
   return createOpencodeClient({
     ...config,
+    fetch: createTenantFetch(server.url, config.fetch ?? globalThis.fetch, tenant) as typeof globalThis.fetch,
     headers: {
       ...(config.headers instanceof Headers ? Object.fromEntries(config.headers.entries()) : config.headers),
       ...auth,

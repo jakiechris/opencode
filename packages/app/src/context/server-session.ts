@@ -652,6 +652,33 @@ export function createServerSession(client: OpencodeClient) {
       if (count && count > 1) pinned.set(sessionID, count - 1)
     },
     apply,
+    reset() {
+      seen.clear()
+      infoSeen.clear()
+      pinned.clear()
+      requests.clear()
+      inflight.clear()
+      inflightDiff.clear()
+      inflightTodo.clear()
+      optimistic.clear()
+      for (const sessionID of generations.keys()) {
+        generations.set(sessionID, (generations.get(sessionID) ?? 0) + 1)
+      }
+      setData("info", {})
+      setData("session_status", {})
+      setData("session_diff", {})
+      setData("todo", {})
+      setData("permission", {})
+      setData("question", {})
+      setData("message", {})
+      setData("part", {})
+      setData("part_text_accum_delta", {})
+      setMeta("limit", {})
+      setMeta("cursor", {})
+      setMeta("complete", {})
+      setMeta("loading", {})
+      setMeta("at", {})
+    },
   }
 }
 

@@ -6,6 +6,7 @@ import { Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiError, HttpApiGroup, OpenApi } from "effect/unstable/httpapi"
 import { Authorization, PtyConnectAuthorization } from "../middleware/authorization"
 import { InstanceContextMiddleware } from "../middleware/instance-context"
+import { TenantMiddleware } from "../middleware/tenant"
 import {
   WorkspaceRoutingMiddleware,
   WorkspaceRoutingQuery,
@@ -168,5 +169,6 @@ export const PtyConnectApi = HttpApi.make("pty-connect").add(
     .annotateMerge(OpenApi.annotations({ title: "pty", description: "PTY websocket route." }))
     .middleware(InstanceContextMiddleware)
     .middleware(WorkspaceRoutingMiddleware)
-    .middleware(PtyConnectAuthorization),
+    .middleware(PtyConnectAuthorization)
+    .middleware(TenantMiddleware),
 )

@@ -1,17 +1,20 @@
 import { GlobalBus } from "@/bus/global"
 import { InstanceStore } from "@/project/instance-store"
-import { Effect } from "effect"
+import { Effect, Option } from "effect"
+import { PgTenant } from "@opencode-ai/core/database/pg-tenant"
 import { Event } from "./event"
 
-export const emitGlobalDisposed = Effect.sync(() =>
+export const emitGlobalDisposed = Effect.gen(function* () {
+  const tenant = Option.getOrUndefined(yield* Effect.serviceOption(PgTenant.TenantContext))
   GlobalBus.emit("event", {
+    ...(tenant ? { tenant } : {}),
     directory: "global",
     payload: {
       type: Event.Disposed.type,
       properties: {},
     },
-  }),
-)
+  })
+})
 
 export const disposeAllInstancesAndEmitGlobalDisposed = Effect.fn("Server.disposeAllInstancesAndEmitGlobalDisposed")(
   function* (options?: { swallowErrors?: boolean }) {

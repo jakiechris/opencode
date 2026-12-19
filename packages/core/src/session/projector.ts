@@ -3,6 +3,10 @@ export * as SessionProjector from "./projector"
 import { and, desc, eq, gt, or, sql } from "drizzle-orm"
 import { DateTime, Effect, Layer, Schema } from "effect"
 import { Database } from "../database/database"
+import { PgScope } from "../database/pg-scope"
+import { PgSession } from "../database/pg-session"
+import { PgTenant } from "../database/pg-tenant"
+import { PgWorkspace } from "../database/pg-workspace"
 import { EventV2 } from "../event"
 import { LayerNode } from "../effect/layer-node"
 import { SessionEvent } from "./event"
@@ -16,8 +20,17 @@ import { SessionContextEpoch } from "./context-epoch"
 import { MessageTable, PartTable, SessionInputTable, SessionMessageTable, SessionTable } from "./sql"
 import type { DeepMutable } from "../schema"
 import { SessionMessageID } from "./message-id"
+import { SessionSchema } from "./schema"
 
 type DatabaseService = Database.Interface["db"]
+
+type StoredMessageRow = {
+  readonly id: string
+  readonly session_id: string
+  readonly type: SessionMessage.Message["type"]
+  readonly data: Record<string, unknown>
+  readonly seq: number
+}
 
 const decodeMessage = Schema.decodeUnknownSync(SessionMessage.Message)
 const encodeMessage = Schema.encodeSync(SessionMessage.Message)
@@ -60,7 +73,7 @@ function sessionRow(info: SessionV1.SessionInfo): typeof SessionTable.$inferInse
     summary_deletions: info.summary?.deletions,
     summary_files: info.summary?.files,
     summary_diffs: info.summary?.diffs ? [...info.summary.diffs] : undefined,
-    metadata: info.metadata,
+    metadata: PgTenant.sanitizeMetadata(info.metadata),
     cost: info.cost ?? 0,
     tokens_input: (info.tokens ?? { input: 0 }).input,
     tokens_output: (info.tokens ?? { output: 0 }).output,
@@ -90,11 +103,18 @@ function partData(part: (typeof SessionV1.Event.PartUpdated.Type)["data"]["part"
 }
 
 function applyUsage(
-  db: DatabaseService,
-  sessionID: (typeof SessionV1.Event.MessageUpdated.Type)["data"]["sessionID"],
+  database: Database.Interface,
+  sessionID: string,
   value: Usage,
   sign = 1,
 ) {
+  if (database.storage === "postgres") {
+    return Effect.gen(function* () {
+      const scope = yield* PgScope.accessWith(database)
+      yield* PgSession.applyUsage(scope, sessionID, value, sign)
+    })
+  }
+  const db = database.db
   return db
     .update(SessionTable)
     .set({
@@ -106,15 +126,75 @@ function applyUsage(
       tokens_cache_write: sql`${SessionTable.tokens_cache_write} + ${value.tokens.cache.write * sign}`,
       time_updated: sql`${SessionTable.time_updated}`,
     })
-    .where(eq(SessionTable.id, sessionID))
+    .where(eq(SessionTable.id, sessionID as SessionSchema.ID))
     .run()
     .pipe(Effect.orDie)
 }
 
-function run(db: DatabaseService, event: SessionEvent.Event) {
+function run(database: Database.Interface, event: SessionEvent.Event) {
+  if (database.storage === "postgres") {
+    return Effect.gen(function* () {
+      const scope = yield* PgScope.accessWith(database)
+      const decodeRow = (row: PgSession.Row) =>
+        decodeMessage({ ...(row.data as Record<string, unknown>), id: row.id, type: row.type } as SessionMessage.Message)
+      const updateMessage = (message: SessionMessage.Message) => {
+        if (event.durable === undefined) return Effect.die("Durable Session event is missing aggregate sequence")
+        const encoded = encodeMessage(message)
+        const { id, type, ...data } = encoded
+        return PgSession.updateSessionMessage(scope, {
+          id,
+          sessionID: event.data.sessionID,
+          type,
+          timeCreated: DateTime.toEpochMillis(message.time.created),
+          data,
+        })
+      }
+      const appendMessage = (message: SessionMessage.Message) => insertMessage(database, event, message)
+      const adapter: SessionMessageUpdater.Adapter = {
+        getCurrentAssistant() {
+          return Effect.gen(function* () {
+            const row = yield* PgSession.getLatestSessionMessage(scope, {
+              sessionID: event.data.sessionID,
+              type: "assistant",
+            })
+            if (!row) return
+            const message = decodeRow(row)
+            return message.type === "assistant" && !message.time.completed ? message : undefined
+          })
+        },
+        getAssistant(messageID) {
+          return Effect.gen(function* () {
+            const row = yield* PgSession.getSessionMessage(scope, {
+              id: messageID,
+              sessionID: event.data.sessionID,
+            })
+            if (!row || row.type !== "assistant") return
+            const message = decodeRow(row)
+            return message.type === "assistant" ? message : undefined
+          })
+        },
+        getCurrentShell(callID) {
+          return Effect.gen(function* () {
+            const rows = yield* PgSession.listSessionMessagesByType(scope, {
+              sessionID: event.data.sessionID,
+              type: "shell",
+            })
+            return rows
+              .map(decodeRow)
+              .find((message): message is SessionMessage.Shell => message.type === "shell" && message.callID === callID)
+          })
+        },
+        updateAssistant: updateMessage,
+        updateShell: updateMessage,
+        appendMessage,
+      }
+      yield* SessionMessageUpdater.update(adapter, event)
+    })
+  }
+  const db = database.db
   return Effect.gen(function* () {
-    const decodeRow = (row: typeof SessionMessageTable.$inferSelect) =>
-      decodeMessage({ ...row.data, id: row.id, type: row.type })
+    const decodeRow = (row: StoredMessageRow) =>
+      decodeMessage({ ...row.data, id: row.id, type: row.type } as SessionMessage.Message)
     const updateMessage = (message: SessionMessage.Message) => {
       if (event.durable === undefined) return Effect.die("Durable Session event is missing aggregate sequence")
       const encoded = encodeMessage(message)
@@ -131,7 +211,7 @@ function run(db: DatabaseService, event: SessionEvent.Event) {
         .run()
         .pipe(Effect.orDie)
     }
-    const appendMessage = (message: SessionMessage.Message) => insertMessage(db, event, message)
+    const appendMessage = (message: SessionMessage.Message) => insertMessage(database, event, message)
     const adapter: SessionMessageUpdater.Adapter = {
       getCurrentAssistant() {
         return Effect.gen(function* () {
@@ -147,7 +227,7 @@ function run(db: DatabaseService, event: SessionEvent.Event) {
             .get()
             .pipe(Effect.orDie)
           if (!row) return
-          const message = decodeRow(row)
+          const message = decodeRow(row as unknown as StoredMessageRow)
           return message.type === "assistant" && !message.time.completed ? message : undefined
         })
       },
@@ -166,7 +246,7 @@ function run(db: DatabaseService, event: SessionEvent.Event) {
             .get()
             .pipe(Effect.orDie)
           if (!row) return
-          const message = decodeRow(row)
+          const message = decodeRow(row as unknown as StoredMessageRow)
           return message.type === "assistant" ? message : undefined
         })
       },
@@ -180,7 +260,7 @@ function run(db: DatabaseService, event: SessionEvent.Event) {
             .all()
             .pipe(Effect.orDie)
           return rows
-            .map(decodeRow)
+            .map((row) => decodeRow(row as unknown as StoredMessageRow))
             .find((message): message is SessionMessage.Shell => message.type === "shell" && message.callID === callID)
         })
       },
@@ -192,10 +272,24 @@ function run(db: DatabaseService, event: SessionEvent.Event) {
   })
 }
 
-function insertMessage(db: DatabaseService, event: SessionEvent.Event, message: SessionMessage.Message) {
+function insertMessage(database: Database.Interface, event: SessionEvent.Event, message: SessionMessage.Message) {
   if (event.durable === undefined) return Effect.die("Durable Session event is missing aggregate sequence")
   const encoded = encodeMessage(message)
   const { id, type, ...data } = encoded
+  if (database.storage === "postgres") {
+    return Effect.gen(function* () {
+      const scope = yield* PgScope.accessWith(database)
+      yield* PgSession.insertSessionMessage(scope, {
+        id,
+        sessionID: event.data.sessionID,
+        type,
+        seq: event.durable!.seq,
+        timeCreated: DateTime.toEpochMillis(message.time.created),
+        data,
+      })
+    })
+  }
+  const db = database.db
   return db
     .insert(SessionMessageTable)
     .values({
@@ -213,9 +307,20 @@ function insertMessage(db: DatabaseService, event: SessionEvent.Event, message: 
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const events = yield* EventV2.Service
-    const { db } = yield* Database.Service
+    const database = yield* Database.Service
+    const db = database.db
+    const isPg = database.storage === "postgres"
     yield* events.project(SessionV1.Event.Created, (event) =>
       Effect.gen(function* () {
+        if (isPg) {
+          const scope = yield* PgScope.accessWith(database)
+          const stored = yield* PgSession.insertSession(scope, sessionRow(event.data.info) as Record<string, unknown>)
+          if (!stored) return yield* Effect.die(new SessionAlreadyProjected())
+          if (event.data.info.workspaceID) {
+            yield* PgWorkspace.updateTimeUsed(scope, event.data.info.workspaceID)
+          }
+          return
+        }
         const stored = yield* db
           .insert(SessionTable)
           .values(sessionRow(event.data.info))
@@ -235,31 +340,52 @@ export const layer = Layer.effectDiscard(
       }),
     )
     yield* events.project(SessionV1.Event.Updated, (event) =>
-      db
-        .update(SessionTable)
-        .set(sessionRow(event.data.info))
-        .where(eq(SessionTable.id, event.data.sessionID))
-        .run()
-        .pipe(Effect.orDie),
-    )
-    yield* events.project(SessionEvent.Moved, (event) =>
       Effect.gen(function* () {
+        if (isPg) {
+          const scope = yield* PgScope.accessWith(database)
+          yield* PgSession.updateSession(scope, event.data.sessionID, sessionRow(event.data.info) as Record<string, unknown>)
+          return
+        }
         yield* db
           .update(SessionTable)
-          .set({
-            directory: event.data.location.directory,
-            path: event.data.subdirectory,
-            workspace_id: event.data.location.workspaceID ? WorkspaceV2.ID.make(event.data.location.workspaceID) : null,
-            time_updated: DateTime.toEpochMillis(event.data.timestamp),
-          })
+          .set(sessionRow(event.data.info))
           .where(eq(SessionTable.id, event.data.sessionID))
           .run()
           .pipe(Effect.orDie)
-        yield* SessionContextEpoch.reset(db, event.data.sessionID)
+      }),
+    )
+    yield* events.project(SessionEvent.Moved, (event) =>
+      Effect.gen(function* () {
+        const changes = {
+          directory: event.data.location.directory,
+          path: event.data.subdirectory,
+          workspace_id: event.data.location.workspaceID ? WorkspaceV2.ID.make(event.data.location.workspaceID) : null,
+          time_updated: DateTime.toEpochMillis(event.data.timestamp),
+        }
+        if (isPg) {
+          const scope = yield* PgScope.accessWith(database)
+          yield* PgSession.updateSession(scope, event.data.sessionID, changes)
+          yield* SessionContextEpoch.reset(database, event.data.sessionID)
+          return
+        }
+        yield* db
+          .update(SessionTable)
+          .set(changes)
+          .where(eq(SessionTable.id, event.data.sessionID))
+          .run()
+          .pipe(Effect.orDie)
+        yield* SessionContextEpoch.reset(database, event.data.sessionID)
       }),
     )
     yield* events.project(SessionV1.Event.Deleted, (event) =>
-      db.delete(SessionTable).where(eq(SessionTable.id, event.data.sessionID)).run().pipe(Effect.orDie),
+      Effect.gen(function* () {
+        if (isPg) {
+          const scope = yield* PgScope.accessWith(database)
+          yield* PgSession.deleteSession(scope, event.data.sessionID)
+          return
+        }
+        yield* db.delete(SessionTable).where(eq(SessionTable.id, event.data.sessionID)).run().pipe(Effect.orDie)
+      }),
     )
     yield* events.project(SessionV1.Event.MessageUpdated, (event) =>
       Effect.gen(function* () {
@@ -267,6 +393,11 @@ export const layer = Layer.effectDiscard(
         const id = event.data.info.id
         const sessionID = event.data.info.sessionID
         const data = messageData(event.data.info)
+        if (isPg) {
+          const scope = yield* PgScope.accessWith(database)
+          yield* PgSession.upsertMessage(scope, { id, sessionID, timeCreated: time_created, data })
+          return
+        }
         yield* db
           .insert(MessageTable)
           .values({ id, session_id: sessionID, time_created, data })
@@ -277,6 +408,22 @@ export const layer = Layer.effectDiscard(
     )
     yield* events.project(SessionV1.Event.MessageRemoved, (event) =>
       Effect.gen(function* () {
+        if (isPg) {
+          const scope = yield* PgScope.accessWith(database)
+          const rows = yield* PgSession.partsByMessage(scope, {
+            messageID: event.data.messageID,
+            sessionID: event.data.sessionID,
+          })
+          for (const row of rows) {
+            const previous = usage(row.data)
+            if (previous) yield* applyUsage(database, event.data.sessionID, previous, -1)
+          }
+          yield* PgSession.deleteMessage(scope, {
+            id: event.data.messageID,
+            sessionID: event.data.sessionID,
+          })
+          return
+        }
         const rows = yield* db
           .select()
           .from(PartTable)
@@ -285,7 +432,7 @@ export const layer = Layer.effectDiscard(
           .pipe(Effect.orDie)
         for (const row of rows) {
           const previous = usage(row.data)
-          if (previous) yield* applyUsage(db, event.data.sessionID, previous, -1)
+          if (previous) yield* applyUsage(database, event.data.sessionID, previous, -1)
         }
         yield* db
           .delete(MessageTable)
@@ -296,6 +443,20 @@ export const layer = Layer.effectDiscard(
     )
     yield* events.project(SessionV1.Event.PartRemoved, (event) =>
       Effect.gen(function* () {
+        if (isPg) {
+          const scope = yield* PgScope.accessWith(database)
+          const row = yield* PgSession.getPart(scope, {
+            id: event.data.partID,
+            sessionID: event.data.sessionID,
+          })
+          const previous = row && usage(row.data)
+          if (previous) yield* applyUsage(database, event.data.sessionID, previous, -1)
+          yield* PgSession.deletePart(scope, {
+            id: event.data.partID,
+            sessionID: event.data.sessionID,
+          })
+          return
+        }
         const row = yield* db
           .select()
           .from(PartTable)
@@ -303,7 +464,7 @@ export const layer = Layer.effectDiscard(
           .get()
           .pipe(Effect.orDie)
         const previous = row && usage(row.data)
-        if (previous) yield* applyUsage(db, event.data.sessionID, previous, -1)
+        if (previous) yield* applyUsage(database, event.data.sessionID, previous, -1)
         yield* db
           .delete(PartTable)
           .where(and(eq(PartTable.id, event.data.partID), eq(PartTable.session_id, event.data.sessionID)))
@@ -317,6 +478,22 @@ export const layer = Layer.effectDiscard(
         const messageID = event.data.part.messageID
         const sessionID = event.data.part.sessionID
         const data = partData(event.data.part)
+        const next = usage(event.data.part)
+        if (isPg) {
+          const scope = yield* PgScope.accessWith(database)
+          const row = yield* PgSession.getPart(scope, { id, sessionID })
+          yield* PgSession.upsertPart(scope, {
+            id,
+            messageID,
+            sessionID,
+            timeCreated: event.data.time,
+            data,
+          })
+          const previous = row && usage(row.data)
+          if (previous) yield* applyUsage(database, row!.session_id as string, previous, -1)
+          if (next) yield* applyUsage(database, sessionID, next)
+          return
+        }
         const row = yield* db.select().from(PartTable).where(eq(PartTable.id, id)).get().pipe(Effect.orDie)
         yield* db
           .insert(PartTable)
@@ -325,34 +502,48 @@ export const layer = Layer.effectDiscard(
           .run()
           .pipe(Effect.orDie)
         const previous = row && usage(row.data)
-        const next = usage(event.data.part)
-        if (previous) yield* applyUsage(db, row.session_id, previous, -1)
-        if (next) yield* applyUsage(db, sessionID, next)
+        if (previous) yield* applyUsage(database, row.session_id, previous, -1)
+        if (next) yield* applyUsage(database, sessionID, next)
       }),
     )
     yield* events.project(SessionEvent.AgentSwitched, (event) =>
-      db
-        .update(SessionTable)
-        .set({ agent: event.data.agent, time_updated: DateTime.toEpochMillis(event.data.timestamp) })
-        .where(eq(SessionTable.id, event.data.sessionID))
-        .run()
-        .pipe(Effect.orDie, Effect.andThen(run(db, event))),
+      Effect.gen(function* () {
+        const changes = { agent: event.data.agent, time_updated: DateTime.toEpochMillis(event.data.timestamp) }
+        if (isPg) {
+          const scope = yield* PgScope.accessWith(database)
+          yield* PgSession.updateSession(scope, event.data.sessionID, changes)
+        } else {
+          yield* db
+            .update(SessionTable)
+            .set(changes)
+            .where(eq(SessionTable.id, event.data.sessionID))
+            .run()
+            .pipe(Effect.orDie)
+        }
+        yield* run(database, event)
+      }),
     )
     yield* events.project(SessionEvent.ModelSwitched, (event) =>
       Effect.gen(function* () {
-        yield* db
-          .update(SessionTable)
-          .set({ model: event.data.model, time_updated: DateTime.toEpochMillis(event.data.timestamp) })
-          .where(eq(SessionTable.id, event.data.sessionID))
-          .run()
-          .pipe(Effect.orDie)
-        yield* run(db, event)
+        const changes = { model: event.data.model, time_updated: DateTime.toEpochMillis(event.data.timestamp) }
+        if (isPg) {
+          const scope = yield* PgScope.accessWith(database)
+          yield* PgSession.updateSession(scope, event.data.sessionID, changes)
+        } else {
+          yield* db
+            .update(SessionTable)
+            .set(changes)
+            .where(eq(SessionTable.id, event.data.sessionID))
+            .run()
+            .pipe(Effect.orDie)
+        }
+        yield* run(database, event)
       }),
     )
     yield* events.project(SessionEvent.Prompted, (event) =>
       Effect.gen(function* () {
         if (event.durable === undefined) return yield* Effect.die("Durable Session event is missing aggregate sequence")
-        yield* SessionInput.projectPrompted(db, {
+        yield* SessionInput.projectPrompted(database, {
           id: event.data.messageID,
           sessionID: event.data.sessionID,
           prompt: event.data.prompt,
@@ -360,13 +551,13 @@ export const layer = Layer.effectDiscard(
           timeCreated: event.data.timestamp,
           promotedSeq: event.durable.seq,
         })
-        yield* run(db, event)
+        yield* run(database, event)
       }),
     )
     yield* events.project(SessionEvent.PromptAdmitted, (event) =>
       Effect.gen(function* () {
         if (event.durable === undefined) return yield* Effect.die("Durable Session event is missing aggregate sequence")
-        yield* SessionInput.projectAdmitted(db, {
+        yield* SessionInput.projectAdmitted(database, {
           admittedSeq: event.durable.seq,
           id: event.data.messageID,
           sessionID: event.data.sessionID,
@@ -376,46 +567,79 @@ export const layer = Layer.effectDiscard(
         })
       }),
     )
-    yield* events.project(SessionEvent.ContextUpdated, (event) => run(db, event))
-    yield* events.project(SessionEvent.Synthetic, (event) => run(db, event))
-    yield* events.project(SessionEvent.Shell.Started, (event) => run(db, event))
-    yield* events.project(SessionEvent.Shell.Ended, (event) => run(db, event))
-    yield* events.project(SessionEvent.Step.Started, (event) => run(db, event))
-    yield* events.project(SessionEvent.Step.Ended, (event) => run(db, event))
-    yield* events.project(SessionEvent.Step.Failed, (event) => run(db, event))
-    yield* events.project(SessionEvent.Text.Started, (event) => run(db, event))
-    yield* events.project(SessionEvent.Text.Ended, (event) => run(db, event))
-    yield* events.project(SessionEvent.Tool.Input.Started, (event) => run(db, event))
-    yield* events.project(SessionEvent.Tool.Input.Ended, (event) => run(db, event))
-    yield* events.project(SessionEvent.Tool.Called, (event) => run(db, event))
-    yield* events.project(SessionEvent.Tool.Progress, (event) => run(db, event))
-    yield* events.project(SessionEvent.Tool.Success, (event) => run(db, event))
-    yield* events.project(SessionEvent.Tool.Failed, (event) => run(db, event))
-    yield* events.project(SessionEvent.Reasoning.Started, (event) => run(db, event))
-    yield* events.project(SessionEvent.Reasoning.Ended, (event) => run(db, event))
-    // yield* events.project(SessionEvent.Retried, (event) => run(db, event))
-    yield* events.project(SessionEvent.Compaction.Ended, (event) => run(db, event))
+    yield* events.project(SessionEvent.ContextUpdated, (event) => run(database, event))
+    yield* events.project(SessionEvent.Synthetic, (event) => run(database, event))
+    yield* events.project(SessionEvent.Shell.Started, (event) => run(database, event))
+    yield* events.project(SessionEvent.Shell.Ended, (event) => run(database, event))
+    yield* events.project(SessionEvent.Step.Started, (event) => run(database, event))
+    yield* events.project(SessionEvent.Step.Ended, (event) => run(database, event))
+    yield* events.project(SessionEvent.Step.Failed, (event) => run(database, event))
+    yield* events.project(SessionEvent.Text.Started, (event) => run(database, event))
+    yield* events.project(SessionEvent.Text.Ended, (event) => run(database, event))
+    yield* events.project(SessionEvent.Tool.Input.Started, (event) => run(database, event))
+    yield* events.project(SessionEvent.Tool.Input.Ended, (event) => run(database, event))
+    yield* events.project(SessionEvent.Tool.Called, (event) => run(database, event))
+    yield* events.project(SessionEvent.Tool.Progress, (event) => run(database, event))
+    yield* events.project(SessionEvent.Tool.Success, (event) => run(database, event))
+    yield* events.project(SessionEvent.Tool.Failed, (event) => run(database, event))
+    yield* events.project(SessionEvent.Reasoning.Started, (event) => run(database, event))
+    yield* events.project(SessionEvent.Reasoning.Ended, (event) => run(database, event))
+    // yield* events.project(SessionEvent.Retried, (event) => run(database, event))
+    yield* events.project(SessionEvent.Compaction.Ended, (event) => run(database, event))
     yield* events.project(SessionEvent.RevertEvent.Staged, (event) =>
-      db
-        .update(SessionTable)
-        .set({
+      Effect.gen(function* () {
+        const changes = {
           revert: { ...event.data.revert, files: event.data.revert.files ? [...event.data.revert.files] : undefined },
           time_updated: DateTime.toEpochMillis(event.data.timestamp),
-        })
-        .where(eq(SessionTable.id, event.data.sessionID))
-        .run()
-        .pipe(Effect.orDie, Effect.asVoid),
+        }
+        if (isPg) {
+          const scope = yield* PgScope.accessWith(database)
+          yield* PgSession.updateSession(scope, event.data.sessionID, changes)
+          return
+        }
+        yield* db
+          .update(SessionTable)
+          .set(changes)
+          .where(eq(SessionTable.id, event.data.sessionID))
+          .run()
+          .pipe(Effect.orDie)
+      }),
     )
     yield* events.project(SessionEvent.RevertEvent.Cleared, (event) =>
-      db
-        .update(SessionTable)
-        .set({ revert: null, time_updated: DateTime.toEpochMillis(event.data.timestamp) })
-        .where(eq(SessionTable.id, event.data.sessionID))
-        .run()
-        .pipe(Effect.orDie, Effect.asVoid),
+      Effect.gen(function* () {
+        const changes = { revert: null, time_updated: DateTime.toEpochMillis(event.data.timestamp) }
+        if (isPg) {
+          const scope = yield* PgScope.accessWith(database)
+          yield* PgSession.updateSession(scope, event.data.sessionID, changes)
+          return
+        }
+        yield* db
+          .update(SessionTable)
+          .set(changes)
+          .where(eq(SessionTable.id, event.data.sessionID))
+          .run()
+          .pipe(Effect.orDie)
+      }),
     )
     yield* events.project(SessionEvent.RevertEvent.Committed, (event) =>
       Effect.gen(function* () {
+        if (isPg) {
+          const scope = yield* PgScope.accessWith(database)
+          const boundary = yield* PgSession.sessionMessageSeq(scope, {
+            sessionID: event.data.sessionID,
+            id: event.data.messageID,
+          })
+          if (boundary === undefined)
+            return yield* Effect.die(`Revert boundary message not found: ${event.data.messageID}`)
+          yield* PgSession.deleteSessionMessagesAfter(scope, event.data.sessionID, boundary)
+          yield* PgSession.sessionInputDeleteAfter(scope, event.data.sessionID, boundary)
+          yield* PgSession.updateSession(scope, event.data.sessionID, {
+            revert: null,
+            time_updated: DateTime.toEpochMillis(event.data.timestamp),
+          })
+          yield* SessionContextEpoch.reset(database, event.data.sessionID)
+          return
+        }
         const boundary = yield* db
           .select({ seq: SessionMessageTable.seq })
           .from(SessionMessageTable)
@@ -451,7 +675,7 @@ export const layer = Layer.effectDiscard(
           .where(eq(SessionTable.id, event.data.sessionID))
           .run()
           .pipe(Effect.orDie)
-        yield* SessionContextEpoch.reset(db, event.data.sessionID)
+        yield* SessionContextEpoch.reset(database, event.data.sessionID)
       }),
     )
   }),

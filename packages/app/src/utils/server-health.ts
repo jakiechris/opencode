@@ -1,10 +1,11 @@
 import { usePlatform } from "@/context/platform"
 import { ServerConnection } from "@/context/server"
 import { createSdkForServer } from "./server"
+import { setTenantState } from "./tenant"
 import { Accessor, createEffect, onCleanup } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 
-export type ServerHealth = { healthy: boolean; version?: string }
+export type ServerHealth = { healthy: boolean; version?: string; storage?: "sqlite" | "postgres" }
 
 interface CheckServerHealthOptions {
   timeoutMs?: number
@@ -89,7 +90,16 @@ export async function checkServerHealth(
       signal,
     })
       .global.health()
-      .then((x) => (x.error ? next(count, x.error) : { healthy: x.data?.healthy === true, version: x.data?.version }))
+      .then((x) => {
+        if (x.error) return next(count, x.error)
+        const storage = x.data?.storage
+        setTenantState(server.url, storage === "postgres" ? "required" : "off")
+        return {
+          healthy: x.data?.healthy === true,
+          ...(x.data?.version !== undefined ? { version: x.data.version } : {}),
+          ...(storage !== undefined ? { storage } : {}),
+        }
+      })
       .catch((error) => next(count, error))
   return attempt(0).finally(() => timeout?.clear?.())
 }

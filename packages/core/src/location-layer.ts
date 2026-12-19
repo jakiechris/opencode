@@ -1,4 +1,4 @@
-import { Layer, LayerMap } from "effect"
+import { Layer, LayerMap, RcMap, Effect } from "effect"
 import { Location } from "./location"
 import { Policy } from "./policy"
 import { Config } from "./config"
@@ -46,9 +46,33 @@ import * as SessionRunnerLLM from "./session/runner/llm"
 import { SessionRunnerModel } from "./session/runner/model"
 import { SystemContextBuiltIns } from "./system-context/builtins"
 import { FetchHttpClient } from "effect/unstable/http"
+import { PgTenant } from "./database/pg-tenant"
+
+export interface Key extends Location.Ref {
+  readonly tenant?: PgTenant.Tenant
+}
+
+export const locationKey = (ref: Location.Ref, tenant?: PgTenant.Tenant): Key =>
+  tenant ? { ...ref, tenant } : ref
+
+export const invalidateDirectory = <I, E>(
+  locations: LayerMap.LayerMap<Key, I, E>,
+  directory: string,
+  tenant?: PgTenant.Tenant,
+) =>
+  Effect.gen(function* () {
+    const keys = yield* RcMap.keys(locations.rcMap)
+    yield* Effect.forEach(
+      [...keys].filter((key) => key.directory === directory && key.tenant === tenant),
+      (key) => locations.invalidate(key),
+      { discard: true },
+    )
+  })
 
 export class LocationServiceMap extends LayerMap.Service<LocationServiceMap>()("@opencode/example/LocationServiceMap", {
-  lookup: (ref: Location.Ref) => {
+  lookup: (key: Key) => {
+    const ref = Location.Ref.make({ directory: key.directory, workspaceID: key.workspaceID })
+    const tenant = key.tenant
     const location = Location.layer(ref)
     const systemContext = SystemContextBuiltIns.locationLayer
     const base = Layer.mergeAll(
@@ -103,7 +127,7 @@ export class LocationServiceMap extends LayerMap.Service<LocationServiceMap>()("
     // have a location
     const projectCopyRefresh = Layer.effectDiscard(ProjectCopy.refreshAfterBoot).pipe(Layer.provide(services))
 
-    return Layer.mergeAll(
+    const built = Layer.mergeAll(
       services,
       image,
       mutation,
@@ -116,6 +140,7 @@ export class LocationServiceMap extends LayerMap.Service<LocationServiceMap>()("
       referenceGuidance,
       projectCopyRefresh,
     ).pipe(Layer.fresh)
+    return tenant ? built.pipe(Layer.provide(Layer.succeed(PgTenant.TenantContext, tenant))) : built
   },
   idleTimeToLive: "60 minutes",
   dependencies: [

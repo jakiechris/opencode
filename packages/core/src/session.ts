@@ -1,7 +1,7 @@
 export * as SessionV2 from "./session"
 export * from "./session/schema"
 
-import { DateTime, Effect, Layer, Schema, Context, Stream } from "effect"
+import { DateTime, Effect, Layer, Option, Schema, Context, Stream } from "effect"
 import { ListAnchor } from "@opencode-ai/schema/session"
 import { and, asc, desc, eq, gt, like, lt, or, type SQL } from "drizzle-orm"
 import { ProjectV2 } from "./project"
@@ -21,6 +21,10 @@ import { SessionV1 } from "./v1/session"
 import { InstallationVersion } from "./installation/version"
 import { Slug } from "./util/slug"
 import { ProjectTable } from "./project/sql"
+import { PgScope } from "./database/pg-scope"
+import { PgSession } from "./database/pg-session"
+import { PgProject } from "./database/pg-project"
+import { PgTenant } from "./database/pg-tenant"
 import path from "path"
 import { fromRow } from "./session/info"
 import { SessionRunner } from "./session/runner/index"
@@ -171,12 +175,13 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/v2
 
 export const layer = Layer.unwrap(
   Effect.promise(() => import("./location-layer")).pipe(
-    Effect.map(({ LocationServiceMap }) =>
+    Effect.map(({ LocationServiceMap, locationKey }) =>
       Layer.effect(
         Service,
         Effect.gen(function* () {
           const database = yield* Database.Service
           const db = database.db
+          const isPg = database.storage === "postgres"
           const events = yield* EventV2.Service
           const projects = yield* ProjectV2.Service
           const execution = yield* SessionExecution.Service
@@ -184,8 +189,15 @@ export const layer = Layer.unwrap(
           const locations = yield* LocationServiceMap
           const decodeMessage = Schema.decodeUnknownEffect(SessionMessage.Message)
           const isDurableSessionEvent = Schema.is(SessionEvent.Durable)
-          const decode = (row: typeof SessionMessageTable.$inferSelect) =>
-            decodeMessage({ ...row.data, id: row.id, type: row.type }).pipe(
+          type MessageRow = {
+            readonly id: string
+            readonly session_id: string
+            readonly seq: number
+            readonly type: SessionMessage.Message["type"]
+            readonly data: Record<string, unknown>
+          }
+          const decode = (row: MessageRow) =>
+            decodeMessage({ ...row.data, id: row.id, type: row.type } as SessionMessage.Message).pipe(
               Effect.mapError(
                 () =>
                   new MessageDecodeError({
@@ -201,12 +213,22 @@ export const layer = Layer.unwrap(
               const recorded = yield* store.get(sessionID)
               if (recorded) return recorded
               const project = yield* projects.resolve(input.location.directory)
-              yield* db
-                .insert(ProjectTable)
-                .values({ id: project.id, worktree: project.directory, vcs: project.vcs?.type, sandboxes: [] })
-                .onConflictDoNothing()
-                .run()
-                .pipe(Effect.orDie)
+              if (isPg) {
+                const scope = yield* PgScope.accessWith(database)
+                yield* PgProject.insertProject(scope, {
+                  id: project.id,
+                  worktree: project.directory,
+                  vcs: project.vcs?.type,
+                  sandboxes: [],
+                })
+              } else {
+                yield* db
+                  .insert(ProjectTable)
+                  .values({ id: project.id, worktree: project.directory, vcs: project.vcs?.type, sandboxes: [] })
+                  .onConflictDoNothing()
+                  .run()
+                  .pipe(Effect.orDie)
+              }
               const now = Date.now()
               const info = SessionV1.SessionInfo.make({
                 id: sessionID,
@@ -260,6 +282,21 @@ export const layer = Layer.unwrap(
               const direction = input.anchor?.direction ?? "next"
               const requestedOrder = input.order ?? "desc"
               const order = direction === "previous" ? (requestedOrder === "asc" ? "desc" : "asc") : requestedOrder
+              if (isPg) {
+                const scope = yield* PgScope.accessWith(database)
+                const rows = yield* PgSession.listSessions(scope, {
+                  directory: "directory" in input ? input.directory : undefined,
+                  workspaceID: input.workspaceID,
+                  project: "project" in input ? input.project : undefined,
+                  search: input.search,
+                  order,
+                  anchor: input.anchor ? { time: input.anchor.time, id: input.anchor.id } : undefined,
+                  limit: input.limit,
+                })
+                return (direction === "previous" ? rows.toReversed() : rows).map((row) =>
+                  fromRow(row as unknown as typeof SessionTable.$inferSelect),
+                )
+              }
               const sortColumn = SessionTable.time_created
               const conditions: SQL[] = []
               if ("directory" in input) conditions.push(eq(SessionTable.directory, input.directory))
@@ -297,6 +334,28 @@ export const layer = Layer.unwrap(
               const direction = input.cursor?.direction ?? "next"
               const requestedOrder = input.order ?? "desc"
               const order = direction === "previous" ? (requestedOrder === "asc" ? "desc" : "asc") : requestedOrder
+              if (isPg) {
+                const scope = yield* PgScope.accessWith(database)
+                const anchor = input.cursor
+                  ? yield* PgSession.sessionMessageSeq(scope, {
+                      sessionID: input.sessionID,
+                      id: input.cursor.id,
+                    })
+                  : undefined
+                if (input.cursor && anchor === undefined) return []
+                const rows = yield* PgSession.listSessionMessages(scope, {
+                  sessionID: input.sessionID,
+                  order,
+                  boundary: anchor === undefined
+                    ? undefined
+                    : { seq: anchor, mode: order === "asc" ? "gt" : "lt" },
+                  limit: input.limit,
+                })
+                return yield* Effect.forEach(
+                  (direction === "previous" ? rows.toReversed() : rows) as unknown as MessageRow[],
+                  decode,
+                )
+              }
               const anchor = input.cursor
                 ? yield* db
                     .select({ seq: SessionMessageTable.seq })
@@ -327,7 +386,10 @@ export const layer = Layer.unwrap(
               const rows = yield* (input.limit === undefined ? query.all() : query.limit(input.limit).all()).pipe(
                 Effect.orDie,
               )
-              return yield* Effect.forEach(direction === "previous" ? rows.toReversed() : rows, decode)
+              return yield* Effect.forEach(
+                (direction === "previous" ? rows.toReversed() : rows) as unknown as MessageRow[],
+                decode,
+              )
             }),
             message: Effect.fn("V2Session.message")(function* (input) {
               const stored = yield* store.message(input.messageID)
@@ -350,7 +412,7 @@ export const layer = Layer.unwrap(
                   const messageID = input.id ?? SessionMessage.ID.create()
                   const delivery = input.delivery ?? "steer"
                   const expected = { sessionID: input.sessionID, messageID, prompt: input.prompt, delivery }
-                  const admitted = yield* SessionInput.admit(db, events, {
+                  const admitted = yield* SessionInput.admit(database, events, {
                     id: messageID,
                     sessionID: input.sessionID,
                     prompt: input.prompt,
@@ -411,17 +473,19 @@ export const layer = Layer.unwrap(
             revert: {
               stage: Effect.fn("V2Session.revert.stage")(function* (input) {
                 const session = yield* result.get(input.sessionID)
+                const tenant = Option.getOrUndefined(yield* Effect.serviceOption(PgTenant.TenantContext))
                 return yield* SessionRevert.stage({ session, messageID: input.messageID, files: input.files }).pipe(
                   Effect.provideService(Database.Service, database),
                   Effect.provideService(EventV2.Service, events),
-                  Effect.provide(locations.get(session.location)),
+                  Effect.provide(locations.get(locationKey(session.location, tenant))),
                 )
               }),
               clear: Effect.fn("V2Session.revert.clear")(function* (sessionID) {
                 const session = yield* result.get(sessionID)
+                const tenant = Option.getOrUndefined(yield* Effect.serviceOption(PgTenant.TenantContext))
                 yield* SessionRevert.clear(session).pipe(
                   Effect.provideService(EventV2.Service, events),
-                  Effect.provide(locations.get(session.location)),
+                  Effect.provide(locations.get(locationKey(session.location, tenant))),
                 )
               }),
               commit: Effect.fn("V2Session.revert.commit")(function* (sessionID) {

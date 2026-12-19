@@ -3,6 +3,8 @@ export * as PermissionSaved from "./saved"
 import { eq } from "drizzle-orm"
 import { Context, Effect, Layer, Schema } from "effect"
 import { Database } from "../database/database"
+import { PgPermission } from "../database/pg-permission"
+import { PgScope } from "../database/pg-scope"
 import { ProjectV2 } from "../project"
 import { PermissionTable } from "./sql"
 import { PermissionSaved } from "@opencode-ai/schema/permission-saved"
@@ -36,9 +38,23 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/v2
 export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
-    const { db } = yield* Database.Service
+    const database = yield* Database.Service
+    const db = database.db
+    const isPg = database.storage === "postgres"
 
     const list = Effect.fn("PermissionSaved.list")(function* (input?: ListInput) {
+      if (isPg) {
+        const scope = yield* PgScope.accessWith(database)
+        const rows = yield* PgPermission.list(scope, input?.projectID)
+        return rows.map(
+          (row): Info => ({
+            id: row.id as ID,
+            projectID: row.project_id as ProjectV2.ID,
+            action: row.action,
+            resource: row.resource,
+          }),
+        )
+      }
       const rows = yield* db
         .select()
         .from(PermissionTable)
@@ -52,6 +68,11 @@ export const layer = Layer.effect(
 
     const add = Effect.fn("PermissionSaved.add")(function* (input: AddInput) {
       if (!input.resources.length) return
+      if (isPg) {
+        const scope = yield* PgScope.accessWith(database)
+        yield* PgPermission.add(scope, { ...input, id: () => ID.create() })
+        return
+      }
       yield* db
         .insert(PermissionTable)
         .values(
@@ -68,6 +89,11 @@ export const layer = Layer.effect(
     })
 
     const remove = Effect.fn("PermissionSaved.remove")(function* (id: ID) {
+      if (isPg) {
+        const scope = yield* PgScope.accessWith(database)
+        yield* PgPermission.remove(scope, id)
+        return
+      }
       yield* db.delete(PermissionTable).where(eq(PermissionTable.id, id)).run().pipe(Effect.orDie)
     })
 

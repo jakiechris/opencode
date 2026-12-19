@@ -1,3 +1,4 @@
+import { PgTenant } from "@opencode-ai/core/database/pg-tenant"
 import { PermissionV1 } from "@opencode-ai/core/v1/permission"
 import { Agent } from "@/agent/agent"
 import { SessionV1 } from "@opencode-ai/core/v1/session"
@@ -33,6 +34,7 @@ import {
   ExportQuery,
   ForkPayload,
   ImportPayload,
+  ImportQuery,
   InitPayload,
   ListQuery,
   MessagesQuery,
@@ -44,6 +46,7 @@ import {
   UpdatePayload,
 } from "../groups/session"
 import { PermissionNotFoundError } from "../errors"
+import { RequestMetaContext } from "../middleware/tenant"
 import { WorkspaceRoutingQuery } from "../middleware/workspace-routing"
 import * as SessionError from "./session-errors"
 
@@ -224,7 +227,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
 
     const importSession = Effect.fn("SessionHttpApi.importSession")(function* (ctx: {
       payload: typeof ImportPayload.Type
-      query: typeof WorkspaceRoutingQuery.Type
+      query: typeof ImportQuery.Type
     }) {
       const instance = yield* InstanceState.context
       const base = {
@@ -239,11 +242,10 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       }
       // Incremental mode when the client supplies an offset: it must match the
       // session's current message count, otherwise the request is rejected.
-      const id = ctx.payload.offset === undefined
-        ? yield* restoreSessionData(base)
-        : yield* importMessagesAt({ ...base, offset: ctx.payload.offset }).pipe(
-            Effect.mapError(() => new HttpApiError.BadRequest({})),
-          )
+      const id = yield* (ctx.payload.offset === undefined
+        ? restoreSessionData(base)
+        : importMessagesAt({ ...base, offset: ctx.payload.offset })
+      ).pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
       return yield* SessionError.mapStorageNotFound(session.get(SessionID.make(id)))
     })
 
@@ -256,7 +258,10 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
         yield* session.setTitle({ sessionID: ctx.params.sessionID, title: ctx.payload.title })
       }
       if (ctx.payload.metadata !== undefined) {
-        yield* session.setMetadata({ sessionID: ctx.params.sessionID, metadata: ctx.payload.metadata })
+        yield* session.setMetadata({
+          sessionID: ctx.params.sessionID,
+          metadata: PgTenant.sanitizeMetadata(ctx.payload.metadata) ?? {},
+        })
       }
       if (ctx.payload.permission !== undefined) {
         yield* session.setPermission({
@@ -367,25 +372,30 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     // ShellTool.shellEnv).
     const messageMeta = Effect.fn("SessionHttpApi.messageMeta")(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest
+      const context = yield* Effect.serviceOption(RequestMetaContext)
+      if (Option.isSome(context) && context.value !== undefined) return context.value.metadata
       const raw = request.headers["x-message-meta"]
       if (typeof raw !== "string") return undefined
       const parsed = yield* tryParseJson(raw)
       if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
         return yield* Effect.fail(new HttpApiError.BadRequest({}))
       }
-      return parsed as Record<string, unknown>
+      return PgTenant.sanitizeMetadata(parsed as Record<string, unknown>)
     })
 
     const applyMessageMeta = Effect.fn("SessionHttpApi.applyMessageMeta")(function* (sessionID: SessionID) {
       const meta = yield* messageMeta()
       if (meta === undefined) return
-      const info = yield* session.get(sessionID)
+      const info = yield* requireSession(sessionID)
       const current = info.metadata ?? {}
-      const merged = { ...current, ...meta }
+      const merged = PgTenant.sanitizeMetadata({ ...current, ...meta }) ?? {}
       // Keep the value in process for this request so LLM.run does not need a
       // session row round trip; persist it in the background.
-      SessionRequestMeta.set(sessionID, merged)
-      yield* session.setMetadata({ sessionID, metadata: merged }).pipe(Effect.forkDetach)
+      const tenant = yield* Effect.serviceOption(PgTenant.TenantContext)
+      SessionRequestMeta.set(sessionID, merged, tenant._tag === "Some" ? tenant.value : undefined)
+      yield* session
+        .setMetadata({ sessionID, metadata: merged })
+        .pipe(Effect.ignore, Effect.forkDetach)
     })
 
     const prompt = Effect.fn("SessionHttpApi.prompt")(function* (ctx: {
@@ -397,15 +407,17 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       const instanceCtx = yield* InstanceRef
       // Race the LLM run against a dispose signal so that if the instance is
       // torn down mid-request we return 503 instead of dropping the connection.
+      const tenant = yield* Effect.serviceOption(PgTenant.TenantContext)
+      const disposing = instanceCtx
+        ? awaitDisposing(instanceCtx.directory, tenant._tag === "Some" ? tenant.value : undefined).pipe(
+            Effect.flatMap(() => Effect.fail(new HttpApiError.ServiceUnavailable({}))),
+          )
+        : Effect.never
       const message = yield* Effect.race(
         promptSvc
           .prompt({ ...ctx.payload, sessionID: ctx.params.sessionID })
           .pipe(Effect.mapError(() => new HttpApiError.BadRequest({}))),
-        instanceCtx
-          ? awaitDisposing(instanceCtx.directory).pipe(
-              Effect.flatMap(() => Effect.fail(new HttpApiError.ServiceUnavailable({}))),
-            )
-          : Effect.never,
+        disposing,
       )
       return HttpServerResponse.stream(Stream.make(JSON.stringify(message)).pipe(Stream.encodeText), {
         contentType: "application/json",
@@ -469,6 +481,18 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       payload: typeof PermissionResponsePayload.Type
     }) {
       yield* requireSession(ctx.params.sessionID)
+      const pending = yield* permissionSvc.list()
+      const owned = pending.some(
+        (request) => request.id === ctx.params.permissionID && request.sessionID === ctx.params.sessionID,
+      )
+      if (!owned) {
+        return yield* Effect.fail(
+          new PermissionNotFoundError({
+            requestID: String(ctx.params.permissionID),
+            message: `Permission request not found: ${ctx.params.permissionID}`,
+          }),
+        )
+      }
       yield* permissionSvc.reply({ requestID: ctx.params.permissionID, reply: ctx.payload.response }).pipe(
         Effect.catchTag("Permission.NotFoundError", (error) =>
           Effect.fail(
@@ -512,6 +536,9 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       ) {
         return yield* new HttpApiError.BadRequest({})
       }
+      yield* SessionError.mapStorageNotFound(
+        MessageV2.get({ sessionID: ctx.params.sessionID, messageID: ctx.params.messageID }),
+      )
       return yield* session.updatePart(payload)
     })
 

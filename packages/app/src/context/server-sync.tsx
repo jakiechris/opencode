@@ -1,7 +1,7 @@
 import type { Config, OpencodeClient, Path, Project, ProviderAuthResponse } from "@opencode-ai/sdk/v2/client"
 import { showToast } from "@/utils/toast"
 import { getFilename } from "@opencode-ai/core/util/path"
-import { type Accessor, batch, createMemo, getOwner, onCleanup, onMount, untrack } from "solid-js"
+import { type Accessor, batch, createEffect, createMemo, createSignal, getOwner, onCleanup, onMount, untrack } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import { useLanguage } from "@/context/language"
 import type { InitError } from "../pages/error"
@@ -23,7 +23,7 @@ import { trimSessions } from "./global-sync/session-trim"
 import type { ProjectMeta } from "./global-sync/types"
 import { SESSION_RECENT_LIMIT } from "./global-sync/types"
 import { formatServerError } from "@/utils/server-errors"
-import { queryOptions, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/solid-query"
+import { isCancelledError, queryOptions, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/solid-query"
 import { createRefreshQueue } from "./global-sync/queue"
 import { directoryKey } from "./global-sync/utils"
 import { PathKey } from "@/utils/path-key"
@@ -38,6 +38,7 @@ import type { ServerScope } from "@/utils/server-scope"
 import { persisted } from "@/utils/persist"
 import { toggleMcp } from "./global-sync/mcp"
 import { createServerSession } from "./server-session"
+import { activeTenant, onActiveTenantChange, onTenantStateChange, tenantState } from "@/utils/tenant"
 
 type GlobalStore = {
   ready: boolean
@@ -85,6 +86,28 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
   const sessionLoads = new Map<string, Promise<void>>()
   const sessionMeta = new Map<string, { limit: number }>()
 
+  const [tenantStatus, setTenantStatus] = createSignal(tenantState(serverSDK.url))
+  const [tenantActive, setTenantActive] = createSignal(activeTenant(serverSDK.url))
+  // Bumped whenever tenant-scoped child stores and query caches are discarded so
+  // memoized consumers re-create their child store instead of holding a disposed one.
+  const [tenantRevision, setTenantRevision] = createSignal(0)
+  const tenantReady = createMemo(() => {
+    const state = tenantStatus()
+    if (state === "off") return true
+    return state === "required" && tenantActive() !== undefined
+  })
+  const tenantSignature = () => {
+    const active = tenantActive()
+    return `${tenantStatus()}\0${active?.app_id ?? ""}\0${active?.user_id ?? ""}`
+  }
+  let loadedTenant: string | undefined
+
+  const unsubTenantState = onTenantStateChange(serverSDK.url, () => {
+    setTenantStatus(tenantState(serverSDK.url))
+    setTenantActive(activeTenant(serverSDK.url))
+  })
+  onCleanup(unsubTenantState)
+
   const sdkFor = (directory: string) => {
     const key = directoryKey(directory)
     const cached = sdkCache.get(key)
@@ -100,7 +123,11 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
   const queryOptionsApi = makeQueryOptionsApi(serverSDK.scope, () => serverSDK.client, sdkFor)
 
   const [configQuery, providerQuery, pathQuery] = useQueries(() => ({
-    queries: [queryOptionsApi.globalConfig(), queryOptionsApi.providers(null), queryOptionsApi.path(null)],
+    queries: [
+      { ...queryOptionsApi.globalConfig(), enabled: tenantReady() },
+      { ...queryOptionsApi.providers(null), enabled: tenantReady() },
+      { ...queryOptionsApi.path(null), enabled: tenantReady() },
+    ],
   }))
 
   const [globalStore, setGlobalStore] = createStore<GlobalStore>({
@@ -154,16 +181,22 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
 
   const bootstrap = useQuery(() => ({
     queryKey: [serverSDK.scope, "bootstrap"],
+    enabled: tenantReady(),
     queryFn: async () => {
+      const revision = tenantRevision()
       await bootstrapGlobal({
         serverSDK: serverSDK.client,
         scope: serverSDK.scope,
         requestFailedTitle: language.t("common.requestFailed"),
         translate: language.t,
         formatMoreCount: (count) => language.t("common.moreCountSuffix", { count }),
-        setGlobalStore: setBootStore,
+        setGlobalStore: ((...input: unknown[]) => {
+          if (revision !== tenantRevision()) return
+          return (setBootStore as (...args: unknown[]) => unknown)(...input)
+        }) as typeof setBootStore,
         queryClient,
       })
+      if (revision !== tenantRevision()) return bootedAt
       bootedAt = Date.now()
       return bootedAt
     },
@@ -198,6 +231,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       void bootstrapInstance(directory)
     },
     onMcp: (directory, setStore) => {
+      if (!tenantReady()) return
       void retry(() =>
         sdkFor(directory)
           .command.list()
@@ -219,16 +253,23 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     },
     translate: language.t,
     queryOptions: queryOptionsApi,
+    enabled: tenantReady,
+    revision: tenantRevision,
     global: {
-      provider: globalStore.provider,
+      get provider() {
+        return globalStore.provider
+      },
     },
   })
 
   async function loadSessions(directory: string, options?: { limit?: number }) {
+    if (!tenantReady()) return
+    const revision = tenantRevision()
     const key = directoryKey(directory)
     const pending = sessionLoads.get(key)
     if (pending) {
-      await pending
+      await pending.catch(() => undefined)
+      if (revision !== tenantRevision() || !tenantReady()) return
       return loadSessions(directory, options)
     }
 
@@ -259,6 +300,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
             list: (query) => serverSDK.client.session.list(query),
           })
             .then((x) => {
+              if (revision !== tenantRevision() || !tenantReady()) return
               const nonArchived = (x.data ?? [])
                 .filter((s) => !!s?.id)
                 .filter((s) => !s.time?.archived)
@@ -284,6 +326,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
               sessionMeta.set(key, { limit })
             })
             .catch((err) => {
+              if (revision !== tenantRevision() || isCancelledError(err)) return
               console.error("Failed to load sessions", err)
               const project = getFilename(directory)
               showToast({
@@ -294,30 +337,39 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
             })
             .then(() => null),
       })
-      .then(() => {})
+      .then(
+        () => {},
+        (err) => {
+          if (!isCancelledError(err)) console.error("Failed to load sessions", err)
+        },
+      )
 
     sessionLoads.set(key, promise)
     void promise.finally(() => {
-      sessionLoads.delete(key)
+      if (sessionLoads.get(key) === promise) sessionLoads.delete(key)
       children.unpin(key)
     })
     return promise
   }
 
   async function bootstrapInstance(directory: string) {
+    if (!tenantReady()) return
     const key = directoryKey(directory)
     if (!key) return
     const pending = booting.get(key)
     if (pending) return pending
 
+    const revision = tenantRevision()
     children.pin(key)
     const promise = Promise.resolve().then(async () => {
+      if (revision !== tenantRevision() || !tenantReady()) return
       const child = children.ensureChild(directory)
       const sdk = sdkFor(directory)
       await bootstrapDirectory({
         directory,
         scope: serverSDK.scope,
         mcp: children.mcp(key),
+        isActive: () => revision === tenantRevision() && tenantReady(),
         global: {
           config: globalStore.config,
           path: globalStore.path,
@@ -336,11 +388,57 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
 
     booting.set(key, promise)
     void promise.finally(() => {
-      booting.delete(key)
+      if (booting.get(key) === promise) booting.delete(key)
       children.unpin(key)
     })
     return promise
   }
+
+  const resetTenantData = () => {
+    loadedTenant = undefined
+    children.disposeAll()
+    sdkCache.clear()
+    booting.clear()
+    sessionLoads.clear()
+    sessionMeta.clear()
+    session.reset()
+    for (const query of queryClient.getQueryCache().findAll({ queryKey: [serverSDK.scope] })) {
+      query.reset()
+    }
+    setTenantRevision((value) => value + 1)
+  }
+
+  const loadTenant = () => {
+    if (!tenantReady()) return
+    const signature = tenantSignature()
+    if (loadedTenant === signature) return
+    loadedTenant = signature
+    void queryClient.refetchQueries({ queryKey: [serverSDK.scope] }).catch((err) => {
+      if (!isCancelledError(err)) console.error("Failed to refresh server queries", err)
+    })
+    for (const directory of Object.keys(children.children)) {
+      const [store] = children.children[directory]
+      if (store.status === "loading") children.peek(directory)
+      if (children.mcp(directory) && store.status !== "loading") children.refreshMcp(directory)
+    }
+    void serverSDK.event.start()
+  }
+
+  const unsubTenant = onActiveTenantChange(serverSDK.url, () => {
+    batch(() => {
+      setTenantActive(activeTenant(serverSDK.url))
+      resetTenantData()
+    })
+    loadTenant()
+  })
+  onCleanup(unsubTenant)
+
+  createEffect(() => {
+    tenantStatus()
+    tenantActive()
+    if (!tenantReady()) return
+    loadTenant()
+  })
 
   const unsub = serverSDK.event.listen((e) => {
     const directory = e.name
@@ -443,6 +541,17 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     },
     get error() {
       return globalStore.error
+    },
+    tenant: {
+      get state() {
+        return tenantStatus()
+      },
+      get active() {
+        return tenantActive()
+      },
+      get ready() {
+        return tenantReady()
+      },
     },
     child: children.child,
     peek: children.peek,

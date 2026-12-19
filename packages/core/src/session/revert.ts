@@ -3,6 +3,8 @@ export * as SessionRevert from "./revert"
 import { and, asc, eq, gt } from "drizzle-orm"
 import { DateTime, Effect, Schema } from "effect"
 import { Database } from "../database/database"
+import { PgScope } from "../database/pg-scope"
+import { PgSession } from "../database/pg-session"
 import { EventV2 } from "../event"
 import { RelativePath } from "../schema"
 import { SessionEvent } from "./event"
@@ -24,7 +26,34 @@ interface BoundaryInput {
 }
 
 const plan = Effect.fn("SessionRevert.plan")(function* (input: BoundaryInput) {
-  const db = (yield* Database.Service).db
+  const database = yield* Database.Service
+  const decode = Schema.decodeUnknownEffect(SessionMessage.Message)
+  if (database.storage === "postgres") {
+    const scope = yield* PgScope.accessWith(database)
+    const boundarySeq = yield* PgSession.sessionMessageSeq(scope, {
+      sessionID: input.sessionID,
+      id: input.messageID,
+    })
+    if (boundarySeq === undefined) return yield* new MessageNotFoundError(input)
+    const rows = yield* PgSession.listSessionMessagesByType(scope, {
+      sessionID: input.sessionID,
+      type: "assistant",
+    })
+    const files = new Map<RelativePath, string>()
+    for (const row of rows.toSorted((a, b) => Number(a.seq) - Number(b.seq))) {
+      if (Number(row.seq) <= boundarySeq) continue
+      const message = yield* decode({
+        ...(row.data as Record<string, unknown>),
+        id: row.id,
+        type: row.type,
+      } as SessionMessage.Message).pipe(Effect.orDie)
+      if (message.type !== "assistant" || !message.snapshot?.start) continue
+      for (const file of message.snapshot.files ?? [])
+        if (!files.has(file)) files.set(file, message.snapshot.start)
+    }
+    return files
+  }
+  const db = database.db
   const boundary = yield* db
     .select({ seq: SessionMessageTable.seq })
     .from(SessionMessageTable)
@@ -45,7 +74,6 @@ const plan = Effect.fn("SessionRevert.plan")(function* (input: BoundaryInput) {
     .orderBy(asc(SessionMessageTable.seq))
     .all()
     .pipe(Effect.orDie)
-  const decode = Schema.decodeUnknownEffect(SessionMessage.Message)
   const files = new Map<RelativePath, string>()
   for (const row of rows) {
     const message = yield* decode({ ...row.data, id: row.id, type: row.type }).pipe(Effect.orDie)

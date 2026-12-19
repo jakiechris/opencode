@@ -61,7 +61,8 @@ const sessionID = SessionV2.ID.make("ses_prompt_test")
 const messageID = SessionMessage.ID.create()
 
 const setup = Effect.gen(function* () {
-  const { db } = yield* Database.Service
+  const database = yield* Database.Service
+  const db = database.db
   yield* db
     .insert(ProjectTable)
     .values({ id: Project.ID.global, worktree: AbsolutePath.make("/project"), sandboxes: [] })
@@ -83,7 +84,7 @@ const setup = Effect.gen(function* () {
     .pipe(Effect.orDie)
 })
 
-const admitted = (id: SessionMessage.ID) => Database.Service.use(({ db }) => SessionInput.find(db, id))
+const admitted = (id: SessionMessage.ID) => Database.Service.use((database) => SessionInput.find(database, id))
 const admittedCount = Database.Service.use(({ db }) =>
   db
     .select()
@@ -169,13 +170,14 @@ describe("SessionV2.prompt", () => {
       yield* setup
       const session = yield* SessionV2.Service
       const events = yield* EventV2.Service
-      const { db } = yield* Database.Service
+      const database = yield* Database.Service
+      const db = database.db
       const fiber = yield* session.events({ sessionID }).pipe(Stream.take(4), Stream.runCollect, Effect.forkScoped)
       yield* Effect.yieldNow
 
       yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "First" }), resume: false })
       yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Second" }), resume: false })
-      yield* SessionInput.promoteSteers(db, events, sessionID, Number.MAX_SAFE_INTEGER)
+      yield* SessionInput.promoteSteers(database, events, sessionID, Number.MAX_SAFE_INTEGER)
       const streamed = Array.from(yield* Fiber.join(fiber))
 
       expect(streamed.map((event) => [event.durable?.seq, event.type])).toEqual([
@@ -343,15 +345,16 @@ describe("SessionV2.prompt", () => {
   it.effect("promotes one message once under concurrent promotion attempts", () =>
     Effect.gen(function* () {
       yield* setup
-      const { db } = yield* Database.Service
+      const database = yield* Database.Service
+      const db = database.db
       const session = yield* SessionV2.Service
       const events = yield* EventV2.Service
       yield* session.prompt({ id: messageID, sessionID, prompt: Prompt.make({ text: "Promote once" }), resume: false })
 
       yield* Effect.all(
         [
-          SessionInput.promoteSteers(db, events, sessionID, Number.MAX_SAFE_INTEGER),
-          SessionInput.promoteSteers(db, events, sessionID, Number.MAX_SAFE_INTEGER),
+          SessionInput.promoteSteers(database, events, sessionID, Number.MAX_SAFE_INTEGER),
+          SessionInput.promoteSteers(database, events, sessionID, Number.MAX_SAFE_INTEGER),
         ],
         { concurrency: "unbounded" },
       )
@@ -367,14 +370,15 @@ describe("SessionV2.prompt", () => {
   it.effect("promotes steers only through the captured inbox cutoff", () =>
     Effect.gen(function* () {
       yield* setup
-      const { db } = yield* Database.Service
+      const database = yield* Database.Service
+      const db = database.db
       const session = yield* SessionV2.Service
       const events = yield* EventV2.Service
       const first = yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Before cutoff" }), resume: false })
       const cutoff = first.admittedSeq
       const second = yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "After cutoff" }), resume: false })
 
-      yield* SessionInput.promoteSteers(db, events, sessionID, cutoff)
+      yield* SessionInput.promoteSteers(database, events, sessionID, cutoff)
 
       expect(yield* admitted(first.id)).toHaveProperty("promotedSeq")
       expect(yield* admitted(second.id)).not.toHaveProperty("promotedSeq")
@@ -384,7 +388,8 @@ describe("SessionV2.prompt", () => {
   it.effect("reprojects pending inbox input without scheduling execution", () =>
     Effect.gen(function* () {
       yield* setup
-      const { db } = yield* Database.Service
+      const database = yield* Database.Service
+      const db = database.db
       const session = yield* SessionV2.Service
       const events = yield* EventV2.Service
       wakeCalls.length = 0
@@ -469,7 +474,8 @@ describe("SessionV2.prompt", () => {
   it.effect("rejects reuse of one globally unique message ID across sessions", () =>
     Effect.gen(function* () {
       yield* setup
-      const { db } = yield* Database.Service
+      const database = yield* Database.Service
+      const db = database.db
       const session = yield* SessionV2.Service
       const other = SessionV2.ID.make("ses_prompt_other")
       yield* db

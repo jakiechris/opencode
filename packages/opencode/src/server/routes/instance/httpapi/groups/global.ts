@@ -12,6 +12,7 @@ import { InvalidRequestError } from "../errors"
 const GlobalHealth = Schema.Struct({
   healthy: Schema.Literal(true),
   version: Schema.String,
+  storage: Schema.optional(Schema.Literals(["sqlite", "postgres"])),
 })
 
 const SyncEventSchemas = EventManifest.Latest.values()

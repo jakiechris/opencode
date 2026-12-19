@@ -207,8 +207,18 @@ export const layer = Layer.effect(
      * Connect a client via the given transport with resource safety:
      * on failure the transport is closed; on success the caller owns it.
      */
-    const connectTransport = Effect.fn("MCP.connectTransport")(function* (transport: Transport, timeout: number) {
+    const connectTransport = Effect.fn("MCP.connectTransport")(function* (
+      info: { key: string; transport: string },
+      transport: Transport,
+      timeout: number,
+    ) {
       const directory = yield* InstanceState.directory
+      const started = Date.now()
+      yield* Effect.logInfo("[mcp] transport connecting", {
+        key: info.key,
+        transport: info.transport,
+        timeout,
+      })
       return yield* Effect.acquireUseRelease(
         Effect.succeed(transport),
         (t) =>
@@ -220,6 +230,22 @@ export const layer = Layer.effect(
             catch: (e) => (e instanceof Error ? e : new Error(String(e))),
           }),
         (t, exit) => (Exit.isFailure(exit) ? Effect.tryPromise(() => t.close()).pipe(Effect.ignore) : Effect.void),
+      ).pipe(
+        Effect.tap(() =>
+          Effect.logInfo("[mcp] transport connected", {
+            key: info.key,
+            transport: info.transport,
+            duration: Date.now() - started,
+          }),
+        ),
+        Effect.tapError((error) =>
+          Effect.logWarning("[mcp] transport failed", {
+            key: info.key,
+            transport: info.transport,
+            duration: Date.now() - started,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        ),
       )
     })
 
@@ -279,7 +305,7 @@ export const layer = Layer.effect(
       let lastStatus: Status | undefined
 
       for (const { name, transport } of transports) {
-        const result = yield* connectTransport(transport, connectTimeout).pipe(
+        const result = yield* connectTransport({ key, transport: name }, transport, connectTimeout).pipe(
           Effect.map((client) => ({ client, transportName: name })),
           Effect.catch((error) => {
             const lastError = error instanceof Error ? error : new Error(String(error))
@@ -349,7 +375,7 @@ export const layer = Layer.effect(
       })
 
       const connectTimeout = mcp.timeout ?? DEFAULT_TIMEOUT
-      return yield* connectTransport(transport, connectTimeout).pipe(
+      return yield* connectTransport({ key, transport: "stdio" }, transport, connectTimeout).pipe(
         Effect.map((client): { client: MCPClient | undefined; status: Status } => ({
           client,
           status: { status: "connected" },
@@ -367,10 +393,24 @@ export const layer = Layer.effect(
           return DISABLED_RESULT
         }
 
+        const started = Date.now()
+        yield* Effect.logInfo("[mcp] server connecting", {
+          key,
+          type: mcp.type,
+          timeout: mcp.timeout ?? DEFAULT_TIMEOUT,
+        })
+
         const { client: mcpClient, status } =
           mcp.type === "remote"
             ? yield* connectRemote(key, mcp as ConfigMCPV1.Info & { type: "remote" })
             : yield* connectLocal(key, mcp as ConfigMCPV1.Info & { type: "local" })
+
+        yield* Effect.logInfo("[mcp] server connection finished", {
+          key,
+          type: mcp.type,
+          status: status.status,
+          duration: Date.now() - started,
+        })
 
         if (!mcpClient) {
           if (status.status !== "connected" && status.status !== "disabled") {
@@ -380,7 +420,19 @@ export const layer = Layer.effect(
         }
 
         return yield* Effect.gen(function* () {
-          const listed = mcpClient.getServerCapabilities()?.tools ? yield* McpCatalog.defs(mcpClient, mcp.timeout) : []
+          const toolsStarted = Date.now()
+          const hasTools = !!mcpClient.getServerCapabilities()?.tools
+          yield* Effect.logInfo("[mcp] tools listing started", {
+            key,
+            enabled: hasTools,
+            timeout: mcp.timeout ?? DEFAULT_TIMEOUT,
+          })
+          const listed = hasTools ? yield* McpCatalog.defs(mcpClient, mcp.timeout) : []
+          yield* Effect.logInfo("[mcp] tools listing finished", {
+            key,
+            count: listed?.length ?? 0,
+            duration: Date.now() - toolsStarted,
+          })
           if (!listed) {
             return yield* Effect.fail(new Error("Failed to get tools"))
           }
@@ -483,9 +535,15 @@ export const layer = Layer.effect(
 
     const state = yield* InstanceState.make<State>(
       Effect.fn("MCP.state")(function* () {
+        const started = Date.now()
+        yield* Effect.logInfo("[mcp] state init started")
         const cfg = yield* cfgSvc.get()
         const bridge = yield* EffectBridge.make()
         const config = cfg.mcp ?? {}
+        yield* Effect.logInfo("[mcp] state config loaded", {
+          duration: Date.now() - started,
+          servers: Object.keys(config).join(","),
+        })
         const s: State = {
           config: {},
           status: {},
@@ -508,7 +566,14 @@ export const layer = Layer.effect(
                 return
               }
 
+              const serverStarted = Date.now()
+              yield* Effect.logInfo("[mcp] server init started", { key, type: mcp.type })
               const result = yield* create(key, mcp)
+              yield* Effect.logInfo("[mcp] server init finished", {
+                key,
+                status: result.status.status,
+                duration: Date.now() - serverStarted,
+              })
               s.status[key] = result.status
               if (result.mcpClient) {
                 s.clients[key] = result.mcpClient
@@ -519,6 +584,7 @@ export const layer = Layer.effect(
             }),
           { concurrency: "unbounded" },
         )
+        yield* Effect.logInfo("[mcp] state init finished", { duration: Date.now() - started })
 
         yield* Effect.addFinalizer(() =>
           Effect.gen(function* () {
@@ -581,7 +647,10 @@ export const layer = Layer.effect(
     })
 
     const status = Effect.fn("MCP.status")(function* () {
+      const started = Date.now()
+      yield* Effect.logInfo("[mcp] status waiting for state")
       const s = yield* InstanceState.get(state)
+      yield* Effect.logInfo("[mcp] status state ready", { duration: Date.now() - started })
 
       const cfg = yield* cfgSvc.get()
       const config = cfg.mcp ?? {}

@@ -4,6 +4,7 @@ import { Effect } from "effect"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
 import { RootHttpApi } from "../api"
 import { ApiMoveSessionError, MoveSessionPayload } from "../groups/control-plane"
+import { notFound } from "../errors"
 
 export const controlPlaneHandlers = HttpApiBuilder.group(RootHttpApi, "controlPlane", (handlers) =>
   Effect.gen(function* () {
@@ -13,13 +14,13 @@ export const controlPlaneHandlers = HttpApiBuilder.group(RootHttpApi, "controlPl
       payload: typeof MoveSessionPayload.Type
     }) {
       yield* service.moveSession(ctx.payload).pipe(
-        Effect.mapError(
-          (error) =>
-            new ApiMoveSessionError({
-              name: "MoveSessionError",
-              data: { message: message(error) },
-            }),
-        ),
+        Effect.mapError((error) => {
+          if (error instanceof SessionV2.NotFoundError) return notFound(`Session not found: ${error.sessionID}`)
+          return new ApiMoveSessionError({
+            name: "MoveSessionError",
+            data: { message: message(error) },
+          })
+        }),
       )
     })
 
@@ -28,10 +29,7 @@ export const controlPlaneHandlers = HttpApiBuilder.group(RootHttpApi, "controlPl
 )
 
 function message(error: MoveSession.Error) {
-  if (error instanceof SessionV2.NotFoundError) return `Session not found: ${error.sessionID}`
-  if (error instanceof MoveSession.DestinationProjectMismatchError)
-    return "Destination directory belongs to another project"
-  if (error instanceof MoveSession.ApplyChangesError)
-    return `Unable to apply your changes in the destination directory. The files may conflict with existing changes.`
-  return error.message
+  return error instanceof SessionV2.NotFoundError
+    ? `Session not found: ${error.sessionID}`
+    : "Destination directory belongs to another project"
 }

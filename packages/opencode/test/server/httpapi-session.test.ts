@@ -968,6 +968,39 @@ describe("session HttpApi", () => {
   )
 
   it.instance(
+    "returns 404 for part updates targeting a missing message",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const headers = { "x-opencode-directory": test.directory, "content-type": "application/json" }
+        const session = yield* createSession({ title: "missing message" })
+        const message = yield* createTextMessage(session.id, "first")
+        const missingMessageID = MessageID.ascending()
+        const missingPartID = PartID.ascending()
+        const response = yield* request(
+          pathFor(SessionPaths.updatePart, {
+            sessionID: session.id,
+            messageID: missingMessageID,
+            partID: missingPartID,
+          }),
+          {
+            method: "PATCH",
+            headers,
+            body: JSON.stringify({
+              ...message.part,
+              id: missingPartID,
+              messageID: missingMessageID,
+              sessionID: session.id,
+            }),
+          },
+        )
+
+        expect(response.status).toBe(404)
+      }),
+    { git: true, config: { formatter: false, lsp: false } },
+  )
+
+  it.instance(
     "serves remaining non-LLM session mutation routes",
     () =>
       Effect.gen(function* () {

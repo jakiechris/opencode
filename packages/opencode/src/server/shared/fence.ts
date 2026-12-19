@@ -1,4 +1,6 @@
 import { Database } from "@opencode-ai/core/database/database"
+import { PgEvent } from "@opencode-ai/core/database/pg-event"
+import { PgScope } from "@opencode-ai/core/database/pg-scope"
 import { inArray } from "drizzle-orm"
 import { EventSequenceTable } from "@opencode-ai/core/event/sql"
 import { Workspace } from "@/control-plane/workspace"
@@ -8,8 +10,21 @@ import { Effect } from "effect"
 export const HEADER = "x-opencode-sync"
 export type State = Record<string, number>
 
-export function load(db: Database.Interface["db"], ids?: string[]) {
+export function load(database: Database.Interface, ids?: string[]) {
   return Effect.gen(function* () {
+    if (database.storage === "postgres") {
+      const scope = yield* PgScope.accessWith(database)
+      const rows = yield* ids?.length
+        ? PgEvent.sequencesByAggregates(scope, ids)
+        : PgScope.rows<{ aggregate_id: string; seq: number }>(
+            scope,
+            `SELECT aggregate_id, seq FROM ${PgScope.table(scope, "event_sequence")}
+             WHERE app_id = $1 AND user_id = $2`,
+            [scope.tenant.app_id, scope.tenant.user_id],
+          ).pipe(Effect.orDie)
+      return Object.fromEntries(rows.map((row) => [row.aggregate_id, row.seq]))
+    }
+    const db = database.db
     const rows = yield* (
       ids?.length
         ? db.select().from(EventSequenceTable).where(inArray(EventSequenceTable.aggregate_id, ids)).all()

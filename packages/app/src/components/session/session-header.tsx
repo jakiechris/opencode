@@ -19,6 +19,8 @@ import { usePlatform } from "@/context/platform"
 import { useServer } from "@/context/server"
 import { useSettings } from "@/context/settings"
 import { useSync } from "@/context/sync"
+import { useSDK } from "@/context/sdk"
+import { rememberSessionTenant, sessionRecordTenant, setActiveTenant } from "@/utils/tenant"
 import { useTerminal } from "@/context/terminal"
 import { focusTerminalById } from "@/pages/session/helpers"
 import { useSessionLayout } from "@/pages/session/session-layout"
@@ -143,8 +145,18 @@ export function SessionHeader() {
   const language = useLanguage()
   const settings = useSettings()
   const sync = useSync()
+  const sdk = useSDK()
   const terminal = useTerminal()
   const { params, view } = useSessionLayout()
+  const sessionInfo = createMemo(() => (params.id ? sync().session.get(params.id) : undefined))
+
+  createEffect(() => {
+    const info = sessionInfo()
+    const tenant = sessionRecordTenant(info)
+    if (!info || !tenant) return
+    rememberSessionTenant(sdk().url, info.id, tenant)
+    setActiveTenant(sdk().url, tenant)
+  })
 
   const projectDirectory = createMemo(() => decode64(params.dir) ?? "")
   const project = createMemo(() => {
@@ -329,6 +341,11 @@ export function SessionHeader() {
               when={isV2}
               fallback={
                 <div class="flex items-center gap-2">
+                  <Show when={sessionInfo()?.app_id && sessionInfo()?.user_id}>
+                    <div class="hidden xl:flex items-center px-2 text-11-regular text-text-weak truncate">
+                      {sessionInfo()!.app_id} / {sessionInfo()!.user_id}
+                    </div>
+                  </Show>
                   <Show when={projectDirectory()}>
                     <div class="hidden xl:flex items-center">
                       <Show

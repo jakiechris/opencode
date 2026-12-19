@@ -27,7 +27,8 @@ import * as OtelTracer from "@effect/opentelemetry/Tracer"
 import { AbsolutePath, type DeepMutable } from "@opencode-ai/core/schema"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { ModelV2 } from "@opencode-ai/core/model"
-import { LocationServiceMap } from "@opencode-ai/core/location-layer"
+import { LocationServiceMap, locationKey } from "@opencode-ai/core/location-layer"
+import { PgTenant } from "@opencode-ai/core/database/pg-tenant"
 import { Reference } from "@opencode-ai/core/reference"
 import { Location } from "@opencode-ai/core/location"
 import { PluginV2 } from "@opencode-ai/core/plugin"
@@ -99,11 +100,18 @@ export const layer = Layer.effect(
       Effect.fn("Agent.state")(function* (ctx) {
         const cfg = yield* config.get()
         const skillDirs = yield* skill.dirs()
+        const locationTenant = Option.getOrUndefined(yield* Effect.serviceOption(PgTenant.TenantContext))
         const referenceDirs = Object.keys(cfg.references ?? cfg.reference ?? {}).length
           ? yield* Effect.gen(function* () {
               yield* (yield* PluginV2.Service).wait(PluginV2.ID.make("core/config-reference"))
               return (yield* (yield* Reference.Service).list()).map((reference) => reference.path)
-            }).pipe(Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(ctx.directory) }))))
+            }).pipe(
+              Effect.provide(
+                locations.get(
+                  locationKey(Location.Ref.make({ directory: AbsolutePath.make(ctx.directory) }), locationTenant),
+                ),
+              ),
+            )
           : []
         const whitelistedDirs = [
           Truncate.GLOB,

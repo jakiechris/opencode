@@ -1,5 +1,7 @@
 import { Location } from "@opencode-ai/core/location"
 import { PermissionV2 } from "@opencode-ai/core/permission"
+import { SessionV2 } from "@opencode-ai/core/session"
+import { SessionSchema } from "@opencode-ai/core/session/schema"
 import { PermissionSaved } from "@opencode-ai/core/permission/saved"
 import { Effect } from "effect"
 import { HttpApiBuilder, HttpApiSchema } from "effect/unstable/httpapi"
@@ -13,11 +15,23 @@ function missingRequest(id: PermissionV2.ID) {
 
 export const PermissionHandler = HttpApiBuilder.group(Api, "server.permission", (handlers) =>
   Effect.gen(function* () {
+    const session = yield* SessionV2.Service
+
+    const owns = (sessionID: string) =>
+      session.get(SessionSchema.ID.make(sessionID)).pipe(
+        Effect.as(true),
+        Effect.catchTag("Session.NotFoundError", () => Effect.succeed(false)),
+      )
+
     return handlers
       .handle(
         "permission.request.list",
         Effect.fn(function* () {
-          return yield* response((yield* PermissionV2.Service).list())
+          const requests = yield* (yield* PermissionV2.Service).list()
+          const owned = yield* Effect.forEach(requests, (request) => owns(request.sessionID), {
+            concurrency: "unbounded",
+          })
+          return yield* response(Effect.succeed(requests.filter((_, index) => owned[index])))
         }),
       )
       .handle(

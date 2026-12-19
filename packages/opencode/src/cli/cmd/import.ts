@@ -167,7 +167,7 @@ const runImport = Effect.fn("Cli.import.body")(function* (file: string, ctx: Ins
     projectID: ctx.project.id,
     directory: ctx.directory,
     worktree: ctx.worktree,
-  })
+  }).pipe(Effect.mapError((error) => new CliError({ message: error.detail })))
 
   process.stdout.write(`Imported session: ${exportData.info.id}`)
   process.stdout.write(EOL)

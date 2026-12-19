@@ -1,8 +1,9 @@
 import { Pty } from "@opencode-ai/core/pty"
 import { PtyProtocol } from "@opencode-ai/core/pty/protocol"
 import { PtyTicket } from "@opencode-ai/core/pty/ticket"
+import { PgTenant } from "@opencode-ai/core/database/pg-tenant"
 import { Location } from "@opencode-ai/core/location"
-import { Effect, Queue } from "effect"
+import { Effect, Option, Queue } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
 import { HttpApiBuilder, HttpApiSchema } from "effect/unstable/httpapi"
 import * as Socket from "effect/unstable/socket/Socket"
@@ -19,7 +20,8 @@ import { PtyEnvironment } from "../pty-environment"
 
 const ticketScope = Effect.gen(function* () {
   const location = yield* Location.Service
-  return { directory: location.directory as string, workspaceID: location.workspaceID }
+  const tenant = Option.getOrUndefined(yield* Effect.serviceOption(PgTenant.TenantContext))
+  return { directory: location.directory as string, workspaceID: location.workspaceID, tenant }
 })
 
 export const PtyHandler = HttpApiBuilder.group(Api, "server.pty", (handlers) =>

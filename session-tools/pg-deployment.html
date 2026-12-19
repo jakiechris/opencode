@@ -1,0 +1,808 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OpenCode PostgreSQL 部署说明</title>
+  <style>
+    :root {
+      --bg: #0f1115;
+      --panel: #171a21;
+      --panel-2: #1e222b;
+      --border: #2b313d;
+      --text: #e6e9ef;
+      --muted: #a1a9ba;
+      --accent: #7aa2f7;
+      --accent-2: #9ece6a;
+      --warn: #e0af68;
+      --danger: #f7768e;
+      --code-bg: #0b0d11;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      line-height: 1.7;
+    }
+    .page {
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 40px 20px 80px;
+    }
+    header {
+      margin-bottom: 28px;
+      padding-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 30px;
+      letter-spacing: 0.5px;
+    }
+    .subtitle {
+      margin: 0;
+      color: var(--muted);
+      font-size: 14px;
+    }
+    nav {
+      margin: 20px 0 0;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    nav a {
+      color: var(--accent);
+      text-decoration: none;
+      font-size: 13px;
+      padding: 4px 10px;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      background: var(--panel);
+    }
+    nav a:hover { border-color: var(--accent); }
+    section {
+      margin-top: 28px;
+      padding: 22px 24px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }
+    h2 {
+      margin: 0 0 14px;
+      font-size: 20px;
+    }
+    h3 {
+      margin: 22px 0 8px;
+      font-size: 15px;
+      color: var(--accent-2);
+    }
+    p { margin: 8px 0; color: var(--text); }
+    ul, ol { margin: 8px 0; padding-left: 22px; }
+    li { margin: 5px 0; }
+    .muted { color: var(--muted); }
+    .notice {
+      border-left: 4px solid var(--warn);
+      background: rgba(224, 175, 104, 0.08);
+      padding: 12px 14px;
+      border-radius: 6px;
+      margin: 14px 0;
+    }
+    .notice.danger {
+      border-left-color: var(--danger);
+      background: rgba(247, 118, 142, 0.08);
+    }
+    .notice.info {
+      border-left-color: var(--accent);
+      background: rgba(122, 162, 247, 0.08);
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      font-size: 13px;
+      background: var(--panel-2);
+      padding: 2px 6px;
+      border-radius: 4px;
+      color: #d7dce8;
+    }
+    pre {
+      margin: 12px 0;
+      padding: 14px 16px;
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow-x: auto;
+      position: relative;
+    }
+    pre code {
+      background: transparent;
+      padding: 0;
+      font-size: 13px;
+      line-height: 1.6;
+      color: #d7dce8;
+      white-space: pre;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 12px 0;
+      font-size: 13px;
+    }
+    th, td {
+      text-align: left;
+      vertical-align: top;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+    }
+    th {
+      background: var(--panel-2);
+      color: var(--muted);
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .tag {
+      display: inline-block;
+      font-size: 11px;
+      padding: 1px 7px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      margin-left: 6px;
+      color: var(--muted);
+      vertical-align: middle;
+    }
+    .copy {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      background: var(--panel-2);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 3px 8px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .copy:hover { color: var(--text); border-color: var(--accent); }
+    .step {
+      display: flex;
+      gap: 10px;
+      align-items: baseline;
+      margin: 18px 0 6px;
+      font-weight: 600;
+    }
+    .step .num {
+      display: inline-flex;
+      width: 24px;
+      height: 24px;
+      align-items: center;
+      justify-content: center;
+      border-radius: 50%;
+      background: var(--accent);
+      color: #0b0d11;
+      font-size: 13px;
+      font-weight: 700;
+      flex: none;
+    }
+    footer {
+      margin-top: 36px;
+      color: var(--muted);
+      font-size: 12px;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header>
+      <h1>OpenCode PostgreSQL 模式部署说明</h1>
+      <p class="subtitle">B2 共享 PostgreSQL 多租户部署 · 环境变量配置 · x-message-meta 请求头说明</p>
+      <nav>
+        <a href="#ddl">1. 先更新数据库</a>
+        <a href="#env">2. 环境变量</a>
+        <a href="#start">3. 启动示例</a>
+        <a href="#header">4. x-message-meta 说明</a>
+        <a href="#session-config">5. 会话级配置持久化</a>
+        <a href="#verify">6. 验证方式</a>
+      </nav>
+    </header>
+
+    <section id="ddl">
+      <h2>1. 部署前必须先更新目标环境 PostgreSQL</h2>
+      <div class="notice danger">
+        <strong>重要：</strong>首次部署或升级 PostgreSQL 模式前，必须由 DBA 在目标 PostgreSQL 库中执行
+        <code>opencode-pg-b2-ddl.sql</code>（位于本目录 <code>session-tools/opencode-pg-b2-ddl.sql</code>）。
+        不要跳过 DDL 直接启动 OpenCode，否则会因缺少表、分区或索引导致启动或请求失败。
+      </div>
+      <ul>
+        <li>DDL 文件包含 <code>opencode</code> schema、全部业务表、复合索引、外键以及按月的 range 分区。</li>
+        <li>应用运行期间不会自行建表或改表，所有结构变更只通过 DBA 执行 DDL 完成。</li>
+        <li>DDL 需要面向目标环境执行；执行前确认连接的数据库、schema 和账号权限正确。</li>
+        <li>DDL 执行方式示例（请按实际环境替换库名和连接方式）：</li>
+      </ul>
+      <pre><button class="copy" type="button">复制</button><code>psql -U postgres -d laipllma -f opencode-pg-b2-ddl.sql</code></pre>
+      <p class="muted">执行完成后，应用通过 <code>opencode.data_migration</code> 表校验 schema 版本。</p>
+    </section>
+
+    <section id="env">
+      <h2>2. 环境变量说明</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>环境变量</th>
+            <th>是否必填</th>
+            <th>说明</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>OPENCODE_STORAGE</code></td>
+            <td>是</td>
+            <td>设置为 <code>postgres</code> 才会启用 PostgreSQL 多租户模式；不设置时默认使用 SQLite。</td>
+          </tr>
+          <tr>
+            <td><code>OPENCODE_PG_URL</code></td>
+            <td>是</td>
+            <td>PostgreSQL 连接串，格式见下方示例。</td>
+          </tr>
+          <tr>
+            <td><code>OPENCODE_PG_USERNAME</code></td>
+            <td>是</td>
+            <td>PostgreSQL 登录用户名。</td>
+          </tr>
+          <tr>
+            <td><code>OPENCODE_PG_PASSWORD</code></td>
+            <td>是</td>
+            <td>PostgreSQL 登录密码。</td>
+          </tr>
+          <tr>
+            <td><code>OPENCODE_DISABLE_CHANNEL_DB</code></td>
+            <td>建议</td>
+            <td>示例启动命令中设置为 <code>true</code>，禁用 channel 数据库相关逻辑。</td>
+          </tr>
+          <tr>
+            <td><code>OPENCODE_DISABLE_MODELS_FETCH</code></td>
+            <td>建议</td>
+            <td>示例启动命令中设置为 <code>true</code>，避免启动时主动拉取模型列表。</td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="notice info">
+        上述 <code>OPENCODE_STORAGE=postgres</code> 模式下，如果缺少 <code>OPENCODE_PG_URL</code>、
+        <code>OPENCODE_PG_USERNAME</code>、<code>OPENCODE_PG_PASSWORD</code> 中任意一个，服务会直接启动失败，
+        不会静默回退到 SQLite。
+      </div>
+    </section>
+
+    <section id="start">
+      <h2>3. OpenCode 启动示例</h2>
+      <p>在项目根目录 <code>/data/code/opencode</code> 下执行：</p>
+      <pre><button class="copy" type="button">复制</button><code>OPENCODE_DISABLE_CHANNEL_DB=true OPENCODE_DISABLE_MODELS_FETCH=true OPENCODE_STORAGE=postgres OPENCODE_PG_URL='postgresql://127.0.0.1:15432/laipllma?connect_timeout=10&amp;statement_timeout=30000' OPENCODE_PG_USERNAME=laipllmaopr OPENCODE_PG_PASSWORD='0I40T_!Yd' packages/opencode/dist/opencode-linux-x64/bin/opencode serve --print-logs</code></pre>
+      <ul>
+        <li><code>serve</code> 启动 HTTP 服务，默认监听 <code>http://127.0.0.1:4096</code>。</li>
+        <li><code>--print-logs</code> 将服务日志直接输出到终端，便于现场排查。</li>
+        <li>示例中的连接串、用户名和密码请按目标环境实际值替换。</li>
+        <li>启动后访问 <code>/global/health</code> 可判断服务是否健康以及当前存储模式。</li>
+      </ul>
+    </section>
+
+    <section id="header">
+      <h2>4. x-message-meta 请求头详细说明</h2>
+
+      <h3>4.1 作用</h3>
+      <p>
+        在 PostgreSQL 模式下，除公开白名单和管理接口外，<strong>所有业务请求都必须携带 <code>x-message-meta</code> 请求头</strong>。
+        服务端从该请求头中解析 <code>app_id</code> 和 <code>user_id</code>，用它们做租户身份识别和数据隔离。
+      </p>
+
+      <h3>4.2 格式要求</h3>
+      <ul>
+        <li>请求头值必须是合法的 JSON object 字符串。</li>
+        <li>必须包含非空字符串字段 <code>app_id</code> 和 <code>user_id</code>。</li>
+        <li>两个字段都必须匹配正则：<code>^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$</code>。</li>
+        <li>可以附带其他业务 metadata 字段，但租户字段固定为 <code>app_id</code>、<code>user_id</code>。</li>
+        <li>服务端会校验并剥离这两个租户字段，不将其写入 <code>session.metadata</code>。</li>
+        <li>其余业务字段会按会话持久化，详见第 5 节。</li>
+      </ul>
+      <p>最小示例：</p>
+      <pre><button class="copy" type="button">复制</button><code>x-message-meta: {"app_id":"my-app","user_id":"user-123"}</code></pre>
+      <p>带业务 metadata 的示例：</p>
+      <pre><button class="copy" type="button">复制</button><code>x-message-meta: {"app_id":"my-app","user_id":"user-123","trace-source":"gateway","reqId":"req-001"}</code></pre>
+      <p class="muted">注意：请求头必须是单行 JSON 字符串，不能是数组、null 或非 JSON 文本。</p>
+
+      <h3>4.3 租户隔离规则</h3>
+      <ul>
+        <li>会话列表（如 <code>GET /session</code>）只返回当前 <code>app_id</code> + <code>user_id</code> 所属的会话。</li>
+        <li>带 <code>:sessionID</code> 的请求会先校验该会话是否属于当前租户；不属于则返回 <code>404</code>，不泄露会话是否存在。</li>
+        <li>同一会话的后续所有请求必须使用该会话绑定的租户信息，不能使用其他租户或全局租户替代。</li>
+        <li>会话列表响应中会返回顶层只读字段 <code>app_id</code>、<code>user_id</code>，前端用它们恢复会话与租户的绑定关系。</li>
+        <li>PostgreSQL 模式的查询会同时结合时间范围（由 <code>OPENCODE_PG_RECENT_MONTHS</code> 控制，可按月分区裁剪）和租户条件。</li>
+      </ul>
+
+      <h3>4.4 哪些请求需要携带</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>请求类型</th>
+            <th>是否需要 x-message-meta</th>
+            <th>说明</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>会话、消息、项目、文件、权限、问题、同步、provider、config、MCP、PTY、workspace 等业务接口</td>
+            <td>需要</td>
+            <td>必须带 <code>app_id</code> + <code>user_id</code>。</td>
+          </tr>
+          <tr>
+            <td>事件流 <code>GET /global/event</code></td>
+            <td>需要</td>
+            <td>属于租户事件流，不是公开白名单。</td>
+          </tr>
+          <tr>
+            <td><code>GET /global/health</code>、<code>GET /doc</code>、静态资源</td>
+            <td>不需要</td>
+            <td>公开访问。</td>
+          </tr>
+          <tr>
+            <td><code>/control/*</code>、<code>/global/config</code>、<code>/global/dispose</code>、<code>/global/warmup</code>、<code>/global/upgrade</code></td>
+            <td>不需要</td>
+            <td>管理员/控制面接口，由上游可信系统保证调用方身份。</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>4.5 错误返回</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>场景</th>
+            <th>HTTP 状态码</th>
+            <th>说明</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>缺少 <code>x-message-meta</code> 请求头</td>
+            <td>400</td>
+            <td>返回错误信息：<code>x-message-meta header is required</code>。</td>
+          </tr>
+          <tr>
+            <td>JSON 非法、缺少 <code>app_id</code> 或 <code>user_id</code>、字段格式不合法</td>
+            <td>400</td>
+            <td>返回请求头相关校验错误。</td>
+          </tr>
+          <tr>
+            <td>sessionID 不存在、不属于当前租户或超出查询时间窗口</td>
+            <td>404</td>
+            <td>统一返回不存在，不区分具体原因。</td>
+          </tr>
+          <tr>
+            <td>认证失败</td>
+            <td>401</td>
+            <td>由服务访问认证控制。</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>4.6 网关 / 前端接入说明</h3>
+      <div class="notice">
+        <strong>安全边界：</strong>生产环境中 OpenCode 端口不得直接暴露给客户端，必须由可信网关完成认证，
+        并剥离客户端传入的 <code>x-message-meta</code> 租户字段，再统一注入可信的 <code>app_id</code> 和 <code>user_id</code>。
+        内置 Web 前端的弹窗填写租户仅用于受信内部部署/开发模式。
+      </div>
+      <ul>
+        <li>网关转发业务请求时应注入：<code>x-message-meta: {"app_id":"...","user_id":"..."}</code>。</li>
+        <li><code>opencode serve</code> 内置前端在 PostgreSQL 模式下：打开目录前需要先填写 <code>app_id</code> / <code>user_id</code>；创建新会话前也会要求填写；已有会话则使用该会话自己的租户绑定。</li>
+        <li>前端打开目录、检索目录和加载历史会话时，会自动在请求中携带当前租户的 <code>x-message-meta</code>。</li>
+      </ul>
+
+      <h3>4.7 x-message-meta 各字段去向总览</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>字段</th>
+            <th>用途 / 作用</th>
+            <th>哪些请求携带 / 生效</th>
+            <th>解析 / 校验</th>
+            <th>持久化位置</th>
+            <th>运行时去向</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>app_id</code>、<code>user_id</code></td>
+            <td>
+              多租户身份与数据隔离：确定本次请求读写哪个租户的数据，
+              所有租户表的筛选、写入归属和会话归属校验都依赖它们；
+              同时供前端恢复会话与租户的绑定关系。
+            </td>
+            <td>
+              PostgreSQL 模式下，除公开白名单 / 管理接口外，
+              <strong>所有业务请求都必须携带</strong>（目录、列表、会话、消息、事件流、文件、PTY 等）。
+              PTY connect 使用 ticket 时可省略，若携带则必须与 ticket 的租户一致。
+            </td>
+            <td>
+              必填，必须是合法 ID 字符串，格式错误返回 <code>400</code>。
+              PTY connect 租户与 ticket 不一致返回 <code>403</code>。
+            </td>
+            <td>
+              PostgreSQL 各租户表的独立列（如 <code>session.app_id</code>、<code>session.user_id</code>），
+              不写入 <code>session.metadata</code>，也不在 <code>MESSAGE_METADATA</code> 中。
+            </td>
+            <td>
+              作为所有业务查询 / 写入的租户上下文；
+              会话响应顶层返回只读的 <code>app_id</code>、<code>user_id</code>。
+            </td>
+          </tr>
+          <tr>
+            <td>普通业务字段<br>（除以下 3 个特殊 key 外的任意 key，例如 <code>lang</code>、<code>x</code>）</td>
+            <td>
+              会话级业务配置 / 参数：替代原按用户沙箱中“每个用户一份”的环境变量，
+              供该会话的 skill / 脚本 / 工具按需读取；不同会话互不影响。
+            </td>
+            <td>
+              要写入并生效，必须通过以下请求之一：
+              <ul>
+                <li>请求头：<code>POST /session/{id}/message</code> 或 <code>POST /session/{id}/prompt_async</code>（与旧值 merge，sticky）；</li>
+                <li>JSON body：<code>PATCH /session/{id}</code> 的 <code>metadata</code>（整体替换，不是 header 路径）。</li>
+              </ul>
+              其他接口（目录、会话列表、读取会话等）即使携带该字段也会被忽略；
+              网关可在所有请求上统一注入 header，但只有在上述消息请求时才会落库 /
+              更新。实验性 <code>/api/session/...</code> 接口不消费这些字段。
+            </td>
+            <td>
+              随 JSON object 一起解析，不做额外业务校验；
+              值为合法 JSON 值；<code>app_id</code> / <code>user_id</code> 作为租户字段会被剥离。
+            </td>
+            <td>
+              写入该会话的 <code>session.metadata</code>：
+              与现有值 merge（upsert，未提到的 key 保留）；
+              SQLite 为 JSON 文本，PostgreSQL 为 <code>opencode.session.metadata jsonb</code>。
+              设置后对后续请求持续生效，服务重启后仍在。
+            </td>
+            <td>
+              合并后的完整 JSON 作为单个环境变量
+              <code>MESSAGE_METADATA</code> 注入该会话经 bash / shell 工具启动的子进程；
+              脚本用 <code>json.loads(os.environ.get("MESSAGE_METADATA", "{}"))</code> 读取对应 key。
+              不会自动展开成同名环境变量，也不会进入 OpenCode 主进程环境。
+            </td>
+          </tr>
+          <tr>
+            <td><code>reqId</code></td>
+            <td>
+              LLM 出站请求关联 / 链路追踪 ID：把一次业务请求与 LLM 网关侧日志关联，
+              便于排查和审计。
+            </td>
+            <td>
+              与普通业务字段相同：仅
+              <code>POST /session/{id}/message</code>、
+              <code>POST /session/{id}/prompt_async</code> 的 header 或
+              <code>PATCH /session/{id}</code> body metadata 写入；
+              写入后对该会话后续发起的 LLM 出站请求持续生效（sticky）。
+            </td>
+            <td>按普通业务字段解析；出站时只使用非空字符串值。</td>
+            <td>同上，写入并保存在该会话的 <code>session.metadata</code>。</td>
+            <td>
+              除进入 <code>MESSAGE_METADATA</code> 外，还会注入该会话 LLM 出站请求的 URL query：
+              <code>?reqId=&lt;value&gt;</code>。
+            </td>
+          </tr>
+          <tr>
+            <td><code>trace-source</code></td>
+            <td>
+              LLM 出站请求的调用来源标识：供模型网关做链路追踪、来源区分、
+              路由或审计。
+            </td>
+            <td>
+              与普通业务字段相同：仅消息发送请求的 header 或
+              <code>PATCH /session/{id}</code> body metadata 写入；
+              写入后对该会话后续 LLM 出站请求持续生效。
+            </td>
+            <td>按普通业务字段解析；出站时只使用非空字符串值。</td>
+            <td>同上，写入并保存在该会话的 <code>session.metadata</code>。</td>
+            <td>
+              除进入 <code>MESSAGE_METADATA</code> 外，还会作为该会话 LLM 出站请求头
+              <code>trace-source: &lt;value&gt;</code>。
+            </td>
+          </tr>
+          <tr>
+            <td><code>trace-userId</code></td>
+            <td>
+              LLM 出站请求对应的业务用户标识：供模型网关按业务用户做追踪 / 审计 /
+              配额或归因，不等同于租户隔离列 <code>user_id</code>。
+            </td>
+            <td>
+              与普通业务字段相同：仅消息发送请求的 header 或
+              <code>PATCH /session/{id}</code> body metadata 写入；
+              写入后对该会话后续 LLM 出站请求持续生效。
+            </td>
+            <td>按普通业务字段解析；出站时只使用非空字符串值。</td>
+            <td>同上，写入并保存在该会话的 <code>session.metadata</code>。</td>
+            <td>
+              除进入 <code>MESSAGE_METADATA</code> 外，还会作为该会话 LLM 出站请求头
+              <code>trace-userId: &lt;value&gt;</code>。
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="notice">
+        <strong>补充：</strong>上述“业务字段写入 <code>session.metadata</code>”只针对通过
+        <code>x-message-meta</code> 请求头发送的消息请求。通过 <code>POST /session</code> 或
+        <code>PATCH /session/{id}</code> 的 <strong>JSON body</strong> <code>metadata</code>
+        写入的是同一个 <code>session.metadata</code> 字段（PATCH 为整体替换），但它们不是请求头路径。
+        实验性的 <code>/api/session/...</code> 接口目前只使用 <code>app_id</code> / <code>user_id</code> 做租户隔离，
+        其他字段不会落库。
+      </div>
+    </section>
+
+    <section id="session-config">
+      <h2>5. 会话级配置持久化：从按用户沙箱迁移到无沙箱方案</h2>
+
+      <h3>5.1 为什么需要按会话保存配置</h3>
+      <ul>
+        <li>旧方案通常为每个用户启动一个大沙箱，OpenCode 运行在沙箱内，很多“按用户”的配置可以通过该沙箱的进程环境变量注入。</li>
+        <li>新方案取消每用户沙箱，多个用户 / 租户共享同一个 <code>opencode serve</code> 进程。进程级环境变量是全局共享的，无法再区分不同用户或不同会话。</li>
+        <li><code>x-message-meta</code> 的设计目标之一就是解决这个问题：除 <code>app_id</code> / <code>user_id</code> 外，请求头可以携带任意业务键值；服务端将这些值按会话写入数据库，后续执行该会话时读取同一份配置。</li>
+      </ul>
+
+      <h3>5.2 存储位置：PostgreSQL 与 SQLite 行为一致</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>数据</th>
+            <th>存储位置</th>
+            <th>说明</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>app_id</code>、<code>user_id</code></td>
+            <td><code>session</code> 表的 <code>app_id</code>、<code>user_id</code> 列</td>
+            <td>租户身份与隔离键，不是 <code>session.metadata</code> 的内容；写入 metadata 时会被剥离。</td>
+          </tr>
+          <tr>
+            <td>其他业务 metadata 键值</td>
+            <td>该会话的 <code>session.metadata</code></td>
+            <td>
+              SQLite 保存为 JSON 文本；PostgreSQL 保存为 <code>opencode.session.metadata jsonb</code>。
+              按 <code>session id</code> + 租户归属持久化，不是进程全局配置。
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="notice info">
+        <strong>PostgreSQL 模式同样按会话落库。</strong>
+        PG 会话读写在 <code>session.metadata</code>（<code>jsonb</code>）列中序列化 / 反序列化该 JSON；
+        写入和读取时都会剥离 <code>app_id</code>、<code>user_id</code>，确保租户字段只存在于独立列中。
+        因此同一个会话重新打开、服务进程重启后，之前的 metadata 仍然存在；不同会话之间互不继承。
+      </div>
+      <ul>
+        <li>metadata 跟随会话而不是连接或进程；同一租户下的不同会话各自保存自己的配置。</li>
+        <li>从已有会话 fork 出的新会话会复制当时的 metadata。</li>
+        <li>会话列表查询仍受 <code>app_id</code> + <code>user_id</code>（以及时间窗口）约束，不会把其他租户的会话 metadata 带出来。</li>
+      </ul>
+      <div class="notice danger">
+        <strong>接口范围注意：</strong>上述“业务 metadata 按会话落库”的逻辑目前只由
+        <code>/session/{id}/message</code>、<code>/session/{id}/prompt_async</code> 和
+        <code>PATCH /session/{id}</code> 这批 <code>/session</code> 接口消费。
+        实验性的新版 <code>/api/session/...</code> 接口目前只用 <code>x-message-meta</code> 中的
+        <code>app_id</code> / <code>user_id</code> 做租户隔离，不会将额外业务字段写入 <code>session.metadata</code>。
+      </div>
+
+      <h3>5.3 写入方式与合并语义</h3>
+      <ul>
+        <li>
+          <strong>发消息时带请求头：</strong>只有
+          <code>POST /session/{id}/message</code> 和 <code>POST /session/{id}/prompt_async</code>
+          会消费请求头中的业务 metadata。服务端将其与当前 <code>session.metadata</code> 合并
+          （<code>{ ...现有, ...本次 }</code>）后写回数据库：
+          已有但本次未提到的 key 保留，同名 key 被本次值覆盖，即“按会话 sticky / upsert”。
+        </li>
+        <li>
+          <strong>设置后一直生效：</strong>后续请求不带 <code>x-message-meta</code> 或其业务字段时，不会清空已保存的值；
+          直到后续消息请求或 PATCH 更新。当前请求会先使用内存中的最新合并结果，数据库写入异步完成，不阻塞模型调用。
+        </li>
+        <li>
+          <strong>PATCH 更新：</strong><code>PATCH /session/{id}</code> 的 body <code>metadata</code>
+          写入同一个 <code>session.metadata</code> 字段，但它是直接替换为传入的对象（不是与旧值合并）。
+          同样会剥离 <code>app_id</code> / <code>user_id</code>。
+        </li>
+        <li>
+          <strong>其他接口的请求头：</strong>在目录、会话列表、读取会话等接口上，
+          <code>x-message-meta</code> 只用于识别 <code>app_id</code> / <code>user_id</code> 租户，
+          其中附带的业务字段会被忽略，不会写入 <code>session.metadata</code>。
+          也就是说：网关可以在所有请求上统一携带 <code>x-message-meta</code>（PG 模式本来也要求租户字段），
+          但业务字段 <code>x</code> 只有在发送消息请求
+          <code>POST /session/{id}/message</code> / <code>POST /session/{id}/prompt_async</code>
+          （或 <code>PATCH /session/{id}</code> 的 body <code>metadata</code>）时才会真正写入并生效；
+          只读 / 列表请求不会更新它。
+        </li>
+      </ul>
+      <pre><button class="copy" type="button">复制</button><code>curl -s -X POST -H "Content-Type: application/json" \
+  -H 'x-message-meta: {"app_id":"my-app","user_id":"user-123","lang":"zh","reqId":"req-001","trace-source":"gateway"}' \
+  -d '{"parts":[{"type":"text","text":"处理一下"}]}' \
+  "http://127.0.0.1:4096/session/ses_xxx/message"</code></pre>
+      <p class="muted">
+        上面请求落库后，该会话的 <code>session.metadata</code> 包含
+        <code>lang</code>、<code>reqId</code>、<code>trace-source</code>；
+        <code>app_id</code>、<code>user_id</code> 仅保存在会话的租户列中。
+      </p>
+
+      <h3>5.4 会话运行时如何使用这些配置</h3>
+      <ul>
+        <li>
+          <strong>Shell / skill 子进程：</strong>该会话通过 bash / shell 工具启动的子进程会通过环境变量
+          <code>MESSAGE_METADATA</code> 拿到合并后的完整 metadata JSON 字符串（不再需要每用户沙箱环境变量）。
+          skill 工具本身只加载 <code>SKILL.md</code> 和文件列表，不执行脚本；skill 目录下的脚本由模型通过
+          bash / shell 工具执行时继承该环境变量。
+          脚本内使用 <code>JSON.parse</code> / <code>json.loads</code> 读取。
+          该变量按会话注入，不影响其他会话；其中不包含被剥离的 <code>app_id</code> / <code>user_id</code>。
+        </li>
+        <li>
+          <strong>LLM 出站透传 key：</strong>以下 3 个 key 除保存在会话 metadata 外，还会用于该会话发起的 LLM 出站请求：
+          <code>reqId</code> 注入请求 URL query（<code>?reqId=...</code>）；
+          <code>trace-source</code>、<code>trace-userId</code> 作为出站请求头。
+          未设置则不传；更新会话 metadata 后，后续出站请求使用新值。
+        </li>
+        <li>
+          <strong>其他业务 key：</strong>原样保存在 <code>session.metadata</code>，由对应的 skill / 工具 / 业务逻辑按需读取；
+          它们不会自动变成 OpenCode 进程的全局环境变量。
+        </li>
+      </ul>
+      <div class="notice">
+        <strong>迁移边界：</strong>原本通过沙箱环境变量传给 skill / 脚本的按用户参数，可以迁移到
+        <code>x-message-meta</code> 并以 <code>MESSAGE_METADATA</code> 读取；
+        原本由 OpenCode 自身从进程环境变量读取的全局配置（数据库连接、监听地址、全局模型设置等）仍属于进程级配置，
+        不能按用户 / 会话通过本机制区分。
+      </div>
+      <h3>5.5 去掉大沙箱：skill / 脚本读取配置的方式变化（直接 getenv 不再适用）</h3>
+      <div class="notice danger">
+        <strong>关键变化：</strong>原来按用户配置放在沙箱进程环境变量里，skill 脚本直接
+        <code>getenv("KEY")</code> / <code>process.env.KEY</code> 即可读取；
+        现在没有按用户沙箱，<code>x-message-meta</code> 中的业务字段<strong>不会自动展开成同名环境变量</strong>，
+        而是合并成单个 JSON 环境变量 <code>MESSAGE_METADATA</code>。
+        因此 <code>getenv("KEY")</code> 将拿不到该字段（除非 OpenCode 进程级全局环境里本来就有这个变量，但那是所有用户共享的）。
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>阶段</th>
+            <th>配置来源</th>
+            <th>子进程环境变量</th>
+            <th>skill / 脚本读取方式</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>旧：按用户沙箱</td>
+            <td>沙箱进程环境变量（按用户启动时注入）</td>
+            <td>每个配置项都是独立环境变量，例如 <code>USER_TOKEN</code></td>
+            <td>直接 <code>os.getenv("USER_TOKEN")</code> / <code>process.env.USER_TOKEN</code></td>
+          </tr>
+          <tr>
+            <td>新：共享无沙箱</td>
+            <td>
+              <code>x-message-meta</code> 业务字段 → 该会话的 <code>session.metadata</code>
+              （sticky，落 PostgreSQL / SQLite）
+            </td>
+            <td>
+              仅新增单个 <code>MESSAGE_METADATA</code>（JSON 字符串）；
+              原有全局 <code>process.env</code> 仍继承，但不含按用户 metadata 字段
+            </td>
+            <td>
+              解析 <code>MESSAGE_METADATA</code> JSON，再按键取值
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      <p><strong>推荐改造：skill 脚本改为读取 MESSAGE_METADATA JSON。</strong></p>
+      <p>Python：</p>
+      <pre><button class="copy" type="button">复制</button><code>import json, os
+
+meta = json.loads(os.environ.get("MESSAGE_METADATA", "{}"))
+token = meta.get("USER_TOKEN")
+lang = meta.get("lang")</code></pre>
+      <p>Node.js：</p>
+      <pre><button class="copy" type="button">复制</button><code>const meta = JSON.parse(process.env.MESSAGE_METADATA || "{}")
+const token = meta.USER_TOKEN
+const lang = meta.lang</code></pre>
+      <p>Shell（需要 <code>jq</code>）：</p>
+      <pre><button class="copy" type="button">复制</button><code>TOKEN=$(printf '%s' "${MESSAGE_METADATA:-{}}" | jq -r '.USER_TOKEN // empty')</code></pre>
+
+      <p>
+        <strong>如果旧脚本短期内不能改：</strong>可以加一个统一 wrapper / 启动脚本，
+        先解析 <code>MESSAGE_METADATA</code>，再执行 <code>export KEY=...</code> 或设置
+        <code>os.environ</code>，最后启动原脚本。注意只导出白名单 key，不要无条件把整个 JSON
+        的所有 key 都导出为环境变量，避免覆盖 <code>PATH</code>、<code>LD_PRELOAD</code> 等敏感变量。
+        例如 Python wrapper 思路：
+      </p>
+      <pre><button class="copy" type="button">复制</button><code>#!/usr/bin/env python3
+import json, os, sys
+
+ALLOWED = {"USER_TOKEN", "lang", "TENANT_CONFIG"}
+meta = json.loads(os.environ.get("MESSAGE_METADATA", "{}"))
+for key in ALLOWED:
+    value = meta.get(key)
+    if isinstance(value, str):
+        os.environ[key] = value
+
+os.execv(sys.executable, [sys.executable, *sys.argv[1:]])</code></pre>
+
+      <p><strong>调用链与现状限制：</strong></p>
+      <ul>
+        <li>
+          由该会话消息触发、模型调用 <strong>bash / shell 工具</strong> 执行命令时，环境为
+          <code>process.env</code> + 插件 <code>shell.env</code> + <code>MESSAGE_METADATA</code>。
+          这是当前按会话读取配置的生效路径。
+        </li>
+        <li>
+          直接调用 <code>POST /session/{id}/shell</code> 的 shell 端点目前只带上
+          <code>process.env</code> 和插件 <code>shell.env</code>，<strong>没有注入 <code>MESSAGE_METADATA</code></strong>；
+          如果业务依赖该端点执行 skill 脚本，需要改走会话消息触发的 bash / shell 工具，或由插件 / 代码补充注入。
+        </li>
+        <li>
+          <code>app_id</code> / <code>user_id</code> 已被剥离出租户 metadata，不会出现在
+          <code>MESSAGE_METADATA</code> 中。如果脚本需要租户内的业务用户标识，应作为普通业务 key
+          （例如 <code>biz_user_id</code>）随 header 传入，或由上游在触发命令时自行提供。
+        </li>
+        <li>
+          需要先让 metadata 落在该会话上：可在触发该会话的消息请求头携带 <code>x-message-meta</code>，
+          或预先用 <code>PATCH /session/{id}</code> 的 body <code>metadata</code> 设置；设置后对该会话持续生效（sticky）。
+        </li>
+        <li>
+          <code>MESSAGE_METADATA</code> 是合并后的完整 JSON（包含普通业务 key 和
+          <code>reqId</code> / <code>trace-source</code> / <code>trace-userId</code>）；
+          脚本只读取自己需要的 key 即可，例如 <code>json.loads(os.environ.get("MESSAGE_METADATA", "{}")).get("x")</code>。
+        </li>
+        <li>
+          <strong>进程内 TypeScript 插件注意：</strong><code>MESSAGE_METADATA</code> 只自动注入到
+          OpenCode 的 shell / bash 工具子进程；OpenCode 主进程的 <code>process.env</code> 中没有它。
+          因此运行在 OpenCode 进程内的 <code>.ts</code> 插件钩子 / 插件工具不能直接
+          <code>process.env.MESSAGE_METADATA</code>；若插件本身是经由 shell 工具启动的 Python / Node 脚本，
+          则与 skill 脚本一样读取 <code>MESSAGE_METADATA</code>。
+        </li>
+      </ul>
+
+      <p>排查时可查询该会话落库的 metadata（请替换为实际库名与会话 ID）：</p>
+      <pre><button class="copy" type="button">复制</button><code>SELECT app_id, user_id, id, metadata
+FROM opencode.session
+WHERE id = 'ses_xxx';</code></pre>
+    </section>
+
+    <section id="verify">
+      <h2>6. 启动后验证</h2>
+      <p>使用 curl 调用健康检查（无需租户请求头）：</p>
+      <pre><button class="copy" type="button">复制</button><code>curl -s http://127.0.0.1:4096/global/health</code></pre>
+      <p>调用会话列表接口（需要携带租户请求头）：</p>
+      <pre><button class="copy" type="button">复制</button><code>curl -s http://127.0.0.1:4096/session \
+  -H 'x-message-meta: {"app_id":"my-app","user_id":"user-123"}'</code></pre>
+      <p>缺少请求头时应返回 400：</p>
+      <pre><button class="copy" type="button">复制</button><code>curl -i http://127.0.0.1:4096/session</code></pre>
+      <p class="muted">接口路径和端口请根据实际部署调整。</p>
+    </section>
+
+    <footer>
+      OpenCode B2 PostgreSQL 部署说明
+    </footer>
+  </div>
+
+  <script>
+    document.querySelectorAll(".copy").forEach(function (button) {
+      button.addEventListener("click", function () {
+        var code = button.parentElement.querySelector("code");
+        if (!code || !navigator.clipboard) return;
+        navigator.clipboard.writeText(code.textContent).then(
+          function () {
+            var text = button.textContent;
+            button.textContent = "已复制";
+            setTimeout(function () { button.textContent = text; }, 1200);
+          },
+          function () {}
+        );
+      });
+    });
+  </script>
+</body>
+</html>

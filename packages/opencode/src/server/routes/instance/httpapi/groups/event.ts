@@ -3,6 +3,7 @@ import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "
 import { Authorization } from "../middleware/authorization"
 import { InstanceContextMiddleware } from "../middleware/instance-context"
 import { WorkspaceRoutingMiddleware, WorkspaceRoutingQuery } from "../middleware/workspace-routing"
+import { TenantMiddleware } from "../middleware/tenant"
 
 export const EventPaths = {
   event: "/event",
@@ -25,5 +26,6 @@ export const EventApi = HttpApi.make("event").add(
     .middleware(InstanceContextMiddleware)
     .middleware(WorkspaceRoutingMiddleware)
     .middleware(Authorization)
+    .middleware(TenantMiddleware)
     .annotateMerge(OpenApi.annotations({ title: "event", description: "Instance event stream route." })),
 )

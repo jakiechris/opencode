@@ -1,15 +1,16 @@
 import "@/index.css"
 import * as Sentry from "@sentry/solid"
 import { I18nProvider } from "@opencode-ai/ui/context"
-import { DialogProvider } from "@opencode-ai/ui/context/dialog"
+import { DialogProvider, useDialog } from "@opencode-ai/ui/context/dialog"
 import { FileComponentProvider } from "@opencode-ai/ui/context/file"
 import { MarkedProvider } from "@opencode-ai/ui/context/marked"
 import { File } from "@opencode-ai/session-ui/file"
 import { Font } from "@opencode-ai/ui/font"
+import { Button } from "@opencode-ai/ui/button"
 import { Splash } from "@opencode-ai/ui/logo"
 import { ThemeProvider } from "@opencode-ai/ui/theme/context"
 import { MetaProvider } from "@solidjs/meta"
-import { type BaseRouterProps, Navigate, Route, Router, useParams, useSearchParams } from "@solidjs/router"
+import { type BaseRouterProps, Navigate, Route, Router, useNavigate, useParams, useSearchParams } from "@solidjs/router"
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
 import { Effect } from "effect"
 import {
@@ -25,6 +26,7 @@ import {
   onCleanup,
   type ParentProps,
   Show,
+  untrack,
 } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import { CommandProvider } from "@/context/command"
@@ -59,6 +61,8 @@ import {
   sessionHref,
 } from "./utils/session-route"
 import { isSessionNotFoundError } from "./utils/server-errors"
+import { ensureSessionTenant, TenantRequiredError } from "./utils/session-tenant"
+import { encodeTenantHeader, sessionRecordTenant } from "./utils/tenant"
 
 import Session from "@/pages/session"
 import { NewHome, LegacyHome } from "@/pages/home"
@@ -124,19 +128,59 @@ function ResolvedTargetSessionRoute() {
   const params = useParams<{ serverKey: string; id: string }>()
   const settings = useSettings()
   const tabs = useTabs()
+  const navigate = useNavigate()
+  const dialog = useDialog()
   const sync = useServerSync()
+  const serverSDK = useServerSDK()
   const serverKey = createMemo(() => requireServerKey(params.serverKey))
+  const [retry, setRetry] = createSignal(0)
   const cached = createMemo(() => sync().session.lineage.peek(params.id))
   const [resolved] = createResource(
     () => {
-      if (cached()) return
-      return { id: params.id, server: serverKey(), sync: sync() }
+      const state = sync().tenant.state
+      if (state === "unknown") return
+      const current = cached()
+      if (state !== "required" && current) return
+      if (state === "required" && sessionRecordTenant(current?.session)) return
+      const server = serverSDK()
+      return {
+        id: params.id,
+        server: serverKey(),
+        serverURL: server.url,
+        serverSDK: server,
+        state,
+        sync: sync(),
+        dialog,
+        retry: retry(),
+      }
     },
-    ({ id, server, sync }) =>
-      sync.session.lineage.resolve(id).catch((error) => {
-        if (isSessionNotFoundError(error, id)) tabs.removeSessionTab({ server, sessionId: id })
+    async (input) => {
+      if (input.state === "required") {
+        const access = await ensureSessionTenant({
+          server: input.serverURL,
+          sessionID: input.id,
+          state: input.state,
+          dialog: input.dialog,
+          cached: untrack(() => input.sync.session.lineage.peek(input.id)?.session),
+          load: async (tenant) => {
+            const response = await input.serverSDK
+              .createClient({
+                throwOnError: true,
+                headers: { "x-message-meta": encodeTenantHeader(tenant) },
+              })
+              .session.get({ sessionID: input.id })
+            if (!response.data) throw new Error(`Session not found: ${input.id}`)
+            return response.data
+          },
+        })
+        if (!access) throw new TenantRequiredError()
+        input.sync.session.remember(access.session)
+      }
+      return input.sync.session.lineage.resolve(input.id).catch((error) => {
+        if (isSessionNotFoundError(error, input.id)) tabs.removeSessionTab({ server: input.server, sessionId: input.id })
         throw error
-      }),
+      })
+    },
   )
   const current = createMemo(() => selectSessionLineage(params.id, cached(), resolved()))
   const directory = createMemo(() => current()?.session.directory)
@@ -153,7 +197,20 @@ function ResolvedTargetSessionRoute() {
 
   return (
     <TargetServerScopedProviders directory={directory} sessionID={() => params.id}>
-      <Show when={!!current() || resolved.state !== "errored"} fallback={<ErrorPage error={resolved.error} />}>
+      <Show
+        when={!!current() || resolved.state !== "errored"}
+        fallback={
+          <Show
+            when={resolved.error instanceof TenantRequiredError}
+            fallback={<ErrorPage error={resolved.error} />}
+          >
+            <TenantRequiredFallback
+              onRetry={() => setRetry((value) => value + 1)}
+              onBack={() => navigate("/")}
+            />
+          </Show>
+        }
+      >
         <Show when={directory()}>
           <Show
             when={settings.general.newLayoutDesigns()}
@@ -168,6 +225,25 @@ function ResolvedTargetSessionRoute() {
         </Show>
       </Show>
     </TargetServerScopedProviders>
+  )
+}
+
+function TenantRequiredFallback(props: { onRetry: () => void; onBack: () => void }) {
+  return (
+    <div class="flex-1 h-screen w-screen min-h-0 flex flex-col items-center justify-center gap-4 bg-background-base px-6 text-center">
+      <div class="text-lg font-medium text-text-strong">app_id and user_id are required</div>
+      <p class="text-sm text-text-weak">
+        This session has no saved tenant binding. Enter the tenant to load it, or select another session.
+      </p>
+      <div class="flex items-center gap-3">
+        <Button size="large" onClick={props.onRetry}>
+          Enter tenant
+        </Button>
+        <Button size="large" variant="ghost" onClick={props.onBack}>
+          Back
+        </Button>
+      </div>
+    </div>
   )
 }
 

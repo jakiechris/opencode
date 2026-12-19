@@ -17,7 +17,7 @@ import type { State } from "./types"
 import type { ServerSession } from "../server-session"
 import { cmp, normalizeAgentList, normalizeProviderList } from "./utils"
 import { formatServerError } from "@/utils/server-errors"
-import { QueryClient, queryOptions } from "@tanstack/solid-query"
+import { isCancelledError, QueryClient, queryOptions } from "@tanstack/solid-query"
 import { loadMcpQuery } from "../server-sync"
 import { NormalizedProviderListResponse } from "@opencode-ai/session-ui/context"
 import { ScopedKey, type ServerScope } from "@/utils/server-scope"
@@ -203,6 +203,7 @@ export async function bootstrapDirectory(input: {
   store: Store<State>
   setStore: SetStoreFunction<State>
   loadSessions: (directory: string) => Promise<void> | void
+  isActive?: () => boolean
   translate: (key: string, vars?: Record<string, string | number>) => string
   global: {
     config: Config
@@ -214,6 +215,7 @@ export async function bootstrapDirectory(input: {
   session?: ServerSession
 }) {
   const loading = input.store.status !== "complete"
+  if (input.isActive && !input.isActive()) return
   const seededProject = projectID(input.directory, input.global.project)
   const seededPath = input.global.path.directory === input.directory ? input.global.path : undefined
   if (seededProject) input.setStore("project", seededProject)
@@ -342,7 +344,10 @@ export async function bootstrapDirectory(input: {
     ].filter(Boolean) as (() => Promise<any>)[]
 
     await waitForPaint()
+    if (input.isActive && !input.isActive()) return
     const slowErrs = errors(await runAll(slow))
+    if (input.isActive && !input.isActive()) return
+    if (slowErrs.some(isCancelledError)) return
     if (slowErrs.length > 0) {
       console.error("Failed to finish bootstrap instance", slowErrs[0])
       const project = getFilename(input.directory)

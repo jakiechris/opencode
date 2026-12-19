@@ -1,4 +1,4 @@
-import { Duration, Effect, Schema, Stream } from "effect"
+import { Duration, Effect, Option, Schema, Stream } from "effect"
 import type { Scope } from "effect"
 import type { IntegrationOAuthMethodRegistration } from "@opencode-ai/plugin/v2/effect/integration"
 import { define } from "@opencode-ai/plugin/v2/effect/plugin"
@@ -12,6 +12,7 @@ import { ProviderV2 } from "../../provider"
 import { ConfigProviderV1 } from "../../v1/config/provider"
 import { ConfigProviderOptionsV1 } from "../../v1/config/provider-options"
 import { ConfigV1 } from "../../v1/config/config"
+import { PgTenant } from "../../database/pg-tenant"
 
 const defaultServer = "https://console.opencode.ai"
 const clientID = "opencode-cli"
@@ -78,6 +79,7 @@ export const OpencodePlugin = define<HttpClient.HttpClient | EventV2.Service | S
   id: "opencode",
   effect: Effect.fn(function* (ctx) {
     const events = yield* EventV2.Service
+    const tenant = Option.getOrUndefined(yield* Effect.serviceOption(PgTenant.TenantContext))
     const http = yield* HttpClient.HttpClient
     let connected = false
     let providers: typeof ConfigV1.Info.Type.provider | undefined
@@ -177,7 +179,10 @@ export const OpencodePlugin = define<HttpClient.HttpClient | EventV2.Service | S
     })
 
     yield* events.subscribe(Integration.Event.ConnectionUpdated).pipe(
-      Stream.filter((event) => event.data.integrationID === Integration.ID.make("opencode")),
+      Stream.filter(
+        (event) =>
+          event.data.integrationID === Integration.ID.make("opencode") && PgTenant.matches(tenant, event.tenant),
+      ),
       Stream.runForEach(() => load().pipe(Effect.andThen(ctx.catalog.reload()))),
       Effect.forkScoped({ startImmediately: true }),
     )

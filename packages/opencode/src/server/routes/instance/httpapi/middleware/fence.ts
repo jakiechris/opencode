@@ -8,15 +8,15 @@ const ignoredMethods = new Set(["GET", "HEAD", "OPTIONS"])
 
 export const fenceLayer = HttpRouter.middleware<{ requires: Database.Service; handles: unknown }>()(
   Effect.gen(function* () {
-    const { db } = yield* Database.Service
+    const database = yield* Database.Service
     return (effect) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest
         if (!Flag.OPENCODE_WORKSPACE_ID || ignoredMethods.has(request.method)) return yield* effect
 
-        const previous = yield* Fence.load(db)
+        const previous = yield* Fence.load(database)
         const response = yield* effect
-        const current = Fence.diff(previous, yield* Fence.load(db))
+        const current = Fence.diff(previous, yield* Fence.load(database))
         if (Object.keys(current).length === 0) return response
 
         return HttpServerResponse.setHeader(response, Fence.HEADER, JSON.stringify(current))

@@ -3,6 +3,8 @@ export * as ProjectDirectories from "./directories"
 import { and, asc, desc, eq, isNotNull, isNull, ne, or } from "drizzle-orm"
 import { Context, Effect, Layer, Schema } from "effect"
 import { Database } from "../database/database"
+import { PgProject } from "../database/pg-project"
+import { PgScope } from "../database/pg-scope"
 import { LayerNode } from "../effect/layer-node"
 import { AbsolutePath, optionalOmitUndefined } from "../schema"
 import { ProjectSchema } from "./schema"
@@ -60,9 +62,15 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/Pr
 export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
-    const db = (yield* Database.Service).db
+    const database = yield* Database.Service
+    const db = database.db
+    const isPg = database.storage === "postgres"
 
     const create = Effect.fn("ProjectDirectories.create")(function* (input: CreateInput, tx?: Transaction) {
+      if (isPg) {
+        const scope = yield* PgScope.accessWith(database)
+        return yield* PgProject.createDirectory(scope, input)
+      }
       const insert = (tx ?? db)
         .insert(ProjectDirectoryTable)
         .values({ project_id: input.projectID, directory: input.directory, strategy: input.strategy })
@@ -82,6 +90,10 @@ export const layer = Layer.effect(
     })
 
     const remove = Effect.fn("ProjectDirectories.remove")(function* (input: RemoveInput, tx?: Transaction) {
+      if (isPg) {
+        const scope = yield* PgScope.accessWith(database)
+        return yield* PgProject.removeDirectory(scope, input)
+      }
       return (
         (yield* (tx ?? db)
           .delete(ProjectDirectoryTable)
@@ -98,6 +110,11 @@ export const layer = Layer.effect(
     })
 
     const list = Effect.fn("ProjectDirectories.list")(function* (projectID: ProjectSchema.ID) {
+      if (isPg) {
+        const scope = yield* PgScope.accessWith(database)
+        const rows = yield* PgProject.listDirectories(scope, projectID)
+        return rows.map((row) => ({ directory: AbsolutePath.make(row.directory), strategy: row.strategy }))
+      }
       const rows = yield* db
         .select({ directory: ProjectDirectoryTable.directory, strategy: ProjectDirectoryTable.strategy })
         .from(ProjectDirectoryTable)
@@ -112,6 +129,10 @@ export const layer = Layer.effect(
       projectID: ProjectSchema.ID
       directory: AbsolutePath
     }) {
+      if (isPg) {
+        const scope = yield* PgScope.accessWith(database)
+        return (yield* PgProject.getDirectory(scope, input)) !== undefined
+      }
       return (
         (yield* db
           .select({ directory: ProjectDirectoryTable.directory })
@@ -131,6 +152,11 @@ export const layer = Layer.effect(
       projectID: ProjectSchema.ID
       directory: AbsolutePath
     }) {
+      if (isPg) {
+        const scope = yield* PgScope.accessWith(database)
+        const directory = yield* PgProject.getDirectory(scope, input)
+        return directory ? { directory: AbsolutePath.make(directory.directory), strategy: directory.strategy } : undefined
+      }
       const row = yield* db
         .select({ directory: ProjectDirectoryTable.directory, strategy: ProjectDirectoryTable.strategy })
         .from(ProjectDirectoryTable)

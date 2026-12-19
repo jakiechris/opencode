@@ -3,6 +3,7 @@ import { showToast } from "@/utils/toast"
 import { base64Encode } from "@opencode-ai/core/util/encode"
 import { Binary } from "@opencode-ai/core/util/binary"
 import { useNavigate, useParams, useSearchParams } from "@solidjs/router"
+import { useDialog } from "@opencode-ai/ui/context/dialog"
 import { batch, type Accessor } from "solid-js"
 import { useTabs } from "@/context/tabs"
 import { useServerSync, type ServerSync } from "@/context/server-sync"
@@ -18,6 +19,16 @@ import { buildRequestParts } from "./build-request-parts"
 import { setCursorPosition } from "./editor-dom"
 import { formatServerError } from "@/utils/server-errors"
 import { createPromptSubmissionState } from "./submission-state"
+import { requestTenant } from "@/components/dialog-tenant"
+import {
+  encodeTenantHeader,
+  isValidTenant,
+  rememberSessionTenant,
+  sessionRecordTenant,
+  setActiveTenant,
+  tenantRequired,
+  type Tenant,
+} from "@/utils/tenant"
 
 export type FollowupDraft = {
   sessionID: string
@@ -177,6 +188,8 @@ type PromptSubmitInput = {
   setMode: (mode: "normal" | "shell") => void
   setPopover: (popover: "at" | "slash" | null) => void
   newSessionWorktree?: Accessor<string | undefined>
+  newSessionTenant?: Accessor<Tenant | undefined>
+  promptNewSessionTenant?: () => Promise<Tenant | undefined>
   shouldQueue?: Accessor<boolean>
   onQueue?: (draft: FollowupDraft) => void
   onAbort?: () => void
@@ -185,6 +198,7 @@ type PromptSubmitInput = {
 
 export function createPromptSubmit(input: PromptSubmitInput) {
   const navigate = useNavigate()
+  const dialog = useDialog()
   const sdk = useSDK()
   const sync = useSync()
   const serverSync = useServerSync()
@@ -289,11 +303,25 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return
     }
 
+    const projectDirectory = sdk().directory
+    const isNewSession = !params.id
+    const needsTenant = isNewSession && tenantRequired(sdk().url)
+    const selectedTenant = needsTenant
+      ? (input.newSessionTenant?.() ??
+        (await input.promptNewSessionTenant?.()) ??
+        (await requestTenant(dialog, {
+          title: "New session tenant",
+          description: "Enter the trusted app_id and user_id for the new session. Both fields are required.",
+          confirmLabel: "Use tenant",
+        })))
+      : undefined
+    if (needsTenant && (!selectedTenant || !isValidTenant(selectedTenant))) return
+    const tenant = selectedTenant
+    if (tenant) setActiveTenant(sdk().url, tenant)
+
     input.addToHistory(currentPrompt, mode)
     input.resetHistoryNavigation()
 
-    const projectDirectory = sdk().directory
-    const isNewSession = !params.id
     const shouldAutoAccept = isNewSession && input.autoAccept()
     const worktreeSelection = input.newSessionWorktree?.() || "main"
 
@@ -305,16 +333,17 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         sessionDirectory = worktreeSelection
       }
 
-      if (sessionDirectory !== projectDirectory) {
+      if (sessionDirectory !== projectDirectory || tenant) {
         client = sdk().createClient({
           directory: sessionDirectory,
           throwOnError: true,
+          headers: tenant ? { "x-message-meta": encodeTenantHeader(tenant) } : undefined,
         })
-        serverSync().child(sessionDirectory)
+        if (sessionDirectory !== projectDirectory) serverSync().child(sessionDirectory)
       }
     }
 
-    let session = input.info()
+    let session = input.info() as Session | undefined
     if (!session && isNewSession) {
       // The draft records which button opened it; the profile is fixed at
       // creation time and cannot be changed by a later prompt.
@@ -330,6 +359,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
           return undefined
         })
       if (created) {
+        const createdTenant = sessionRecordTenant(created) ?? tenant
+        if (createdTenant) {
+          rememberSessionTenant(sdk().url, created.id, createdTenant)
+          setActiveTenant(sdk().url, createdTenant)
+        }
         seed(sessionDirectory, created)
         session = created
         if (shouldAutoAccept) permission.enableAutoAccept(session.id, sessionDirectory)
@@ -347,6 +381,12 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         description: language.t("prompt.toast.promptSendFailed.description"),
       })
       return
+    }
+
+    const sessionBinding = sessionRecordTenant(session)
+    if (sessionBinding) {
+      rememberSessionTenant(sdk().url, session.id, sessionBinding)
+      setActiveTenant(sdk().url, sessionBinding)
     }
 
     const model = {

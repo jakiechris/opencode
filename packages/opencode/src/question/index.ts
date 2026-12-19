@@ -1,4 +1,5 @@
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
+import { PgTenant } from "@opencode-ai/core/database/pg-tenant"
 import { Deferred, Effect, Layer, Schema, Context } from "effect"
 import { InstanceState } from "@/effect/instance-state"
 import { SessionID } from "@/session/schema"
@@ -40,7 +41,20 @@ interface PendingEntry {
 }
 
 interface State {
-  pending: Map<QuestionID, PendingEntry>
+  tenants: Map<string, Map<QuestionID, PendingEntry>>
+}
+
+const currentTenant = Effect.serviceOption(PgTenant.TenantContext).pipe(
+  Effect.map((tenant) => (tenant._tag === "Some" ? tenant.value : undefined)),
+)
+
+function pendingFor(state: State, tenant: PgTenant.Tenant | undefined) {
+  const key = tenant ? PgTenant.tenantKey(tenant) : ""
+  const existing = state.tenants.get(key)
+  if (existing) return existing
+  const created = new Map<QuestionID, PendingEntry>()
+  state.tenants.set(key, created)
+  return created
 }
 
 // Service
@@ -67,16 +81,17 @@ export const layer = Layer.effect(
     const events = yield* EventV2Bridge.Service
     const state = yield* InstanceState.make<State>(
       Effect.fn("Question.state")(function* () {
-        const state = {
-          pending: new Map<QuestionID, PendingEntry>(),
-        }
+        const state: State = { tenants: new Map() }
 
         yield* Effect.addFinalizer(() =>
           Effect.gen(function* () {
-            for (const item of state.pending.values()) {
-              yield* Deferred.fail(item.deferred, new RejectedError())
+            for (const pending of state.tenants.values()) {
+              for (const item of pending.values()) {
+                yield* Deferred.fail(item.deferred, new RejectedError())
+              }
+              pending.clear()
             }
-            state.pending.clear()
+            state.tenants.clear()
           }),
         )
 
@@ -89,7 +104,8 @@ export const layer = Layer.effect(
       questions: ReadonlyArray<Info>
       tool?: Tool
     }) {
-      const pending = (yield* InstanceState.get(state)).pending
+      const tenant = yield* currentTenant
+      const pending = pendingFor(yield* InstanceState.get(state), tenant)
       const id = QuestionID.ascending()
       yield* Effect.logInfo("asking", { id, questions: input.questions.length })
 
@@ -115,7 +131,8 @@ export const layer = Layer.effect(
       requestID: QuestionID
       answers: ReadonlyArray<Answer>
     }) {
-      const pending = (yield* InstanceState.get(state)).pending
+      const tenant = yield* currentTenant
+      const pending = pendingFor(yield* InstanceState.get(state), tenant)
       const existing = pending.get(input.requestID)
       if (!existing) {
         yield* Effect.logWarning("reply for unknown request", { requestID: input.requestID })
@@ -132,7 +149,8 @@ export const layer = Layer.effect(
     })
 
     const reject = Effect.fn("Question.reject")(function* (requestID: QuestionID) {
-      const pending = (yield* InstanceState.get(state)).pending
+      const tenant = yield* currentTenant
+      const pending = pendingFor(yield* InstanceState.get(state), tenant)
       const existing = pending.get(requestID)
       if (!existing) {
         yield* Effect.logWarning("reject for unknown request", { requestID })
@@ -148,7 +166,8 @@ export const layer = Layer.effect(
     })
 
     const list = Effect.fn("Question.list")(function* () {
-      const pending = (yield* InstanceState.get(state)).pending
+      const tenant = yield* currentTenant
+      const pending = pendingFor(yield* InstanceState.get(state), tenant)
       return Array.from(pending.values(), (x) => x.info)
     })
 

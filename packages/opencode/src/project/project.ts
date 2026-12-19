@@ -1,6 +1,8 @@
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { and, eq, sql } from "drizzle-orm"
 import { Database } from "@opencode-ai/core/database/database"
+import { PgProject } from "@opencode-ai/core/database/pg-project"
+import { PgScope } from "@opencode-ai/core/database/pg-scope"
 import { ProjectDirectoryTable, ProjectTable } from "@opencode-ai/core/project/sql"
 import { ProjectDirectories } from "@opencode-ai/core/project/directories"
 import { SessionTable } from "@opencode-ai/core/session/sql"
@@ -10,7 +12,7 @@ import { GlobalBus } from "@/bus/global"
 import { which } from "@opencode-ai/core/util/which"
 import { Command } from "@/command"
 import { InstanceState } from "@/effect/instance-state"
-import { Effect, Layer, Scope, Context, Stream, Types, Schema } from "effect"
+import { Effect, Layer, Scope, Context, Stream, Types, Schema, Option } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process"
 import { FSUtil } from "@opencode-ai/core/fs-util"
 import { AppProcess } from "@opencode-ai/core/process"
@@ -19,6 +21,7 @@ import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { AbsolutePath } from "@opencode-ai/core/schema"
 import { serviceUse } from "@opencode-ai/core/effect/service-use"
 import { RuntimeFlags } from "@/effect/runtime-flags"
+import { PgTenant } from "@opencode-ai/core/database/pg-tenant"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { EventV2 } from "@opencode-ai/core/event"
 import { Project } from "@opencode-ai/schema/project"
@@ -112,7 +115,9 @@ export const layer = Layer.effect(
     const projectDirectories = yield* ProjectDirectories.Service
     const events = yield* EventV2Bridge.Service
     const flags = yield* RuntimeFlags.Service
-    const { db } = yield* Database.Service
+    const database = yield* Database.Service
+    const { db } = database
+    const isPg = database.storage === "postgres"
 
     const git = Effect.fnUntraced(
       function* (args: string[], opts?: { cwd?: string }) {
@@ -131,13 +136,15 @@ export const layer = Layer.effect(
     )
 
     const emitUpdated = (data: Info) =>
-      Effect.sync(() =>
+      Effect.gen(function* () {
+        const tenant = Option.getOrUndefined(yield* Effect.serviceOption(PgTenant.TenantContext))
         GlobalBus.emit("event", {
+          ...(tenant ? { tenant } : {}),
           directory: "global",
           project: data.id,
           payload: { type: Event.Updated.type, properties: data },
-        }),
-      )
+        })
+      })
 
     const fakeVcs = Schema.decodeUnknownSync(Schema.optional(Project.Vcs))(Flag.OPENCODE_FAKE_VCS)
 
@@ -221,7 +228,13 @@ export const layer = Layer.effect(
       // Phase 2: upsert
       const projectID = ProjectV2.ID.make(data.id)
       yield* migrateProjectId(data.previous ? ProjectV2.ID.make(data.previous) : undefined, projectID)
-      const row = yield* db.select().from(ProjectTable).where(eq(ProjectTable.id, projectID)).get().pipe(Effect.orDie)
+      const row = isPg
+        ? yield* PgScope.accessWith(database).pipe(
+            Effect.flatMap((scope) => PgProject.getProjectRow(scope, projectID)),
+            Effect.orDie,
+            Effect.map((value) => (value ? (value as unknown as Row) : undefined)),
+          )
+        : yield* db.select().from(ProjectTable).where(eq(ProjectTable.id, projectID)).get().pipe(Effect.orDie)
       const existing = row
         ? fromRow(row)
         : {
@@ -256,11 +269,11 @@ export const layer = Layer.effect(
         { concurrency: "unbounded" },
       ).pipe(Effect.map((arr) => arr.filter((x): x is string => x !== undefined)))
 
-      yield* db
-        .insert(ProjectTable)
-        .values({
+      if (isPg) {
+        const scope = yield* PgScope.accessWith(database)
+        yield* PgProject.upsertProject(scope, {
           id: result.id,
-          worktree: AbsolutePath.make(result.worktree),
+          worktree: result.worktree,
           vcs: result.vcs ?? null,
           name: result.name,
           icon_url: result.icon?.url,
@@ -269,36 +282,61 @@ export const layer = Layer.effect(
           time_created: result.time.created,
           time_updated: result.time.updated,
           time_initialized: result.time.initialized,
-          sandboxes: result.sandboxes.map((sandbox) => AbsolutePath.make(sandbox)),
+          sandboxes: result.sandboxes,
           commands: result.commands,
-        })
-        .onConflictDoUpdate({
-          target: ProjectTable.id,
-          set: {
+        }).pipe(Effect.orDie)
+        if (projectID !== ProjectV2.ID.global) {
+          yield* PgProject.migrateSessionsProject(scope, {
+            fromProjectID: ProjectV2.ID.global,
+            toProjectID: projectID,
+            directory: data.directory,
+          }).pipe(Effect.orDie)
+        }
+      } else {
+        yield* db
+          .insert(ProjectTable)
+          .values({
+            id: result.id,
             worktree: AbsolutePath.make(result.worktree),
             vcs: result.vcs ?? null,
             name: result.name,
             icon_url: result.icon?.url,
             icon_url_override: result.icon?.override,
             icon_color: result.icon?.color,
+            time_created: result.time.created,
             time_updated: result.time.updated,
             time_initialized: result.time.initialized,
             sandboxes: result.sandboxes.map((sandbox) => AbsolutePath.make(sandbox)),
             commands: result.commands,
-          },
-        })
-        .run()
-        .pipe(Effect.orDie)
-      yield* Effect.logInfo("[project] upserted", { directory, duration: Date.now() - started })
-
-      if (projectID !== ProjectV2.ID.global) {
-        yield* db
-          .update(SessionTable)
-          .set({ project_id: projectID })
-          .where(and(eq(SessionTable.project_id, ProjectV2.ID.global), eq(SessionTable.directory, data.directory)))
+          })
+          .onConflictDoUpdate({
+            target: ProjectTable.id,
+            set: {
+              worktree: AbsolutePath.make(result.worktree),
+              vcs: result.vcs ?? null,
+              name: result.name,
+              icon_url: result.icon?.url,
+              icon_url_override: result.icon?.override,
+              icon_color: result.icon?.color,
+              time_updated: result.time.updated,
+              time_initialized: result.time.initialized,
+              sandboxes: result.sandboxes.map((sandbox) => AbsolutePath.make(sandbox)),
+              commands: result.commands,
+            },
+          })
           .run()
           .pipe(Effect.orDie)
+
+        if (projectID !== ProjectV2.ID.global) {
+          yield* db
+            .update(SessionTable)
+            .set({ project_id: projectID })
+            .where(and(eq(SessionTable.project_id, ProjectV2.ID.global), eq(SessionTable.directory, data.directory)))
+            .run()
+            .pipe(Effect.orDie)
+        }
       }
+      yield* Effect.logInfo("[project] upserted", { directory, duration: Date.now() - started })
 
       yield* saveProjectDirectory({
         projectID,
@@ -338,29 +376,55 @@ export const layer = Layer.effect(
     })
 
     const list = Effect.fn("Project.list")(function* () {
+      if (isPg) {
+        const scope = yield* PgScope.accessWith(database)
+        const rows = yield* PgProject.listProjectRows(scope).pipe(Effect.orDie)
+        return rows.map((row) => fromRow(row as unknown as Row))
+      }
       return (yield* db.select().from(ProjectTable).all().pipe(Effect.orDie)).map(fromRow)
     })
 
     const get = Effect.fn("Project.get")(function* (id: ProjectV2.ID) {
+      if (isPg) {
+        const scope = yield* PgScope.accessWith(database)
+        const row = yield* PgProject.getProjectRow(scope, id).pipe(Effect.orDie)
+        return row ? fromRow(row as unknown as Row) : undefined
+      }
       const row = yield* db.select().from(ProjectTable).where(eq(ProjectTable.id, id)).get().pipe(Effect.orDie)
       return row ? fromRow(row) : undefined
     })
 
     const update = Effect.fn("Project.update")(function* (input: UpdateInput) {
-      const result = yield* db
-        .update(ProjectTable)
-        .set({
-          name: input.name,
-          icon_url: input.icon?.url,
-          icon_url_override: input.icon?.override,
-          icon_color: input.icon?.color,
-          commands: input.commands,
-          time_updated: Date.now(),
-        })
-        .where(eq(ProjectTable.id, input.projectID))
-        .returning()
-        .get()
-        .pipe(Effect.orDie)
+      const result = isPg
+        ? yield* PgScope.accessWith(database).pipe(
+            Effect.flatMap((scope) =>
+              PgProject.updateProject(scope, {
+                id: input.projectID,
+                name: input.name,
+                icon_url: input.icon?.url,
+                icon_url_override: input.icon?.override,
+                icon_color: input.icon?.color,
+                commands: input.commands,
+                time_updated: Date.now(),
+              }),
+            ),
+            Effect.orDie,
+            Effect.map((row) => (row ? (row as unknown as Row) : undefined)),
+          )
+        : yield* db
+            .update(ProjectTable)
+            .set({
+              name: input.name,
+              icon_url: input.icon?.url,
+              icon_url_override: input.icon?.override,
+              icon_color: input.icon?.color,
+              commands: input.commands,
+              time_updated: Date.now(),
+            })
+            .where(eq(ProjectTable.id, input.projectID))
+            .returning()
+            .get()
+            .pipe(Effect.orDie)
       if (!result) return yield* new NotFoundError({ projectID: input.projectID })
       const data = fromRow(result)
       yield* emitUpdated(data)
@@ -379,6 +443,11 @@ export const layer = Layer.effect(
     })
 
     const setInitialized = Effect.fn("Project.setInitialized")(function* (id: ProjectV2.ID) {
+      if (isPg) {
+        const scope = yield* PgScope.accessWith(database)
+        yield* PgProject.setProjectInitialized(scope, id, Date.now()).pipe(Effect.orDie)
+        return
+      }
       yield* db
         .update(ProjectTable)
         .set({ time_initialized: Date.now() })
@@ -389,8 +458,13 @@ export const layer = Layer.effect(
 
     const initState = yield* InstanceState.make(
       Effect.fn("Project.initState")(function* (ctx) {
+        const tenant = Option.getOrUndefined(yield* Effect.serviceOption(PgTenant.TenantContext))
         const unsubscribe = yield* events.listen((event) => {
-          if (event.type !== Command.Event.Executed.type || event.location?.directory !== ctx.directory)
+          if (
+            !PgTenant.matches(tenant, event.tenant) ||
+            event.type !== Command.Event.Executed.type ||
+            event.location?.directory !== ctx.directory
+          )
             return Effect.void
           const data = event.data as EventV2.Data<typeof Command.Event.Executed>
           return data.name === Command.Default.INIT ? setInitialized(ctx.project.id) : Effect.void
@@ -404,7 +478,13 @@ export const layer = Layer.effect(
     })
 
     const sandboxes = Effect.fn("Project.sandboxes")(function* (id: ProjectV2.ID) {
-      const row = yield* db.select().from(ProjectTable).where(eq(ProjectTable.id, id)).get().pipe(Effect.orDie)
+      const row = isPg
+        ? yield* PgScope.accessWith(database).pipe(
+            Effect.flatMap((scope) => PgProject.getProjectRow(scope, id)),
+            Effect.orDie,
+            Effect.map((value) => (value ? (value as unknown as Row) : undefined)),
+          )
+        : yield* db.select().from(ProjectTable).where(eq(ProjectTable.id, id)).get().pipe(Effect.orDie)
       if (!row) return []
       const data = fromRow(row)
       return yield* Effect.forEach(
@@ -419,6 +499,22 @@ export const layer = Layer.effect(
     })
 
     const addSandbox = Effect.fn("Project.addSandbox")(function* (id: ProjectV2.ID, directory: string) {
+      if (isPg) {
+        const scope = yield* PgScope.accessWith(database)
+        const row = yield* PgProject.getProjectRow(scope, id).pipe(Effect.orDie)
+        if (!row) throw new Error(`Project not found: ${id}`)
+        const sandbox = AbsolutePath.make(directory)
+        const sboxes = [...(row.sandboxes as string[])]
+        if (!sboxes.includes(sandbox)) sboxes.push(sandbox)
+        const result = yield* PgProject.updateProjectSandboxes(scope, {
+          id,
+          sandboxes: sboxes,
+          time_updated: Date.now(),
+        }).pipe(Effect.orDie)
+        if (!result) throw new Error(`Project not found: ${id}`)
+        yield* emitUpdated(fromRow(result as unknown as Row))
+        return
+      }
       const row = yield* db.select().from(ProjectTable).where(eq(ProjectTable.id, id)).get().pipe(Effect.orDie)
       if (!row) throw new Error(`Project not found: ${id}`)
       const sandbox = AbsolutePath.make(directory)
@@ -436,6 +532,21 @@ export const layer = Layer.effect(
     })
 
     const removeSandbox = Effect.fn("Project.removeSandbox")(function* (id: ProjectV2.ID, directory: string) {
+      if (isPg) {
+        const scope = yield* PgScope.accessWith(database)
+        const row = yield* PgProject.getProjectRow(scope, id).pipe(Effect.orDie)
+        if (!row) throw new Error(`Project not found: ${id}`)
+        const sandbox = AbsolutePath.make(directory)
+        const sboxes = (row.sandboxes as string[]).filter((s) => s !== sandbox)
+        const result = yield* PgProject.updateProjectSandboxes(scope, {
+          id,
+          sandboxes: sboxes,
+          time_updated: Date.now(),
+        }).pipe(Effect.orDie)
+        if (!result) throw new Error(`Project not found: ${id}`)
+        yield* emitUpdated(fromRow(result as unknown as Row))
+        return
+      }
       const row = yield* db.select().from(ProjectTable).where(eq(ProjectTable.id, id)).get().pipe(Effect.orDie)
       if (!row) throw new Error(`Project not found: ${id}`)
       const sandbox = AbsolutePath.make(directory)

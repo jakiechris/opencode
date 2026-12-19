@@ -1,5 +1,5 @@
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
-import { Context, Effect, Layer } from "effect"
+import { Context, Effect, Layer, Option } from "effect"
 
 import { InstanceState } from "@/effect/instance-state"
 
@@ -18,7 +18,8 @@ import { Permission } from "@/permission"
 import { Skill } from "@/skill"
 import { AbsolutePath } from "@opencode-ai/core/schema"
 import { Location } from "@opencode-ai/core/location"
-import { LocationServiceMap } from "@opencode-ai/core/location-layer"
+import { LocationServiceMap, locationKey } from "@opencode-ai/core/location-layer"
+import { PgTenant } from "@opencode-ai/core/database/pg-tenant"
 import { Reference } from "@opencode-ai/core/reference"
 import { FSUtil } from "@opencode-ai/core/fs-util"
 import { MCP } from "@/mcp"
@@ -71,10 +72,15 @@ export const layer = Layer.effect(
         profile?: SessionV1.PromptProfile,
       ) {
         const ctx = yield* InstanceState.context
+        const tenant = Option.getOrUndefined(yield* Effect.serviceOption(PgTenant.TenantContext))
         const listed = yield* Effect.gen(function* () {
           const reference = yield* Reference.Service
           return (yield* reference.list()).filter((item) => item.description !== undefined)
-        }).pipe(Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(ctx.directory) }))))
+        }).pipe(
+          Effect.provide(
+            locations.get(locationKey(Location.Ref.make({ directory: AbsolutePath.make(ctx.directory) }), tenant)),
+          ),
+        )
         // A git-sourced reference is registered before its clone finishes and stays
         // registered when the clone fails, so its cache path can be advertised as a
         // readable directory that does not exist. Only offer what is on disk.

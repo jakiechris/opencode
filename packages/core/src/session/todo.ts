@@ -4,6 +4,8 @@ import { asc, eq } from "drizzle-orm"
 import { Context, Effect, Layer } from "effect"
 import { SessionTodo, SessionTodoInfo } from "@opencode-ai/schema/session-todo"
 import { Database } from "../database/database"
+import { PgScope } from "../database/pg-scope"
+import { PgSession } from "../database/pg-session"
 import { EventV2 } from "../event"
 import { SessionSchema } from "./schema"
 import { TodoTable } from "./sql"
@@ -26,37 +28,67 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/v2
 export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
-    const { db } = yield* Database.Service
+    const database = yield* Database.Service
+    const db = database.db
+    const isPg = database.storage === "postgres"
     const events = yield* EventV2.Service
 
     const update = Effect.fn("SessionTodo.update")(function* (input: {
       readonly sessionID: SessionSchema.ID
       readonly todos: ReadonlyArray<Info>
     }) {
-      yield* db
-        .transaction((tx) =>
+      if (isPg) {
+        yield* PgScope.transaction(
+          database,
           Effect.gen(function* () {
-            yield* tx.delete(TodoTable).where(eq(TodoTable.session_id, input.sessionID)).run()
-            if (input.todos.length === 0) return
-            yield* tx
-              .insert(TodoTable)
-              .values(
-                input.todos.map((todo, position) => ({
-                  session_id: input.sessionID,
-                  content: todo.content,
-                  status: todo.status,
-                  priority: todo.priority,
-                  position,
-                })),
-              )
-              .run()
+            const scope = yield* PgScope.accessWith(database)
+            yield* PgSession.replaceTodos(
+              scope,
+              input.sessionID,
+              input.todos.map((todo, position) => ({
+                content: todo.content,
+                status: todo.status,
+                priority: todo.priority,
+                position,
+              })),
+            )
           }),
         )
-        .pipe(Effect.orDie)
+      } else {
+        yield* db
+          .transaction((tx) =>
+            Effect.gen(function* () {
+              yield* tx.delete(TodoTable).where(eq(TodoTable.session_id, input.sessionID)).run()
+              if (input.todos.length === 0) return
+              yield* tx
+                .insert(TodoTable)
+                .values(
+                  input.todos.map((todo, position) => ({
+                    session_id: input.sessionID,
+                    content: todo.content,
+                    status: todo.status,
+                    priority: todo.priority,
+                    position,
+                  })),
+                )
+                .run()
+            }),
+          )
+          .pipe(Effect.orDie)
+      }
       yield* events.publish(Event.Updated, input)
     })
 
     const get = Effect.fn("SessionTodo.get")(function* (sessionID: SessionSchema.ID) {
+      if (isPg) {
+        const scope = yield* PgScope.accessWith(database)
+        const rows = yield* PgSession.listTodos(scope, sessionID)
+        return rows.map((row) => ({
+          content: row.content as string,
+          status: row.status as Info["status"],
+          priority: row.priority as Info["priority"],
+        }))
+      }
       const rows = yield* db
         .select()
         .from(TodoTable)

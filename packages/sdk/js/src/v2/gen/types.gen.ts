@@ -171,6 +171,8 @@ export type SessionPromptProfile = "full" | "slim" | "slim-cn"
 export type Session = {
   id: string
   slug: string
+  app_id?: string
+  user_id?: string
   projectID: string
   workspaceID?: string
   directory: string
@@ -2195,6 +2197,8 @@ export type ProjectSummary = {
 export type GlobalSession = {
   id: string
   slug: string
+  app_id?: string
+  user_id?: string
   projectID: string
   workspaceID?: string
   directory: string
@@ -7187,6 +7191,7 @@ export type GlobalHealthResponses = {
   200: {
     healthy: true
     version: string
+    storage?: "sqlite" | "postgres"
   }
 }
 

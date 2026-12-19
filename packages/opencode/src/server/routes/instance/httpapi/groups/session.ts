@@ -21,13 +21,19 @@ import {
 } from "../middleware/workspace-routing"
 import { ApiNotFoundError, PermissionNotFoundError, SessionBusyError } from "../errors"
 import { described } from "./metadata"
-import { QueryBoolean } from "./query"
+import { QueryBoolean, TimeRangeQueryFields } from "./query"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { ModelV2 } from "@opencode-ai/core/model"
 
 const root = "/session"
+export const WorkspaceRoutingTimeRangeQuery = Schema.Struct({
+  ...WorkspaceRoutingQueryFields,
+  ...TimeRangeQueryFields,
+})
+export const ImportQuery = WorkspaceRoutingTimeRangeQuery
 export const ListQuery = Schema.Struct({
   ...WorkspaceRoutingQueryFields,
+  ...TimeRangeQueryFields,
   scope: Schema.optional(Schema.Literals(["project"])),
   path: Schema.optional(Schema.String),
   roots: Schema.optional(QueryBoolean),
@@ -37,15 +43,18 @@ export const ListQuery = Schema.Struct({
 })
 export const DiffQuery = Schema.Struct({
   ...WorkspaceRoutingQueryFields,
+  ...TimeRangeQueryFields,
   ...Struct.omit(SessionSummary.DiffInput.fields, ["sessionID"]),
 })
 export const MessagesQuery = Schema.Struct({
   ...WorkspaceRoutingQueryFields,
+  ...TimeRangeQueryFields,
   limit: Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
   before: Schema.optional(Schema.String),
 })
 export const ExportQuery = Schema.Struct({
   ...WorkspaceRoutingQueryFields,
+  ...TimeRangeQueryFields,
   offset: Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
   limit: Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))),
 })
@@ -150,7 +159,7 @@ export const SessionApi = HttpApi.make("session")
         ),
         HttpApiEndpoint.get("get", SessionPaths.get, {
           params: { sessionID: SessionID },
-          query: WorkspaceRoutingQuery,
+          query: WorkspaceRoutingTimeRangeQuery,
           success: described(Session.Info, "Get session"),
           error: [HttpApiError.BadRequest, ApiNotFoundError],
         }).annotateMerge(
@@ -162,7 +171,7 @@ export const SessionApi = HttpApi.make("session")
         ),
         HttpApiEndpoint.get("children", SessionPaths.children, {
           params: { sessionID: SessionID },
-          query: WorkspaceRoutingQuery,
+          query: WorkspaceRoutingTimeRangeQuery,
           success: described(Schema.Array(Session.Info), "List of children"),
           error: [HttpApiError.BadRequest, ApiNotFoundError],
         }).annotateMerge(
@@ -174,7 +183,7 @@ export const SessionApi = HttpApi.make("session")
         ),
         HttpApiEndpoint.get("todo", SessionPaths.todo, {
           params: { sessionID: SessionID },
-          query: WorkspaceRoutingQuery,
+          query: WorkspaceRoutingTimeRangeQuery,
           success: described(Schema.Array(Todo.Info), "Todo list"),
           error: [HttpApiError.BadRequest, ApiNotFoundError],
         }).annotateMerge(
@@ -209,7 +218,7 @@ export const SessionApi = HttpApi.make("session")
         ),
         HttpApiEndpoint.get("message", SessionPaths.message, {
           params: { sessionID: SessionID, messageID: MessageID },
-          query: WorkspaceRoutingQuery,
+          query: WorkspaceRoutingTimeRangeQuery,
           success: described(SessionV1.WithParts, "Message"),
           error: [HttpApiError.BadRequest, ApiNotFoundError],
         }).annotateMerge(
@@ -337,7 +346,7 @@ export const SessionApi = HttpApi.make("session")
           query: WorkspaceRoutingQuery,
           payload: PromptPayload,
           success: described(SessionV1.WithParts, "Created message"),
-          error: [HttpApiError.BadRequest, ApiNotFoundError],
+          error: [HttpApiError.BadRequest, ApiNotFoundError, HttpApiError.ServiceUnavailable],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "session.prompt",
@@ -364,7 +373,7 @@ export const SessionApi = HttpApi.make("session")
           query: WorkspaceRoutingQuery,
           payload: CommandPayload,
           success: described(SessionV1.WithParts, "Created message"),
-          error: [HttpApiError.BadRequest, ApiNotFoundError],
+          error: [HttpApiError.BadRequest, ApiNotFoundError, HttpApiError.ServiceUnavailable],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "session.command",
@@ -462,7 +471,7 @@ export const SessionApi = HttpApi.make("session")
           }),
         ),
         HttpApiEndpoint.post("importSession", SessionPaths.importSession, {
-          query: WorkspaceRoutingQuery,
+          query: ImportQuery,
           payload: ImportPayload,
           success: described(Session.Info, "Successfully imported session"),
           error: [HttpApiError.BadRequest, ApiNotFoundError],

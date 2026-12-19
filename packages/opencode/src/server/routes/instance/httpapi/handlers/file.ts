@@ -1,6 +1,7 @@
 import * as InstanceState from "@/effect/instance-state"
 import { FileSystem } from "@opencode-ai/core/filesystem"
-import { LocationServiceMap } from "@opencode-ai/core/location-layer"
+import { LocationServiceMap, locationKey } from "@opencode-ai/core/location-layer"
+import { PgTenant } from "@opencode-ai/core/database/pg-tenant"
 import { Ripgrep } from "@opencode-ai/core/ripgrep"
 import { FSUtil } from "@opencode-ai/core/fs-util"
 import { Location } from "@opencode-ai/core/location"
@@ -17,9 +18,11 @@ export const fileHandlers = HttpApiBuilder.group(InstanceHttpApi, "file", (handl
     const locations = yield* LocationServiceMap
 
     const filesystem = Effect.fnUntraced(function* <A, E, R>(effect: Effect.Effect<A, E, R>) {
+      const directory = (yield* InstanceState.context).directory
+      const tenant = Option.getOrUndefined(yield* Effect.serviceOption(PgTenant.TenantContext))
       return yield* effect.pipe(
         Effect.provide(
-          locations.get(Location.Ref.make({ directory: AbsolutePath.make((yield* InstanceState.context).directory) })),
+          locations.get(locationKey(Location.Ref.make({ directory: AbsolutePath.make(directory) }), tenant)),
         ),
       )
     })

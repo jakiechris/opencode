@@ -1,9 +1,10 @@
 import { define } from "./internal"
-import { Effect, Stream } from "effect"
+import { Effect, Option, Stream } from "effect"
 import { EventV2 } from "../event"
 import { ModelV2 } from "../model"
 import { ModelsDev } from "../models-dev"
 import { ProviderV2 } from "../provider"
+import { PgTenant } from "../database/pg-tenant"
 
 function released(date: string) {
   const time = Date.parse(date)
@@ -50,6 +51,7 @@ export const ModelsDevPlugin = define({
   effect: Effect.fn(function* (ctx) {
     const modelsDev = yield* ModelsDev.Service
     const events = yield* EventV2.Service
+    const tenant = Option.getOrUndefined(yield* Effect.serviceOption(PgTenant.TenantContext))
     yield* ctx.integration.transform(
       Effect.fn(function* (integrations) {
         const data = yield* modelsDev.get()
@@ -127,6 +129,7 @@ export const ModelsDevPlugin = define({
       }),
     )
     yield* events.subscribe(ModelsDev.Event.Refreshed).pipe(
+      Stream.filter((event) => PgTenant.matches(tenant, event.tenant)),
       Stream.runForEach(() => ctx.integration.reload().pipe(Effect.andThen(ctx.catalog.reload()))),
       Effect.forkScoped({ startImmediately: true }),
     )

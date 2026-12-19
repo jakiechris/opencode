@@ -138,7 +138,14 @@ const SessionRow = (props: {
           </Switch>
         </div>
       </Show>
-      <span class="text-14-regular text-text-strong min-w-0 flex-1 truncate">{title()}</span>
+      <div class="flex flex-col min-w-0 flex-1">
+        <span class="text-14-regular text-text-strong min-w-0 truncate">{title()}</span>
+        <Show when={props.session.app_id && props.session.user_id}>
+          <span class="text-10-regular text-text-weak min-w-0 truncate">
+            {props.session.app_id} / {props.session.user_id}
+          </span>
+        </Show>
+      </div>
     </A>
   )
 }

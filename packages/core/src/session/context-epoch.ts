@@ -3,53 +3,58 @@ export * as SessionContextEpoch from "./context-epoch"
 import { eq } from "drizzle-orm"
 import { DateTime, Effect, Schema } from "effect"
 import type { Database } from "../database/database"
+import { PgScope } from "../database/pg-scope"
+import { PgSession } from "../database/pg-session"
 import { EventV2 } from "../event"
 import { SystemContext } from "../system-context/index"
 import { ContextSnapshotDecodeError } from "./error"
 import { SessionEvent } from "./event"
 import { SessionHistory } from "./history"
-import { SessionInput } from "./input"
 import { SessionMessageID } from "./message-id"
 import { SessionSchema } from "./schema"
 import { SessionContextEpochTable } from "./sql"
-
-type DatabaseService = Database.Interface["db"]
 
 interface Prepared {
   readonly baseline: string
   readonly baselineSeq: number
 }
 
+type EpochRow = {
+  readonly baseline: string
+  readonly baseline_seq: number
+  readonly snapshot: unknown
+}
+
 export function initialize(
-  db: DatabaseService,
+  database: Database.Interface,
   context: Effect.Effect<SystemContext.SystemContext>,
   sessionID: SessionSchema.ID,
 ): Effect.Effect<Prepared | undefined, SystemContext.InitializationBlocked> {
-  return initializeOnce(db, context, sessionID).pipe(Effect.withSpan("SessionContextEpoch.initialize"))
+  return initializeOnce(database, context, sessionID).pipe(Effect.withSpan("SessionContextEpoch.initialize"))
 }
 
 export function prepare(
-  db: DatabaseService,
+  database: Database.Interface,
   events: EventV2.Interface,
   context: Effect.Effect<SystemContext.SystemContext>,
   sessionID: SessionSchema.ID,
 ): Effect.Effect<Prepared, SystemContext.InitializationBlocked | ContextSnapshotDecodeError> {
-  return prepareOnce(db, events, context, sessionID).pipe(Effect.withSpan("SessionContextEpoch.prepare"))
+  return prepareOnce(database, events, context, sessionID).pipe(Effect.withSpan("SessionContextEpoch.prepare"))
 }
 
 const prepareOnce = Effect.fnUntraced(function* (
-  db: DatabaseService,
+  database: Database.Interface,
   events: EventV2.Interface,
   context: Effect.Effect<SystemContext.SystemContext>,
   sessionID: SessionSchema.ID,
 ) {
   const [value, stored, compaction] = yield* Effect.all(
-    [context, find(db, sessionID), SessionHistory.latestCompaction(db, sessionID)],
+    [context, find(database, sessionID), SessionHistory.latestCompaction(database, sessionID)],
     { concurrency: "unbounded" },
   )
   if (!stored) {
     const generation = yield* SystemContext.initialize(value)
-    const baselineSeq = yield* insert(db, sessionID, generation)
+    const baselineSeq = yield* insert(database, sessionID, generation)
     return { baseline: generation.baseline, baselineSeq }
   }
 
@@ -64,31 +69,39 @@ const prepareOnce = Effect.fnUntraced(function* (
     return { baseline: stored.baseline, baselineSeq: stored.baseline_seq }
   }
   if (result._tag === "ReplacementReady") {
-    const baselineSeq = replacementSeq ?? (yield* EventV2.latestSequence(db, sessionID))
-    yield* replace(db, sessionID, baselineSeq, result.generation)
+    const baselineSeq = replacementSeq ?? (yield* EventV2.latestSequence(database, sessionID))
+    yield* replace(database, sessionID, baselineSeq, result.generation)
     return { baseline: result.generation.baseline, baselineSeq }
   }
 
   yield* events.publish(
     SessionEvent.ContextUpdated,
     { sessionID, messageID: SessionMessageID.ID.create(), timestamp: yield* DateTime.now, text: result.text },
-    { commit: () => advance(db, sessionID, result.snapshot).pipe(Effect.orDie) },
+    { commit: () => advance(database, sessionID, result.snapshot).pipe(Effect.orDie) },
   )
   return { baseline: stored.baseline, baselineSeq: stored.baseline_seq }
 })
 
 const initializeOnce = Effect.fnUntraced(function* (
-  db: DatabaseService,
+  database: Database.Interface,
   context: Effect.Effect<SystemContext.SystemContext>,
   sessionID: SessionSchema.ID,
 ) {
-  if (yield* exists(db, sessionID)) return
+  if (yield* exists(database, sessionID)) return
   const generation = yield* context.pipe(Effect.flatMap(SystemContext.initialize))
-  const baselineSeq = yield* insert(db, sessionID, generation)
+  const baselineSeq = yield* insert(database, sessionID, generation)
   return { baseline: generation.baseline, baselineSeq }
 })
 
-const exists = Effect.fn("SessionContextEpoch.exists")(function* (db: DatabaseService, sessionID: SessionSchema.ID) {
+const exists = Effect.fn("SessionContextEpoch.exists")(function* (
+  database: Database.Interface,
+  sessionID: SessionSchema.ID,
+) {
+  if (database.storage === "postgres") {
+    const scope = yield* PgScope.accessWith(database)
+    return (yield* PgSession.contextEpochGet(scope, sessionID)) !== undefined
+  }
+  const db = database.db
   return (
     (yield* db
       .select({ sessionID: SessionContextEpochTable.session_id })
@@ -99,19 +112,33 @@ const exists = Effect.fn("SessionContextEpoch.exists")(function* (db: DatabaseSe
   )
 })
 
-const find = Effect.fn("SessionContextEpoch.find")(function* (db: DatabaseService, sessionID: SessionSchema.ID) {
-  return yield* db
+const find = Effect.fn("SessionContextEpoch.find")(function* (
+  database: Database.Interface,
+  sessionID: SessionSchema.ID,
+) {
+  if (database.storage === "postgres") {
+    const scope = yield* PgScope.accessWith(database)
+    return (yield* PgSession.contextEpochGet(scope, sessionID)) as unknown as EpochRow | undefined
+  }
+  const db = database.db
+  return (yield* db
     .select()
     .from(SessionContextEpochTable)
     .where(eq(SessionContextEpochTable.session_id, sessionID))
     .get()
-    .pipe(Effect.orDie)
+    .pipe(Effect.orDie)) as unknown as EpochRow | undefined
 })
 
 export const reset = Effect.fn("SessionContextEpoch.reset")(function* (
-  db: DatabaseService,
+  database: Database.Interface,
   sessionID: SessionSchema.ID,
 ) {
+  if (database.storage === "postgres") {
+    const scope = yield* PgScope.accessWith(database)
+    yield* PgSession.contextEpochReset(scope, sessionID)
+    return
+  }
+  const db = database.db
   yield* db
     .delete(SessionContextEpochTable)
     .where(eq(SessionContextEpochTable.session_id, sessionID))
@@ -120,11 +147,22 @@ export const reset = Effect.fn("SessionContextEpoch.reset")(function* (
 })
 
 const insert = Effect.fnUntraced(function* (
-  db: DatabaseService,
+  database: Database.Interface,
   sessionID: SessionSchema.ID,
   generation: SystemContext.Generation,
 ) {
-  const baselineSeq = yield* EventV2.latestSequence(db, sessionID)
+  const baselineSeq = yield* EventV2.latestSequence(database, sessionID)
+  if (database.storage === "postgres") {
+    const scope = yield* PgScope.accessWith(database)
+    yield* PgSession.contextEpochInsert(scope, {
+      sessionID,
+      baseline: generation.baseline,
+      snapshot: generation.snapshot,
+      baselineSeq,
+    })
+    return baselineSeq
+  }
+  const db = database.db
   yield* db
     .insert(SessionContextEpochTable)
     .values({
@@ -139,11 +177,21 @@ const insert = Effect.fnUntraced(function* (
 })
 
 const replace = Effect.fnUntraced(function* (
-  db: DatabaseService,
+  database: Database.Interface,
   sessionID: SessionSchema.ID,
   baselineSeq: number,
   generation: SystemContext.Generation,
 ) {
+  if (database.storage === "postgres") {
+    const scope = yield* PgScope.accessWith(database)
+    yield* PgSession.contextEpochUpdate(scope, sessionID, {
+      baseline: generation.baseline,
+      snapshot: generation.snapshot,
+      baselineSeq,
+    })
+    return
+  }
+  const db = database.db
   const updated = yield* db
     .update(SessionContextEpochTable)
     .set({
@@ -159,10 +207,16 @@ const replace = Effect.fnUntraced(function* (
 })
 
 const advance = Effect.fnUntraced(function* (
-  db: DatabaseService,
+  database: Database.Interface,
   sessionID: SessionSchema.ID,
   snapshot: SystemContext.Snapshot,
 ) {
+  if (database.storage === "postgres") {
+    const scope = yield* PgScope.accessWith(database)
+    yield* PgSession.contextEpochUpdate(scope, sessionID, { snapshot })
+    return
+  }
+  const db = database.db
   const updated = yield* db
     .update(SessionContextEpochTable)
     .set({ snapshot })

@@ -1,9 +1,10 @@
 export * as Pty from "./pty"
 
 import type { Disp, Proc } from "#pty"
-import { Context, Effect, Layer, Schema, Types } from "effect"
+import { Context, Effect, Layer, Option, Schema, Types } from "effect"
 import { PtyEvent, PtyInfo, Pty } from "@opencode-ai/schema/pty"
 import { Config } from "./config"
+import { PgTenant } from "./database/pg-tenant"
 import { EventV2 } from "./event"
 import { Location } from "./location"
 import { PtyID } from "./pty/schema"
@@ -27,6 +28,7 @@ type Subscriber = {
 
 type Active = {
   info: Info
+  tenant: PgTenant.Tenant | undefined
   process: Proc
   buffer: string
   bufferCursor: number
@@ -98,7 +100,8 @@ export const layer = Layer.effect(
     const context = yield* Effect.context()
     const runFork = Effect.runForkWith(context)
     const sessions = new Map<PtyID, Active>()
-    const exitOrder: PtyID[] = []
+    const exitOrder = new Map<string, PtyID[]>()
+    const exitKey = (tenant: PgTenant.Tenant | undefined) => (tenant ? PgTenant.tenantKey(tenant) : "")
 
     function notifyEnd(session: Active, event: { exitCode?: number }) {
       for (const subscriber of session.subscribers.values()) {
@@ -128,13 +131,24 @@ export const layer = Layer.effect(
       Effect.sync(() => {
         for (const session of sessions.values()) teardown(session)
         sessions.clear()
-        exitOrder.length = 0
+        exitOrder.clear()
       }),
     )
 
+    const currentTenant = Effect.fnUntraced(function* () {
+      return Option.getOrUndefined(yield* Effect.serviceOption(PgTenant.TenantContext))
+    })
+
+    const tenantMatches = (left: PgTenant.Tenant | undefined, right: PgTenant.Tenant | undefined) => {
+      if (left === undefined || right === undefined) return left === right
+      return PgTenant.sameTenant(left, right)
+    }
+
     const requireSession = Effect.fn("Pty.requireSession")(function* (id: PtyID) {
       const session = sessions.get(id)
-      if (!session) return yield* new NotFoundError({ ptyID: id })
+      if (!session || !tenantMatches(session.tenant, yield* currentTenant())) {
+        return yield* new NotFoundError({ ptyID: id })
+      }
       return session
     })
 
@@ -142,11 +156,17 @@ export const layer = Layer.effect(
       const session = sessions.get(id)
       if (!session) return
       sessions.delete(id)
-      const index = exitOrder.indexOf(id)
-      if (index !== -1) exitOrder.splice(index, 1)
+      const order = exitOrder.get(exitKey(session.tenant))
+      if (order) {
+        const index = order.indexOf(id)
+        if (index !== -1) order.splice(index, 1)
+        if (order.length === 0) exitOrder.delete(exitKey(session.tenant))
+      }
       yield* Effect.logInfo("removing session", { id })
       teardown(session)
-      yield* events.publish(Event.Deleted, { id: session.info.id })
+      yield* events
+        .publish(Event.Deleted, { id: session.info.id })
+        .pipe(Effect.provideService(PgTenant.TenantContext, session.tenant))
     })
 
     const remove = Effect.fn("Pty.remove")(function* (id: PtyID) {
@@ -155,7 +175,10 @@ export const layer = Layer.effect(
     })
 
     const list = Effect.fn("Pty.list")(function* () {
-      return Array.from(sessions.values()).map((session) => session.info)
+      const tenant = yield* currentTenant()
+      return Array.from(sessions.values())
+        .filter((session) => tenantMatches(session.tenant, tenant))
+        .map((session) => session.info)
     })
 
     const get = Effect.fn("Pty.get")(function* (id: PtyID) {
@@ -163,6 +186,7 @@ export const layer = Layer.effect(
     })
 
     const create = Effect.fn("Pty.create")(function* (input: CreateInput) {
+      const tenant = yield* currentTenant()
       const id = PtyID.ascending()
       const command = input.command || Shell.preferred(Config.latest(yield* config.entries(), "shell"))
       const args = Shell.login(command) ? [...(input.args ?? []), "-l"] : [...(input.args ?? [])]
@@ -192,6 +216,7 @@ export const layer = Layer.effect(
       }
       const session: Active = {
         info,
+        tenant,
         process: proc,
         buffer: "",
         bufferCursor: 0,
@@ -225,17 +250,20 @@ export const layer = Layer.effect(
           session.info.status = "exited"
           session.info.exitCode = exitCode
           notifyEnd(session, { exitCode })
-          exitOrder.push(id)
+          const key = exitKey(session.tenant)
+          const order = exitOrder.get(key) ?? []
+          order.push(id)
+          exitOrder.set(key, order)
           runFork(
             Effect.gen(function* () {
               yield* Effect.logInfo("session exited", { id, exitCode })
               yield* events.publish(Event.Exited, { id, exitCode })
-              while (exitOrder.length > EXITED_LIMIT) {
-                const oldest = exitOrder[0]
+              while (order.length > EXITED_LIMIT) {
+                const oldest = order[0]
                 if (!oldest) break
                 yield* removeSession(oldest)
               }
-            }),
+            }).pipe(Effect.provideService(PgTenant.TenantContext, session.tenant)),
           )
         }),
       )

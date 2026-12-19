@@ -1,4 +1,5 @@
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
+import { PgTenant } from "@opencode-ai/core/database/pg-tenant"
 import { ConfigPermissionV1 } from "@opencode-ai/core/v1/config/permission"
 import { InstanceState } from "@/effect/instance-state"
 import { Wildcard } from "@opencode-ai/core/util/wildcard"
@@ -21,9 +22,26 @@ interface PendingEntry {
   deferred: Deferred.Deferred<void, PermissionV1.RejectedError | PermissionV1.CorrectedError>
 }
 
-interface State {
+interface TenantState {
   pending: Map<PermissionV1.ID, PendingEntry>
   approved: PermissionV1.Rule[]
+}
+
+interface State {
+  tenants: Map<string, TenantState>
+}
+
+const currentTenant = Effect.serviceOption(PgTenant.TenantContext).pipe(
+  Effect.map((tenant) => (tenant._tag === "Some" ? tenant.value : undefined)),
+)
+
+function tenantState(state: State, tenant: PgTenant.Tenant | undefined) {
+  const key = tenant ? PgTenant.tenantKey(tenant) : ""
+  const existing = state.tenants.get(key)
+  if (existing) return existing
+  const created: TenantState = { pending: new Map(), approved: [] }
+  state.tenants.set(key, created)
+  return created
 }
 
 export function evaluate(permission: string, pattern: string, ...rulesets: PermissionV1.Ruleset[]): PermissionV1.Rule {
@@ -47,17 +65,17 @@ export const layer = Layer.effect(
     const state = yield* InstanceState.make<State>(
       Effect.fn("Permission.state")(function* (ctx) {
         void ctx
-        const state = {
-          pending: new Map<PermissionV1.ID, PendingEntry>(),
-          approved: [],
-        }
+        const state: State = { tenants: new Map() }
 
         yield* Effect.addFinalizer(() =>
           Effect.gen(function* () {
-            for (const item of state.pending.values()) {
-              yield* Deferred.fail(item.deferred, new PermissionV1.RejectedError())
+            for (const tenant of state.tenants.values()) {
+              for (const item of tenant.pending.values()) {
+                yield* Deferred.fail(item.deferred, new PermissionV1.RejectedError())
+              }
+              tenant.pending.clear()
             }
-            state.pending.clear()
+            state.tenants.clear()
           }),
         )
 
@@ -66,7 +84,8 @@ export const layer = Layer.effect(
     )
 
     const ask = Effect.fn("Permission.ask")(function* (input: PermissionV1.AskInput) {
-      const { approved, pending } = yield* InstanceState.get(state)
+      const tenant = yield* currentTenant
+      const { approved, pending } = tenantState(yield* InstanceState.get(state), tenant)
       const { ruleset, ...request } = input
       let needsAsk = false
 
@@ -107,7 +126,8 @@ export const layer = Layer.effect(
     })
 
     const reply = Effect.fn("Permission.reply")(function* (input: PermissionV1.ReplyInput) {
-      const { approved, pending } = yield* InstanceState.get(state)
+      const tenant = yield* currentTenant
+      const { approved, pending } = tenantState(yield* InstanceState.get(state), tenant)
       const existing = pending.get(input.requestID)
       if (!existing) return yield* new PermissionV1.NotFoundError({ requestID: input.requestID })
 
@@ -167,7 +187,8 @@ export const layer = Layer.effect(
     })
 
     const list = Effect.fn("Permission.list")(function* () {
-      const pending = (yield* InstanceState.get(state)).pending
+      const tenant = yield* currentTenant
+      const pending = tenantState(yield* InstanceState.get(state), tenant).pending
       return Array.from(pending.values(), (item) => item.info)
     })
 

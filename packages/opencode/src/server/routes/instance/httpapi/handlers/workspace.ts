@@ -6,10 +6,14 @@ import { HttpApiBuilder } from "effect/unstable/httpapi"
 import { InstanceHttpApi } from "../api"
 import { notFound } from "../errors"
 import { ApiWorkspaceCreateError, ApiWorkspaceWarpError, CreatePayload, WarpPayload } from "../groups/workspace"
+import { Session } from "@/session/session"
+import { Database } from "@opencode-ai/core/database/database"
 
 export const workspaceHandlers = HttpApiBuilder.group(InstanceHttpApi, "workspace", (handlers) =>
   Effect.gen(function* () {
     const workspace = yield* Workspace.Service
+    const session = yield* Session.Service
+    const isPg = (yield* Database.Service).storage === "postgres"
 
     const adapters = Effect.fn("WorkspaceHttpApi.adapters")(function* () {
       const instance = yield* InstanceState.context
@@ -60,6 +64,12 @@ export const workspaceHandlers = HttpApiBuilder.group(InstanceHttpApi, "workspac
     })
 
     const warp = Effect.fn("WorkspaceHttpApi.warp")(function* (ctx: { payload: typeof WarpPayload.Type }) {
+      if (isPg) {
+        yield* session.get(ctx.payload.sessionID).pipe(
+          Effect.asVoid,
+          Effect.catchTag("NotFoundError", () => Effect.fail(notFound(`Session not found: ${ctx.payload.sessionID}`))),
+        )
+      }
       yield* workspace
         .sessionWarp({
           workspaceID: ctx.payload.id,

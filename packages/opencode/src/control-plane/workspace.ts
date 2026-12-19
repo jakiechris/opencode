@@ -1,9 +1,14 @@
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { httpClient } from "@opencode-ai/core/effect/layer-node-platform"
-import { Context, Effect, FiberMap, Iterable, Layer, Schema, Stream } from "effect"
+import { Context, Effect, FiberMap, Iterable, Layer, Option, Schema, Stream } from "effect"
 import { serviceUse } from "@opencode-ai/core/effect/service-use"
 import { FetchHttpClient, HttpBody, HttpClient, HttpClientError, HttpClientRequest } from "effect/unstable/http"
 import { Database } from "@opencode-ai/core/database/database"
+import { PgEvent } from "@opencode-ai/core/database/pg-event"
+import { PgSession } from "@opencode-ai/core/database/pg-session"
+import { PgLegacy } from "@opencode-ai/core/database/pg-legacy"
+import { PgScope } from "@opencode-ai/core/database/pg-scope"
+import { PgWorkspace } from "@opencode-ai/core/database/pg-workspace"
 import { asc } from "drizzle-orm"
 import { eq } from "drizzle-orm"
 import { inArray } from "drizzle-orm"
@@ -15,6 +20,7 @@ import { EventV2Bridge } from "@/event-v2-bridge"
 import { EventSequenceTable, EventTable } from "@opencode-ai/core/event/sql"
 import { FSUtil } from "@opencode-ai/core/fs-util"
 import { RuntimeFlags } from "@/effect/runtime-flags"
+import { PgTenant } from "@opencode-ai/core/database/pg-tenant"
 import { ProjectV2 } from "@opencode-ai/core/project"
 import { Slug } from "@opencode-ai/core/util/slug"
 import { WorkspaceTable } from "@opencode-ai/core/control-plane/workspace.sql"
@@ -158,25 +164,41 @@ export const layer = Layer.effect(
     const events = yield* EventV2Bridge.Service
     const flags = yield* RuntimeFlags.Service
     const fs = yield* FSUtil.Service
-    const { db } = yield* Database.Service
-    const connections = new Map<WorkspaceV2.ID, ConnectionStatus>()
-    const syncFibers = yield* FiberMap.make<WorkspaceV2.ID, void, SyncLoopError>()
-
-    const setStatus = (id: WorkspaceV2.ID, status: ConnectionStatus["status"]) => {
-      const prev = connections.get(id)
-      if (prev?.status === status) return
-      const next = { workspaceID: id, status }
-      connections.set(id, next)
-
-      GlobalBus.emit("event", {
-        directory: "global",
-        workspace: id,
-        payload: {
-          type: Event.Status.type,
-          properties: next,
-        },
+    const database = yield* Database.Service
+    const { db } = database
+    const isPg = database.storage === "postgres"
+    const keyOf = (id: WorkspaceV2.ID, tenant: PgTenant.Tenant | undefined) =>
+      `${tenant ? PgTenant.tenantKey(tenant) : ""}\u0000${id}`
+    const currentTenant = Effect.serviceOption(PgTenant.TenantContext).pipe(Effect.map(Option.getOrUndefined))
+    const remoteHeaders = (headers: HeadersInit | undefined) =>
+      Effect.gen(function* () {
+        const tenant = yield* currentTenant
+        const out = new Headers(headers)
+        if (tenant) out.set("x-message-meta", PgTenant.serializeHeader(tenant))
+        return out
       })
-    }
+    const connections = new Map<string, ConnectionStatus>()
+    const syncFibers = yield* FiberMap.make<string, void, SyncLoopError>()
+
+    const setStatus = (id: WorkspaceV2.ID, status: ConnectionStatus["status"]) =>
+      Effect.gen(function* () {
+        const tenant = yield* currentTenant
+        const key = keyOf(id, tenant)
+        const prev = connections.get(key)
+        if (prev?.status === status) return
+        const next = { workspaceID: id, status }
+        connections.set(key, next)
+
+        GlobalBus.emit("event", {
+          ...(tenant ? { tenant } : {}),
+          directory: "global",
+          workspace: id,
+          payload: {
+            type: Event.Status.type,
+            properties: next,
+          },
+        })
+      })
 
     const connectSSE = Effect.fn("Workspace.connectSSE")(function* (
       url: URL | string,
@@ -184,7 +206,7 @@ export const layer = Layer.effect(
     ) {
       const response = yield* http.execute(
         HttpClientRequest.get(route(url, "/global/event"), {
-          headers: new Headers(headers),
+          headers: yield* remoteHeaders(headers),
           accept: "text/event-stream",
         }),
       )
@@ -270,7 +292,12 @@ export const layer = Layer.effect(
           return yield* store.provide({ directory: target.directory }, input.local())
         }
 
-        const response = yield* http.execute(input.remote({ workspace, target })).pipe(
+        const request = input.remote({ workspace, target })
+        const tenant = yield* currentTenant
+        const scoped = tenant
+          ? HttpClientRequest.setHeader(request, "x-message-meta", PgTenant.serializeHeader(tenant))
+          : request
+        const response = yield* http.execute(scoped).pipe(
           Effect.catch((error) =>
             Effect.logWarning("workspace target request failed", {
               workspaceID: workspace.id,
@@ -306,26 +333,39 @@ export const layer = Layer.effect(
       url: URL | string,
       headers: HeadersInit | undefined,
     ) {
-      const sessionIDs = (yield* db
-        .select({ id: SessionTable.id })
-        .from(SessionTable)
-        .where(eq(SessionTable.workspace_id, space.id))
-        .all()
-        .pipe(Effect.orDie)).map((row) => row.id)
+      const sessionIDs = isPg
+        ? (yield* PgScope.accessWith(database).pipe(
+            Effect.flatMap((scope) => PgLegacy.sessionsByWorkspace(scope, space.id)),
+            Effect.orDie,
+            Effect.map((rows) => rows.map((row) => String(row.id))),
+          ))
+        : (yield* db
+            .select({ id: SessionTable.id })
+            .from(SessionTable)
+            .where(eq(SessionTable.workspace_id, space.id))
+            .all()
+            .pipe(Effect.orDie)).map((row) => row.id)
       const state = sessionIDs.length
-        ? Object.fromEntries(
-            (yield* db
-              .select()
-              .from(EventSequenceTable)
-              .where(inArray(EventSequenceTable.aggregate_id, sessionIDs))
-              .all()
-              .pipe(Effect.orDie)).map((row) => [row.aggregate_id, row.seq]),
-          )
+        ? isPg
+          ? Object.fromEntries(
+              (yield* PgScope.accessWith(database).pipe(
+                Effect.flatMap((scope) => PgEvent.sequencesByAggregates(scope, sessionIDs)),
+                Effect.orDie,
+              )).map((row) => [row.aggregate_id, row.seq]),
+            )
+          : Object.fromEntries(
+              (yield* db
+                .select()
+                .from(EventSequenceTable)
+                .where(inArray(EventSequenceTable.aggregate_id, sessionIDs))
+                .all()
+                .pipe(Effect.orDie)).map((row) => [row.aggregate_id, row.seq]),
+            )
         : {}
 
       const response = yield* http.execute(
         HttpClientRequest.post(route(url, "/sync/history"), {
-          headers: new Headers(headers),
+          headers: yield* remoteHeaders(headers),
           body: HttpBody.jsonUnsafe(state),
         }),
       )
@@ -368,13 +408,13 @@ export const layer = Layer.effect(
       let attempt = 0
 
       while (true) {
-        setStatus(space.id, "connecting")
+        yield* setStatus(space.id, "connecting")
 
         const stream = yield* connectSSE(target.url, target.headers).pipe(
           Effect.tap(() => syncHistory(space, target.url, target.headers)),
           Effect.catch((err) =>
             Effect.gen(function* () {
-              setStatus(space.id, "error")
+              yield* setStatus(space.id, "error")
               yield* Effect.logWarning("failed to connect to global sync", {
                 workspace: space.name,
                 error: errorData(err),
@@ -387,7 +427,7 @@ export const layer = Layer.effect(
         if (stream) {
           attempt = 0
 
-          setStatus(space.id, "connected")
+          yield* setStatus(space.id, "connected")
 
           yield* parseSSE(stream, (evt) =>
             Effect.gen(function* () {
@@ -410,7 +450,9 @@ export const layer = Layer.effect(
 
               try {
                 const event = evt as { directory?: string; project?: string; payload: unknown }
+                const tenant = Option.getOrUndefined(yield* Effect.serviceOption(PgTenant.TenantContext))
                 GlobalBus.emit("event", {
+                  ...(tenant ? { tenant } : {}),
                   directory: event.directory,
                   project: event.project,
                   workspace: space.id,
@@ -425,7 +467,7 @@ export const layer = Layer.effect(
             }),
           )
 
-          setStatus(space.id, "disconnected")
+          yield* setStatus(space.id, "disconnected")
         }
 
         // Back off reconnect attempts up to 2 minutes while the workspace
@@ -438,10 +480,12 @@ export const layer = Layer.effect(
     const startSync = Effect.fn("Workspace.startSync")(function* (space: Info) {
       if (!flags.experimentalWorkspaces) return
 
+      const tenant = yield* currentTenant
+      const fiberKey = keyOf(space.id, tenant)
       const target = yield* WorkspaceAdapterRuntime.target(space).pipe(
         Effect.catch((error) =>
           Effect.gen(function* () {
-            setStatus(space.id, "error")
+            yield* setStatus(space.id, "error")
             yield* Effect.logWarning("workspace target failed", {
               workspaceID: space.id,
               error: errorData(error),
@@ -453,24 +497,25 @@ export const layer = Layer.effect(
       if (!target) return
 
       if (target.type === "local") {
-        setStatus(space.id, (yield* fs.existsSafe(target.directory)) ? "connected" : "error")
+        yield* setStatus(space.id, (yield* fs.existsSafe(target.directory)) ? "connected" : "error")
         return
       }
 
-      const exists = yield* FiberMap.has(syncFibers, space.id)
-      if (exists && connections.get(space.id)?.status !== "error") return
+      const exists = yield* FiberMap.has(syncFibers, fiberKey)
+      if (exists && connections.get(fiberKey)?.status !== "error") return
 
-      setStatus(space.id, "disconnected")
+      yield* setStatus(space.id, "disconnected")
 
+      const loop = syncWorkspaceLoop(space)
       yield* FiberMap.run(
         syncFibers,
-        space.id,
+        fiberKey,
         // TODO: look into `tapError` to set the status but still
         // allow the fiber to fail and automatically get removed
-        syncWorkspaceLoop(space).pipe(
+        (tenant ? Effect.provideService(loop, PgTenant.TenantContext, tenant) : loop).pipe(
           Effect.catch((error) =>
             Effect.gen(function* () {
-              setStatus(space.id, "error")
+              yield* setStatus(space.id, "error")
               yield* Effect.logWarning("workspace listener failed", {
                 workspaceID: space.id,
                 error: errorData(error),
@@ -482,8 +527,10 @@ export const layer = Layer.effect(
     })
 
     const stopSync = Effect.fn("Workspace.stopSync")(function* (id: WorkspaceV2.ID) {
-      yield* FiberMap.remove(syncFibers, id)
-      connections.delete(id)
+      const tenant = yield* currentTenant
+      const key = keyOf(id, tenant)
+      yield* FiberMap.remove(syncFibers, key)
+      connections.delete(key)
     })
 
     const create = Effect.fn("Workspace.create")(function* (input: CreateInput) {
@@ -508,20 +555,25 @@ export const layer = Layer.effect(
         timeUsed: Date.now(),
       }
 
-      yield* db
-        .insert(WorkspaceTable)
-        .values({
-          id: info.id,
-          type: info.type,
-          branch: info.branch,
-          name: info.name,
-          directory: info.directory,
-          extra: info.extra,
-          project_id: info.projectID,
-          time_used: info.timeUsed,
-        })
-        .run()
-        .pipe(Effect.orDie)
+      if (isPg) {
+        const scope = yield* PgScope.accessWith(database)
+        yield* PgWorkspace.insertWorkspace(scope, info).pipe(Effect.orDie)
+      } else {
+        yield* db
+          .insert(WorkspaceTable)
+          .values({
+            id: info.id,
+            type: info.type,
+            branch: info.branch,
+            name: info.name,
+            directory: info.directory,
+            extra: info.extra,
+            project_id: info.projectID,
+            time_used: info.timeUsed,
+          })
+          .run()
+          .pipe(Effect.orDie)
+      }
 
       const env = {
         OPENCODE_AUTH_CONTENT: JSON.stringify(yield* auth.all()),
@@ -555,12 +607,18 @@ export const layer = Layer.effect(
 
     const sessionWarp = Effect.fn("Workspace.sessionWarp")(function* (input: SessionWarpInput) {
       return yield* Effect.gen(function* () {
-        const current = yield* db
-          .select({ workspaceID: SessionTable.workspace_id })
-          .from(SessionTable)
-          .where(eq(SessionTable.id, input.sessionID))
-          .get()
-          .pipe(Effect.orDie)
+        const current = isPg
+          ? yield* PgScope.accessWith(database).pipe(
+              Effect.flatMap((scope) => PgSession.getSession(scope, input.sessionID)),
+              Effect.orDie,
+              Effect.map((row) => (row ? { workspaceID: typeof row.workspace_id === "string" ? WorkspaceV2.ID.make(row.workspace_id) : null } : undefined)),
+            )
+          : yield* db
+              .select({ workspaceID: SessionTable.workspace_id })
+              .from(SessionTable)
+              .where(eq(SessionTable.id, input.sessionID))
+              .get()
+              .pipe(Effect.orDie)
 
         if (current?.workspaceID) {
           const previous = yield* get(current.workspaceID)
@@ -636,19 +694,33 @@ export const layer = Layer.effect(
           return
         }
 
-        const rows = yield* db
-          .select({
-            id: EventTable.id,
-            aggregateID: EventTable.aggregate_id,
-            seq: EventTable.seq,
-            type: EventTable.type,
-            data: EventTable.data,
-          })
-          .from(EventTable)
-          .where(eq(EventTable.aggregate_id, input.sessionID))
-          .orderBy(asc(EventTable.seq))
-          .all()
-          .pipe(Effect.orDie)
+        const rows = isPg
+          ? yield* PgScope.accessWith(database).pipe(
+              Effect.flatMap((scope) => PgEvent.eventsByAggregate(scope, input.sessionID)),
+              Effect.orDie,
+              Effect.map((items) =>
+                items.map((item) => ({
+                  id: item.id,
+                  aggregateID: item.aggregate_id,
+                  seq: item.seq,
+                  type: item.type,
+                  data: item.data,
+                })),
+              ),
+            )
+          : yield* db
+              .select({
+                id: EventTable.id,
+                aggregateID: EventTable.aggregate_id,
+                seq: EventTable.seq,
+                type: EventTable.type,
+                data: EventTable.data,
+              })
+              .from(EventTable)
+              .where(eq(EventTable.aggregate_id, input.sessionID))
+              .orderBy(asc(EventTable.seq))
+              .all()
+              .pipe(Effect.orDie)
         if (rows.length === 0)
           return yield* new SessionEventsNotFoundError({
             message: `No events found for session: ${input.sessionID}`,
@@ -664,7 +736,7 @@ export const layer = Layer.effect(
             Effect.gen(function* () {
               const response = yield* http.execute(
                 HttpClientRequest.post(route(target.url, "/sync/replay"), {
-                  headers: new Headers(target.headers),
+                  headers: yield* remoteHeaders(target.headers),
                   body: HttpBody.jsonUnsafe({
                     directory: space.directory ?? "",
                     events,
@@ -688,7 +760,7 @@ export const layer = Layer.effect(
 
         const response = yield* http.execute(
           HttpClientRequest.post(route(target.url, "/sync/steal"), {
-            headers: new Headers(target.headers),
+            headers: yield* remoteHeaders(target.headers),
             body: HttpBody.jsonUnsafe({ sessionID: input.sessionID }),
           }),
         )
@@ -708,6 +780,13 @@ export const layer = Layer.effect(
     })
 
     const list = Effect.fn("Workspace.list")(function* (project: Project.Info) {
+      if (isPg) {
+        const scope = yield* PgScope.accessWith(database)
+        const rows = yield* PgWorkspace.listWorkspaces(scope, project.id).pipe(Effect.orDie)
+        return rows
+          .map((row) => fromRow(row as unknown as typeof WorkspaceTable.$inferSelect))
+          .sort((a, b) => a.id.localeCompare(b.id))
+      }
       return (yield* db
         .select()
         .from(WorkspaceTable)
@@ -749,20 +828,25 @@ export const layer = Layer.effect(
               timeUsed: Date.now(),
             }
 
-            yield* db
-              .insert(WorkspaceTable)
-              .values({
-                id: info.id,
-                type: info.type,
-                branch: info.branch,
-                name: info.name,
-                directory: info.directory,
-                extra: info.extra,
-                project_id: info.projectID,
-                time_used: info.timeUsed,
-              })
-              .run()
-              .pipe(Effect.orDie)
+            if (isPg) {
+              const scope = yield* PgScope.accessWith(database)
+              yield* PgWorkspace.insertWorkspace(scope, info).pipe(Effect.orDie)
+            } else {
+              yield* db
+                .insert(WorkspaceTable)
+                .values({
+                  id: info.id,
+                  type: info.type,
+                  branch: info.branch,
+                  name: info.name,
+                  directory: info.directory,
+                  extra: info.extra,
+                  project_id: info.projectID,
+                  time_used: info.timeUsed,
+                })
+                .run()
+                .pipe(Effect.orDie)
+            }
 
             yield* startSync(info)
           }),
@@ -771,18 +855,35 @@ export const layer = Layer.effect(
     })
 
     const get = Effect.fn("Workspace.get")(function* (id: WorkspaceV2.ID) {
+      if (isPg) {
+        const scope = yield* PgScope.accessWith(database)
+        const row = yield* PgWorkspace.getWorkspace(scope, id).pipe(Effect.orDie)
+        if (!row) return
+        return fromRow(row as unknown as typeof WorkspaceTable.$inferSelect)
+      }
       const row = yield* db.select().from(WorkspaceTable).where(eq(WorkspaceTable.id, id)).get().pipe(Effect.orDie)
       if (!row) return
       return fromRow(row)
     })
 
     const remove = Effect.fn("Workspace.remove")(function* (id: WorkspaceV2.ID) {
-      const sessions = yield* db
-        .select({ id: SessionTable.id, parentID: SessionTable.parent_id })
-        .from(SessionTable)
-        .where(eq(SessionTable.workspace_id, id))
-        .all()
-        .pipe(Effect.orDie)
+      const sessions = isPg
+        ? yield* PgScope.accessWith(database).pipe(
+            Effect.flatMap((scope) => PgLegacy.sessionsByWorkspace(scope, id)),
+            Effect.orDie,
+            Effect.map((rows) =>
+              rows.map((row) => ({
+                id: SessionID.make(String(row.id)),
+                parentID: row.parent_id ? SessionID.make(String(row.parent_id)) : null,
+              })),
+            ),
+          )
+        : yield* db
+            .select({ id: SessionTable.id, parentID: SessionTable.parent_id })
+            .from(SessionTable)
+            .where(eq(SessionTable.workspace_id, id))
+            .all()
+            .pipe(Effect.orDie)
       const sessionIDs = new Set(sessions.map((sessionInfo) => sessionInfo.id))
       yield* Effect.forEach(
         sessions.filter((sessionInfo) => !sessionInfo.parentID || !sessionIDs.has(sessionInfo.parentID)),
@@ -791,7 +892,13 @@ export const layer = Layer.effect(
         { discard: true },
       )
 
-      const row = yield* db.select().from(WorkspaceTable).where(eq(WorkspaceTable.id, id)).get().pipe(Effect.orDie)
+      const row = isPg
+        ? yield* PgScope.accessWith(database).pipe(
+            Effect.flatMap((scope) => PgWorkspace.getWorkspace(scope, id)),
+            Effect.orDie,
+            Effect.map((value) => (value ? (value as unknown as typeof WorkspaceTable.$inferSelect) : undefined)),
+          )
+        : yield* db.select().from(WorkspaceTable).where(eq(WorkspaceTable.id, id)).get().pipe(Effect.orDie)
       if (!row) return
 
       yield* stopSync(id)
@@ -804,17 +911,26 @@ export const layer = Layer.effect(
         () => Effect.logError("adapter not available when removing workspace", { type: row.type }),
       )
 
-      yield* db.delete(WorkspaceTable).where(eq(WorkspaceTable.id, id)).run().pipe(Effect.orDie)
+      if (isPg) {
+        const scope = yield* PgScope.accessWith(database)
+        yield* PgWorkspace.removeWorkspace(scope, id).pipe(Effect.orDie)
+      } else {
+        yield* db.delete(WorkspaceTable).where(eq(WorkspaceTable.id, id)).run().pipe(Effect.orDie)
+      }
       return info
     })
 
     const status = Effect.fn("Workspace.status")(function* () {
-      return [...connections.values()]
+      const tenant = yield* currentTenant
+      const prefix = `${tenant ? PgTenant.tenantKey(tenant) : ""}\u0000`
+      return [...connections.entries()].filter(([key]) => key.startsWith(prefix)).map(([, status]) => status)
     })
 
     const isSyncing = Effect.fn("Workspace.isSyncing")(function* (workspaceID: WorkspaceV2.ID) {
-      const exists = yield* FiberMap.has(syncFibers, workspaceID)
-      return exists && connections.get(workspaceID)?.status !== "error"
+      const tenant = yield* currentTenant
+      const key = keyOf(workspaceID, tenant)
+      const exists = yield* FiberMap.has(syncFibers, key)
+      return exists && connections.get(key)?.status !== "error"
     })
 
     const waitForSync = Effect.fn("Workspace.waitForSync")(function* (
@@ -823,10 +939,10 @@ export const layer = Layer.effect(
       signal?: AbortSignal,
       timeout = TIMEOUT,
     ) {
-      if (yield* synced(db, state)) return
+      if (yield* synced(database, state)) return
 
       yield* Effect.catch(
-        waitUntilSynced({ db, workspaceID, state, signal, timeout }),
+        waitUntilSynced({ database, workspaceID, state, signal, timeout }),
         (): Effect.Effect<never, WaitForSyncError> =>
           signal?.aborted
             ? Effect.fail(
@@ -845,22 +961,33 @@ export const layer = Layer.effect(
     })
 
     const startWorkspaceSyncing = Effect.fn("Workspace.startWorkspaceSyncing")(function* (projectID: ProjectV2.ID) {
-      const rows = yield* db
-        .selectDistinct({ workspace: WorkspaceTable })
-        .from(WorkspaceTable)
-        .where(eq(WorkspaceTable.project_id, projectID))
-        .all()
-        .pipe(Effect.orDie)
+      const rows = isPg
+        ? yield* PgScope.accessWith(database).pipe(
+            Effect.flatMap((scope) => PgWorkspace.listWorkspaces(scope, projectID)),
+            Effect.orDie,
+            Effect.map((items) =>
+              items.map((workspace) => ({
+                workspace: workspace as unknown as typeof WorkspaceTable.$inferSelect,
+              })),
+            ),
+          )
+        : yield* db
+            .selectDistinct({ workspace: WorkspaceTable })
+            .from(WorkspaceTable)
+            .where(eq(WorkspaceTable.project_id, projectID))
+            .all()
+            .pipe(Effect.orDie)
 
+      const tenant = yield* currentTenant
       for (const { workspace } of rows) {
-        yield* startSync(fromRow(workspace)).pipe(
+        const start = startSync(fromRow(workspace)).pipe(
           Effect.catch((error) =>
-            Effect.sync(() => {
-              setStatus(workspace.id, "error")
+            Effect.gen(function* () {
+              yield* setStatus(workspace.id, "error")
             }),
           ),
-          Effect.forkDetach,
         )
+        yield* (tenant ? Effect.provideService(start, PgTenant.TenantContext, tenant) : start).pipe(Effect.forkDetach)
       }
     })
 
@@ -902,7 +1029,7 @@ type HistoryEvent = {
 }
 
 function waitUntilSynced(input: {
-  db: Database.Interface["db"]
+  database: Database.Interface
   workspaceID: WorkspaceV2.ID
   state: Record<string, number>
   signal?: AbortSignal
@@ -916,17 +1043,28 @@ function waitUntilSynced(input: {
         return event.workspace === input.workspaceID || event.payload.type === "sync"
       },
     }).pipe(
-      Effect.andThen(synced(input.db, input.state)),
+      Effect.andThen(synced(input.database, input.state)),
       Effect.flatMap((done): Effect.Effect<void, unknown> => (done ? Effect.void : waitUntilSynced(input))),
     ),
   )
 }
 
-function synced(db: Database.Interface["db"], state: Record<string, number>): Effect.Effect<boolean> {
+function synced(database: Database.Interface, state: Record<string, number>): Effect.Effect<boolean> {
   const ids = Object.keys(state)
   if (ids.length === 0) return Effect.succeed(true)
 
-  return db
+  if (database.storage === "postgres") {
+    return PgScope.accessWith(database).pipe(
+      Effect.flatMap((scope) => PgEvent.sequencesByAggregates(scope, ids)),
+      Effect.orDie,
+      Effect.map((rows) => {
+        const done = Object.fromEntries(rows.map((row) => [row.aggregate_id, row.seq])) as Record<string, number>
+        return ids.every((id) => (done[id] ?? -1) >= state[id])
+      }),
+    )
+  }
+
+  return database.db
     .select({
       id: EventSequenceTable.aggregate_id,
       seq: EventSequenceTable.seq,

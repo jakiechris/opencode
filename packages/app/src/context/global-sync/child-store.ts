@@ -13,9 +13,9 @@ import {
 } from "./types"
 import { canDisposeDirectory, pickDirectoriesToEvict } from "./eviction"
 import { useQuery } from "@tanstack/solid-query"
-import { QueryOptionsApi } from "../server-sync"
+import type { QueryOptionsApi } from "../server-sync"
 import { directoryKey, type DirectoryKey } from "./utils"
-import { NormalizedProviderListResponse } from "@opencode-ai/session-ui/context"
+import type { NormalizedProviderListResponse } from "@opencode-ai/session-ui/context"
 import type { ServerScope } from "@/utils/server-scope"
 
 export function createChildStoreManager(input: {
@@ -29,10 +29,13 @@ export function createChildStoreManager(input: {
   onDispose: (directory: string) => void
   translate: (key: string, vars?: Record<string, string | number>) => string
   queryOptions: QueryOptionsApi
+  enabled?: () => boolean
+  revision?: () => unknown
   global: {
     provider: NormalizedProviderListResponse
   }
 }) {
+  const enabled = input.enabled ?? (() => true)
   const children: Record<string, [Store<State>, SetStoreFunction<State>]> = {}
   const metaCache = new Map<string, MetaCache>()
   const iconCache = new Map<string, IconCache>()
@@ -124,6 +127,23 @@ export function createChildStoreManager(input: {
     return true
   }
 
+  function disposeAll() {
+    for (const key of Object.keys(children)) {
+      const dispose = disposers.get(key)
+      if (dispose) {
+        dispose()
+        disposers.delete(key)
+      }
+      delete children[key]
+      metaCache.delete(key)
+      iconCache.delete(key)
+      lifecycle.delete(key)
+      mcpDirectories.delete(key)
+      mcpToggles.delete(key)
+      input.onDispose(key)
+    }
+  }
+
   function runEviction(skip?: string) {
     const stores = Object.keys(children)
     if (stores.length === 0) return
@@ -142,6 +162,7 @@ export function createChildStoreManager(input: {
   }
 
   function ensureChild(directory: string) {
+    input.revision?.()
     const key = directoryKey(directory)
     if (!key) console.error("No directory provided")
     if (!children[key]) {
@@ -169,22 +190,26 @@ export function createChildStoreManager(input: {
           const initialIcon = icon[0].value
           const [mcpEnabled, setMcpEnabled] = createSignal(false)
 
-          const pathQuery = useQuery(() => input.queryOptions.path(key))
-          const mcpQuery = useQuery(() => ({ ...input.queryOptions.mcp(key), enabled: mcpEnabled() }))
-          const providerQuery = useQuery(() => input.queryOptions.providers(key))
+          const pathQuery = useQuery(() => ({ ...input.queryOptions.path(key), enabled: enabled() }))
+          const mcpQuery = useQuery(() => ({
+            ...input.queryOptions.mcp(key),
+            enabled: enabled() && mcpEnabled(),
+          }))
+          const providerQuery = useQuery(() => ({ ...input.queryOptions.providers(key), enabled: enabled() }))
 
           const child = createStore<State>({
             project: "",
             projectMeta: initialMeta,
             icon: initialIcon,
             get provider_ready() {
-              return !providerQuery.isLoading
+              return !providerQuery.isPending
             },
             get provider() {
               const EMPTY = { all: new Map(), connected: [], default: {} }
-              if (providerQuery.isLoading) return EMPTY
-              if (providerQuery.data?.all.size === 0 && input.global.provider.all.size > 0) return input.global.provider
-              return providerQuery.data ?? EMPTY
+              if (providerQuery.isPending) return EMPTY
+              const data = providerQuery.data
+              if ((!data || data.all.size === 0) && input.global.provider.all.size > 0) return input.global.provider
+              return data ?? EMPTY
             },
             config: {},
             get path() {
@@ -275,7 +300,15 @@ export function createChildStoreManager(input: {
     if (mcpDirectories.has(key)) return
     mcpDirectories.add(key)
     mcpToggles.get(key)?.(true)
-    if (childStore[0].status !== "loading") input.onMcp(directory, childStore[1])
+    if (childStore[0].status !== "loading" && enabled()) input.onMcp(directory, childStore[1])
+  }
+
+  function refreshMcp(directory: string) {
+    const key = directoryKey(directory)
+    if (!mcpDirectories.has(key)) return
+    const childStore = children[key]
+    if (!childStore) return
+    input.onMcp(directory, childStore[1])
   }
 
   function disableMcp(directory: string) {
@@ -324,8 +357,10 @@ export function createChildStoreManager(input: {
     unpin,
     pinned,
     mcp: (directory: string) => mcpDirectories.has(directoryKey(directory)),
+    refreshMcp,
     disableMcp,
     disposeDirectory,
+    disposeAll,
     runEviction,
     metaCache,
     iconCache,

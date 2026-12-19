@@ -10,6 +10,7 @@ import { ServerConnection, useServer } from "./server"
 import { createRefCountMap } from "@/utils/refcount"
 import { useGlobal } from "./global"
 import { ServerScope } from "@/utils/server-scope"
+import { activeTenant, onActiveTenantChange, onTenantStateChange, sameTenant, tenantReady } from "@/utils/tenant"
 
 const isAbortError = (error: unknown) =>
   error !== null && typeof error === "object" && "name" in error && error.name === "AbortError"
@@ -158,12 +159,17 @@ function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerS
       if (previous) await previous
       // oxlint-disable-next-line no-unmodified-loop-condition -- `started` is set to false by stop() which also aborts; both flags are checked to allow graceful exit
       while (!abort.signal.aborted && started && generation === active) {
+        if (!tenantReady(server.http.url)) {
+          await wait(RECONNECT_DELAY_MS)
+          continue
+        }
         attempt = new AbortController()
         lastEventAt = Date.now()
         const onAbort = () => {
           attempt?.abort()
         }
         abort.signal.addEventListener("abort", onAbort)
+        const streamTenant = activeTenant(server.http.url)
         try {
           const events = await eventSdk.global.event({
             signal: attempt.signal,
@@ -181,6 +187,10 @@ function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerS
           let yielded = Date.now()
           resetHeartbeat()
           for await (const event of events.stream) {
+            if (!sameTenant(streamTenant, activeTenant(server.http.url))) {
+              attempt?.abort()
+              break
+            }
             resetHeartbeat()
             streamErrorLogged = false
             const directory = event.directory ?? "global"
@@ -255,7 +265,20 @@ function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerS
     })
   })
 
+  const stopTenantListener = onActiveTenantChange(server.http.url, () => {
+    queue = []
+    buffer = []
+    coalesced.clear()
+    staleDeltas.clear()
+    attempt?.abort()
+  })
+  const stopTenantStateListener = onTenantStateChange(server.http.url, () => {
+    if (!tenantReady(server.http.url)) attempt?.abort()
+  })
+
   onCleanup(() => {
+    stopTenantListener()
+    stopTenantStateListener()
     stop()
     abort.abort()
     flush()

@@ -4,6 +4,8 @@ import { serviceUse } from "@opencode-ai/core/effect/service-use"
 import { Effect, Layer, Option, Schema, Context } from "effect"
 
 import { Database } from "@opencode-ai/core/database/database"
+import { PgAccount } from "@opencode-ai/core/database/pg-account"
+import { PgScope } from "@opencode-ai/core/database/pg-scope"
 import { AccountStateTable, AccountTable } from "@opencode-ai/core/account/sql"
 import { AccessToken, AccountID, AccountRepoError, Info, OrgID, RefreshToken } from "./schema"
 import { normalizeServerUrl } from "./url"
@@ -42,13 +44,20 @@ export const use = serviceUse(Service)
 export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
-    const { db } = yield* Database.Service
+    const database = yield* Database.Service
+    const db = database.db
+    const isPg = database.storage === "postgres"
     const decode = Schema.decodeUnknownSync(Info)
 
     const query = <A, E>(effect: Effect.Effect<A, E>) =>
       effect.pipe(Effect.mapError((cause) => new AccountRepoError({ message: "Database operation failed", cause })))
 
     const current = Effect.fnUntraced(function* () {
+      if (isPg) {
+        const scope = yield* PgScope.accessWith(database)
+        const row = yield* PgAccount.current(scope)
+        return row as AccountRow | undefined
+      }
       const state = yield* db.select().from(AccountStateTable).where(eq(AccountStateTable.id, ACCOUNT_STATE_ID)).get()
       if (!state?.active_account_id) return
       const account = yield* db.select().from(AccountTable).where(eq(AccountTable.id, state.active_account_id)).get()
@@ -58,6 +67,9 @@ export const layer = Layer.effect(
 
     const state = (accountID: AccountID, orgID: Option.Option<OrgID>) => {
       const id = Option.getOrNull(orgID)
+      if (isPg) {
+        return PgScope.accessWith(database).pipe(Effect.flatMap((scope) => PgAccount.use(scope, accountID, id)))
+      }
       return db
         .insert(AccountStateTable)
         .values({ id: ACCOUNT_STATE_ID, active_account_id: accountID, active_org_id: id })
@@ -74,26 +86,32 @@ export const layer = Layer.effect(
 
     const list = Effect.fn("AccountRepo.list")(() =>
       query(
-        db
-          .select()
-          .from(AccountTable)
-          .all()
-          .pipe(Effect.map((rows) => rows.map((row: AccountRow) => decode({ ...row, active_org_id: null })))),
+        isPg
+          ? PgScope.accessWith(database).pipe(Effect.flatMap((scope) => PgAccount.list(scope))).pipe(
+              Effect.map((rows) => rows.map((row) => decode(row))),
+            )
+          : db
+              .select()
+              .from(AccountTable)
+              .all()
+              .pipe(Effect.map((rows) => rows.map((row: AccountRow) => decode({ ...row, active_org_id: null })))),
       ),
     )
 
     const remove = Effect.fn("AccountRepo.remove")((accountID: AccountID) =>
       query(
-        db.transaction((tx) =>
-          Effect.gen(function* () {
-            yield* tx
-              .update(AccountStateTable)
-              .set({ active_account_id: null, active_org_id: null })
-              .where(eq(AccountStateTable.active_account_id, accountID))
-              .run()
-            yield* tx.delete(AccountTable).where(eq(AccountTable.id, accountID)).run()
-          }),
-        ),
+        isPg
+          ? PgScope.accessWith(database).pipe(Effect.flatMap((scope) => PgAccount.remove(scope, accountID)))
+          : db.transaction((tx) =>
+              Effect.gen(function* () {
+                yield* tx
+                  .update(AccountStateTable)
+                  .set({ active_account_id: null, active_org_id: null })
+                  .where(eq(AccountStateTable.active_account_id, accountID))
+                  .run()
+                yield* tx.delete(AccountTable).where(eq(AccountTable.id, accountID)).run()
+              }),
+            ),
       ).pipe(Effect.asVoid),
     )
 
@@ -102,55 +120,82 @@ export const layer = Layer.effect(
     )
 
     const getRow = Effect.fn("AccountRepo.getRow")((accountID: AccountID) =>
-      query(db.select().from(AccountTable).where(eq(AccountTable.id, accountID)).get()).pipe(
-        Effect.map(Option.fromNullishOr),
-      ),
+      query(
+        isPg
+          ? PgScope.accessWith(database).pipe(Effect.flatMap((scope) => PgAccount.getRow(scope, accountID)))
+          : db.select().from(AccountTable).where(eq(AccountTable.id, accountID)).get(),
+      ).pipe(Effect.map((row) => Option.fromNullishOr(row as AccountRow | undefined))),
     )
 
     const persistToken = Effect.fn("AccountRepo.persistToken")((input) =>
       query(
-        db
-          .update(AccountTable)
-          .set({
-            access_token: input.accessToken,
-            refresh_token: input.refreshToken,
-            token_expiry: Option.getOrNull(input.expiry),
-          })
-          .where(eq(AccountTable.id, input.accountID))
-          .run(),
+        isPg
+          ? PgScope.accessWith(database).pipe(
+              Effect.flatMap((scope) =>
+                PgAccount.persistToken(scope, {
+                  accountID: input.accountID,
+                  accessToken: input.accessToken,
+                  refreshToken: input.refreshToken,
+                  expiry: Option.getOrNull(input.expiry),
+                }),
+              ),
+            )
+          : db
+              .update(AccountTable)
+              .set({
+                access_token: input.accessToken,
+                refresh_token: input.refreshToken,
+                token_expiry: Option.getOrNull(input.expiry),
+              })
+              .where(eq(AccountTable.id, input.accountID))
+              .run(),
       ).pipe(Effect.asVoid),
     )
 
     const persistAccount = Effect.fn("AccountRepo.persistAccount")((input) =>
       query(
-        db.transaction((tx) =>
-          Effect.gen(function* () {
-            const url = normalizeServerUrl(input.url)
-
-            yield* tx
-              .insert(AccountTable)
-              .values({
-                id: input.id,
-                email: input.email,
-                url,
-                access_token: input.accessToken,
-                refresh_token: input.refreshToken,
-                token_expiry: input.expiry,
-              })
-              .onConflictDoUpdate({
-                target: AccountTable.id,
-                set: {
+        isPg
+          ? PgScope.accessWith(database).pipe(
+              Effect.flatMap((scope) =>
+                PgAccount.persistAccount(scope, {
+                  id: input.id,
                   email: input.email,
-                  url,
-                  access_token: input.accessToken,
-                  refresh_token: input.refreshToken,
-                  token_expiry: input.expiry,
-                },
-              })
-              .run()
-            yield* state(input.id, input.orgID)
-          }),
-        ),
+                  url: normalizeServerUrl(input.url),
+                  accessToken: input.accessToken,
+                  refreshToken: input.refreshToken,
+                  expiry: input.expiry,
+                  orgID: Option.getOrNull(input.orgID),
+                }),
+              ),
+            )
+          : db.transaction((tx) =>
+              Effect.gen(function* () {
+                const url = normalizeServerUrl(input.url)
+
+                yield* tx
+                  .insert(AccountTable)
+                  .values({
+                    id: input.id,
+                    email: input.email,
+                    url,
+                    access_token: input.accessToken,
+                    refresh_token: input.refreshToken,
+                    token_expiry: input.expiry,
+                  })
+                  .onConflictDoUpdate({
+                    target: AccountTable.id,
+                    set: {
+                      email: input.email,
+                      url,
+                      access_token: input.accessToken,
+                      refresh_token: input.refreshToken,
+                      token_expiry: input.expiry,
+                    },
+                  })
+                  .run()
+                yield* state(input.id, input.orgID)
+              }),
+            ),
       ).pipe(Effect.asVoid),
     )
 

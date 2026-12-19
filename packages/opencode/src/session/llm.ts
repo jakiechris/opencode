@@ -1,5 +1,6 @@
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { llmClient } from "@opencode-ai/core/effect/layer-node-platform"
+import { PgTenant } from "@opencode-ai/core/database/pg-tenant"
 import { PermissionV1 } from "@opencode-ai/core/v1/permission"
 import { Provider } from "@/provider/provider"
 import { SessionV1 } from "@opencode-ai/core/v1/session"
@@ -119,7 +120,11 @@ const live: Layer.Layer<
       const sessionSvc = yield* Effect.serviceOption(Session.Service)
       // The prompt handler keeps this request's x-message-meta in memory, so the
       // model request does not wait for the durable session write.
-      let metadata: Record<string, unknown> | undefined = SessionRequestMeta.get(input.sessionID)
+      const requestTenant = yield* Effect.serviceOption(PgTenant.TenantContext)
+      let metadata: Record<string, unknown> | undefined = SessionRequestMeta.get(
+        input.sessionID,
+        requestTenant._tag === "Some" ? requestTenant.value : undefined,
+      )
       if (!metadata && Option.isSome(sessionSvc)) {
         const sessionInfo = yield* Effect.option(sessionSvc.value.get(input.sessionID as SessionID))
         if (Option.isSome(sessionInfo)) metadata = sessionInfo.value.metadata ?? undefined
@@ -199,7 +204,11 @@ const live: Layer.Layer<
           try {
             unsub = await bridge.promise(
               events.listen((event) => {
-                if (event.type !== Permission.Event.Replied.type) return Effect.void
+                if (
+                  !PgTenant.matches(Option.getOrUndefined(requestTenant), event.tenant) ||
+                  event.type !== Permission.Event.Replied.type
+                )
+                  return Effect.void
                 const data = event.data as EventV2.Data<typeof Permission.Event.Replied>
                 if (data.requestID !== id) return Effect.void
                 void data.reply

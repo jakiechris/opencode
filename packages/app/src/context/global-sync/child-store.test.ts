@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, mock, test } from "bun:test"
-import { createRoot, getOwner, type Owner } from "solid-js"
+import { createMemo, createRoot, createSignal, getOwner, type Owner } from "solid-js"
 import { createStore } from "solid-js/store"
 import type { NormalizedProviderListResponse } from "@opencode-ai/session-ui/context"
 import type { State } from "./types"
@@ -170,6 +170,44 @@ describe("createChildStoreManager", () => {
     }
   })
 
+  test("recreates a disposed child store when the revision changes", () => {
+    const [revision, setRevision] = createSignal(0)
+    let manager: ReturnType<typeof createChildStoreManager> | undefined
+    let current: (() => State) | undefined
+    let first: State | undefined
+
+    const dispose = createOwner((owner) => {
+      manager = createChildStoreManager({
+        owner,
+        scope: ServerScope.local,
+        persist,
+        isBooting: () => false,
+        isLoadingSessions: () => false,
+        onBootstrap() {},
+        onMcp() {},
+        onDispose() {},
+        translate: (key) => key,
+        queryOptions: queryOptionsApi,
+        revision,
+        global: { provider },
+      })
+      const child = createMemo(() => manager!.child("/project", { bootstrap: false })[0])
+      first = child()
+      manager.disposeAll()
+      setRevision((value) => value + 1)
+      current = child
+    })
+
+    try {
+      if (!current) throw new Error("memo required")
+      const next = current()
+      expect(next).not.toBe(first)
+      expect(next.status).toBe("loading")
+    } finally {
+      dispose()
+    }
+  })
+
   test("enables MCP only when requested for the directory", () => {
     let manager: ReturnType<typeof createChildStoreManager> | undefined
     const offset = querySingles.length
@@ -196,7 +234,7 @@ describe("createChildStoreManager", () => {
     try {
       if (!manager) throw new Error("manager required")
       const [store, setStore] = manager.child("/project", { bootstrap: false })
-      expect(querySingles.length - offset).toBe(4)
+      expect(querySingles.length - offset).toBe(3)
       const query = querySingles[offset + 1]
       if (!query) throw new Error("query required")
       expect(query().enabled).toBe(false)

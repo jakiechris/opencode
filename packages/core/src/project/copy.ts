@@ -10,6 +10,7 @@ import { ProjectDirectories } from "./directories"
 import { Slug } from "../util/slug"
 import { EventV2 } from "../event"
 import { Database } from "../database/database"
+import { PgScope } from "../database/pg-scope"
 import { Location } from "../location"
 import { ProjectDirectoriesEvent } from "@opencode-ai/schema/project-directories"
 import { ProjectCopy } from "@opencode-ai/schema/project-copy"
@@ -121,7 +122,9 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const fs = yield* FSUtil.Service
     const directories = yield* ProjectDirectories.Service
-    const db = (yield* Database.Service).db
+    const database = yield* Database.Service
+    const db = database.db
+    const isPg = database.storage === "postgres"
     const events = yield* EventV2.Service
 
     const changed = Effect.fnUntraced(function* (projectID: Project.ID, update: boolean) {
@@ -228,26 +231,41 @@ export const layer = Layer.effect(
         Effect.map((sets) => new Map(sets.flat(2).map((item) => [item.directory, item] as const)).values().toArray()),
       )
       const removed = checked.filter((item) => !item.exists).map((item) => item.directory)
-      const result = yield* db
-        .transaction((tx) =>
-          Effect.all({
-            updated: Effect.forEach(discovered, (item) =>
-              directories.create(
-                {
-                  projectID: input.projectID,
-                  directory: item.directory,
-                  strategy: item.strategy,
-                  behavior: "replace",
-                },
-                tx,
-              ),
-            ),
-            removed: Effect.forEach(removed, (directory) =>
-              directories.remove({ projectID: input.projectID, directory }, tx),
-            ),
+      const apply = Effect.all({
+        updated: Effect.forEach(discovered, (item) =>
+          directories.create({
+            projectID: input.projectID,
+            directory: item.directory,
+            strategy: item.strategy,
+            behavior: "replace",
           }),
-        )
-        .pipe(Effect.orDie)
+        ),
+        removed: Effect.forEach(removed, (directory) =>
+          directories.remove({ projectID: input.projectID, directory }),
+        ),
+      })
+      const result = isPg
+        ? yield* PgScope.transaction(database, apply).pipe(Effect.orDie)
+        : yield* db
+            .transaction((tx) =>
+              Effect.all({
+                updated: Effect.forEach(discovered, (item) =>
+                  directories.create(
+                    {
+                      projectID: input.projectID,
+                      directory: item.directory,
+                      strategy: item.strategy,
+                      behavior: "replace",
+                    },
+                    tx,
+                  ),
+                ),
+                removed: Effect.forEach(removed, (directory) =>
+                  directories.remove({ projectID: input.projectID, directory }, tx),
+                ),
+              }),
+            )
+            .pipe(Effect.orDie)
       const changes = {
         updated: discovered.filter((_, index) => result.updated[index]).map((item) => item.directory),
         removed: removed.filter((_, index) => result.removed[index]),

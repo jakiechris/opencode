@@ -3,6 +3,8 @@ import { effectCmd } from "../effect-cmd"
 import { Session } from "@/session/session"
 import { NotFoundError } from "@/storage/storage"
 import { Database } from "@opencode-ai/core/database/database"
+import { PgLegacy } from "@opencode-ai/core/database/pg-legacy"
+import { PgScope } from "@opencode-ai/core/database/pg-scope"
 import { SessionTable } from "@opencode-ai/core/session/sql"
 import { Project } from "@/project/project"
 import { InstanceRef } from "@/effect/instance-ref"
@@ -81,7 +83,13 @@ export const StatsCommand = effectCmd({
 })
 
 const getAllSessions = Effect.fnUntraced(function* () {
-  const { db } = yield* Database.Service
+  const database = yield* Database.Service
+  if (database.storage === "postgres") {
+    const scope = yield* PgScope.accessWith(database)
+    const rows = yield* PgLegacy.allSessions(scope)
+    return rows.map((row) => Session.fromRow(row as never))
+  }
+  const db = database.db
   return (yield* db.select().from(SessionTable).all().pipe(Effect.orDie)).map((row) => Session.fromRow(row))
 })
 

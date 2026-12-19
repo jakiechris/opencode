@@ -5,6 +5,8 @@ import { Effect, Layer, Context, Option, Schema } from "effect"
 import { NamedError } from "@opencode-ai/core/util/error"
 import type { Agent } from "@/agent/agent"
 import { EventV2Bridge } from "@/event-v2-bridge"
+import { Database } from "@opencode-ai/core/database/database"
+import { PgTenant } from "@opencode-ai/core/database/pg-tenant"
 import { InstanceState } from "@/effect/instance-state"
 import { Global } from "@opencode-ai/core/global"
 import { Permission } from "@/permission"
@@ -137,8 +139,12 @@ const add = Effect.fnUntraced(function* (
     Effect.catch(
       Effect.fnUntraced(function* (err) {
         const message = FrontmatterError.isInstance(err) ? err.data.message : `Failed to parse skill ${match}`
-        const { Session } = yield* Effect.promise(() => import("@/session/session"))
-        yield* events.publish(Session.Event.Error, { error: new NamedError.Unknown({ message }).toObject() })
+        const database = Option.getOrUndefined(yield* Effect.serviceOption(Database.Service))
+        const tenant = yield* Effect.serviceOption(PgTenant.TenantContext)
+        if (database?.storage !== "postgres" || Option.isSome(tenant)) {
+          const { Session } = yield* Effect.promise(() => import("@/session/session"))
+          yield* events.publish(Session.Event.Error, { error: new NamedError.Unknown({ message }).toObject() })
+        }
         yield* Effect.logError("failed to load skill", { skill: match, error: err })
         return undefined
       }),

@@ -25,14 +25,25 @@ const QueryCommand = effectCmd({
   handler: Effect.fn("Cli.db.query")(function* (args: { query?: string; format: string }) {
     const query = args.query as string | undefined
     if (query) {
-      const { db } = yield* Database.Service
-      const result = yield* db.all<Record<string, unknown>>(sql.raw(query)).pipe(Effect.orDie)
+      const database = yield* Database.Service
+      const result =
+        database.storage === "postgres"
+          ? ((yield* Effect.tryPromise(() => database.pg!.sql.unsafe(query)).pipe(Effect.orDie)) as Record<
+              string,
+              unknown
+            >[])
+          : yield* database.db.all<Record<string, unknown>>(sql.raw(query)).pipe(Effect.orDie)
       if (args.format === "json") console.log(JSON.stringify(result, null, 2))
       else if (result.length > 0) {
         const keys = Object.keys(result[0])
         console.log(keys.join("\t"))
         for (const row of result) console.log(keys.map((key) => row[key]).join("\t"))
       }
+      return
+    }
+    const database = yield* Database.Service
+    if (database.storage === "postgres") {
+      console.log("interactive db shell is unavailable in PostgreSQL mode; pass a query argument")
       return
     }
     const child = spawn("sqlite3", [Database.path()], {

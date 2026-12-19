@@ -21,7 +21,13 @@ import { Model } from "@opencode-ai/schema/model"
 import { Location } from "@opencode-ai/schema/location"
 import { Revert } from "@opencode-ai/schema/revert"
 
+const TimeRangeQueryFields = {
+  time_from: Schema.optional(Schema.String.check(Schema.isPattern(/^[0-9]+$/))),
+  time_to: Schema.optional(Schema.String.check(Schema.isPattern(/^[0-9]+$/))),
+}
+
 const SessionsQueryFields = {
+  ...TimeRangeQueryFields,
   workspace: Workspace.ID.pipe(Schema.optional),
   limit: Schema.NumberFromString.pipe(Schema.decodeTo(PositiveInt), Schema.optional).annotate({
     description: "Maximum number of sessions to return. Defaults to the newest 50 sessions.",
@@ -126,6 +132,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S>(sessionLo
     .add(
       HttpApiEndpoint.get("session.get", "/api/session/:sessionID", {
         params: { sessionID: Session.ID },
+        query: Schema.Struct(TimeRangeQueryFields),
         success: Schema.Struct({ data: Session.Info }),
         error: SessionNotFoundError,
       })
@@ -260,6 +267,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S>(sessionLo
     .add(
       HttpApiEndpoint.get("session.context", "/api/session/:sessionID/context", {
         params: { sessionID: Session.ID },
+        query: Schema.Struct(TimeRangeQueryFields),
         success: Schema.Struct({ data: Schema.Array(SessionMessage.Message) }),
         error: [SessionNotFoundError, UnknownError],
       })

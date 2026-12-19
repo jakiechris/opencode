@@ -2,7 +2,8 @@ import { EventV2Bridge } from "@/event-v2-bridge"
 import { InstanceState } from "@/effect/instance-state"
 import { GlobalBus } from "@/bus/global"
 import { EventV2 } from "@opencode-ai/core/event"
-import { Effect, Queue } from "effect"
+import { Effect, Option, Queue } from "effect"
+import { PgTenant } from "@opencode-ai/core/database/pg-tenant"
 import * as Stream from "effect/Stream"
 import { HttpServerResponse } from "effect/unstable/http"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
@@ -26,6 +27,8 @@ function eventResponse(events: EventV2.Interface) {
   return Effect.gen(function* () {
     const instance = yield* InstanceState.context
     const workspaceID = yield* InstanceState.workspaceID
+    const tenant = Option.getOrUndefined(yield* Effect.serviceOption(PgTenant.TenantContext))
+    const visible = (eventTenant: PgTenant.Tenant | undefined) => PgTenant.matches(tenant, eventTenant)
     // Listener registration is eager, so events published after this point cannot
     // be lost while the HTTP body fiber is starting or emitting server.connected.
     const queue = yield* Queue.unbounded<EventV2.Payload>()
@@ -34,6 +37,7 @@ function eventResponse(events: EventV2.Interface) {
     const stream = Stream.fromQueue(queue).pipe(
       Stream.filter(
         (event) =>
+          visible(event.tenant) &&
           event.location?.directory === instance.directory &&
           (event.location.workspaceID === undefined || event.location.workspaceID === workspaceID),
       ),
@@ -41,9 +45,11 @@ function eventResponse(events: EventV2.Interface) {
     )
     const disposed = Stream.callback<{ id: string; type: string; properties: unknown }>((queue) => {
       const listener = (event: {
+        tenant?: PgTenant.Tenant
         directory?: string
         payload: { id?: string; type?: string; properties?: unknown }
       }) => {
+        if (!visible(event.tenant)) return
         if (event.directory !== instance.directory || event.payload.type !== "server.instance.disposed") return
         Queue.offerUnsafe(queue, {
           id: event.payload.id ?? eventID(),

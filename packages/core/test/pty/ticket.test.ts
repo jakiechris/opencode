@@ -56,4 +56,19 @@ describe("PTY websocket tickets", () => {
       expect(yield* tickets.consume({ ptyID, workspaceID, ticket: issued.ticket })).toBe(true)
     }),
   )
+
+  it.live("rejects tickets scoped to a different tenant", () =>
+    Effect.gen(function* () {
+      const tickets = yield* PtyTicket.Service
+      const ptyID = PtyID.ascending()
+      const tenant = { app_id: "app-a", user_id: "alice" }
+      const issued = yield* tickets.issue({ ptyID, tenant })
+
+      expect(
+        yield* tickets.consume({ ptyID, tenant: { app_id: "app-a", user_id: "bob" }, ticket: issued.ticket }),
+      ).toBe(false)
+      expect(yield* tickets.consume({ ptyID, ticket: issued.ticket })).toBe(false)
+      expect(yield* tickets.consume({ ptyID, tenant, ticket: issued.ticket })).toBe(true)
+    }),
+  )
 })

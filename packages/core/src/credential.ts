@@ -5,6 +5,8 @@ import { Context, Effect, Layer, Schema } from "effect"
 import { Credential } from "@opencode-ai/schema/credential"
 import { Integration } from "@opencode-ai/schema/integration"
 import { Database } from "./database/database"
+import { PgCredential } from "./database/pg-credential"
+import { PgScope } from "./database/pg-scope"
 import { CredentialTable } from "./credential/sql"
 
 export const ID = Credential.ID
@@ -50,13 +52,20 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/v2
 export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
-    const { db } = yield* Database.Service
+    const database = yield* Database.Service
+    const db = database.db
+    const isPg = database.storage === "postgres"
     const decode = Schema.decodeUnknownSync(Value)
-    const stored = (row: typeof CredentialTable.$inferSelect) => {
+    const stored = (row: {
+      id: string
+      integration_id: string | null
+      label: string
+      value: unknown
+    }) => {
       if (!row.integration_id) return
       return new Info({
-        id: row.id,
-        integrationID: row.integration_id,
+        id: row.id as ID,
+        integrationID: row.integration_id as Integration.ID,
         label: row.label,
         value: decode(row.value),
       })
@@ -64,6 +73,13 @@ export const layer = Layer.effect(
 
     return Service.of({
       all: Effect.fn("Credential.all")(function* () {
+        if (isPg) {
+          const scope = yield* PgScope.accessWith(database)
+          return (yield* PgCredential.list(scope)).flatMap((row) => {
+            const credential = stored(row)
+            return credential ? [credential] : []
+          })
+        }
         return (yield* db
           .select()
           .from(CredentialTable)
@@ -75,6 +91,13 @@ export const layer = Layer.effect(
         })
       }),
       list: Effect.fn("Credential.list")(function* (integrationID) {
+        if (isPg) {
+          const scope = yield* PgScope.accessWith(database)
+          return (yield* PgCredential.list(scope, integrationID)).flatMap((row) => {
+            const credential = stored(row)
+            return credential ? [credential] : []
+          })
+        }
         return (yield* db
           .select()
           .from(CredentialTable)
@@ -87,6 +110,11 @@ export const layer = Layer.effect(
         })
       }),
       get: Effect.fn("Credential.get")(function* (id) {
+        if (isPg) {
+          const scope = yield* PgScope.accessWith(database)
+          const row = yield* PgCredential.get(scope, id)
+          return row ? stored(row) : undefined
+        }
         const row = yield* db.select().from(CredentialTable).where(eq(CredentialTable.id, id)).get().pipe(Effect.orDie)
         return row ? stored(row) : undefined
       }),
@@ -97,6 +125,11 @@ export const layer = Layer.effect(
           label: input.label ?? "default",
           value: input.value,
         })
+        if (isPg) {
+          const scope = yield* PgScope.accessWith(database)
+          yield* PgCredential.replaceIntegration(scope, credential)
+          return credential
+        }
         yield* db
           .transaction((tx) =>
             Effect.gen(function* () {
@@ -120,6 +153,11 @@ export const layer = Layer.effect(
       }),
       update: Effect.fn("Credential.update")(function* (id, updates) {
         if (!updates.label && !updates.value) return
+        if (isPg) {
+          const scope = yield* PgScope.accessWith(database)
+          yield* PgCredential.update(scope, id, updates)
+          return
+        }
         yield* db
           .update(CredentialTable)
           .set({ label: updates.label, value: updates.value })
@@ -128,6 +166,11 @@ export const layer = Layer.effect(
           .pipe(Effect.orDie)
       }),
       remove: Effect.fn("Credential.remove")(function* (id) {
+        if (isPg) {
+          const scope = yield* PgScope.accessWith(database)
+          yield* PgCredential.remove(scope, id)
+          return
+        }
         yield* db.delete(CredentialTable).where(eq(CredentialTable.id, id)).run().pipe(Effect.orDie)
       }),
     })

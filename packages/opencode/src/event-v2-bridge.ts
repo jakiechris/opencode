@@ -7,7 +7,8 @@ import { EventV2 } from "@opencode-ai/core/event"
 import { Location } from "@opencode-ai/core/location"
 import { Project } from "@opencode-ai/core/project"
 import { AbsolutePath } from "@opencode-ai/core/schema"
-import { Context, Effect, Layer } from "effect"
+import { Context, Effect, Layer, Option } from "effect"
+import { PgTenant } from "@opencode-ai/core/database/pg-tenant"
 
 export class Service extends Context.Service<Service, EventV2.Interface>()("@opencode/EventV2Bridge") {}
 
@@ -54,7 +55,9 @@ export const layer = Layer.effect(
       Effect.gen(function* () {
         const ctx = yield* InstanceRef
         const workspaceID = (yield* WorkspaceRef) ?? event.location?.workspaceID
+        const tenant = event.tenant ?? Option.getOrUndefined(yield* Effect.serviceOption(PgTenant.TenantContext))
         GlobalBus.emit("event", {
+          ...(tenant ? { tenant } : {}),
           directory: event.location?.directory ?? ctx?.directory,
           project: ctx?.project.id,
           workspace: workspaceID,
@@ -62,6 +65,7 @@ export const layer = Layer.effect(
         })
         if (event.durable === undefined) return
         GlobalBus.emit("event", {
+          ...(tenant ? { tenant } : {}),
           directory: event.location?.directory ?? ctx?.directory,
           project: ctx?.project.id,
           workspace: workspaceID,

@@ -1,4 +1,6 @@
 import { QuestionV2 } from "@opencode-ai/core/question"
+import { SessionV2 } from "@opencode-ai/core/session"
+import { SessionSchema } from "@opencode-ai/core/session/schema"
 import { Effect } from "effect"
 import { HttpApiBuilder, HttpApiSchema } from "effect/unstable/httpapi"
 import { Api } from "../api"
@@ -22,11 +24,23 @@ export const QuestionHandler = HttpApiBuilder.group(Api, "server.question", (han
       return yield* use(question)
     })
 
+    const session = yield* SessionV2.Service
+
+    const owns = (sessionID: string) =>
+      session.get(SessionSchema.ID.make(sessionID)).pipe(
+        Effect.as(true),
+        Effect.catchTag("Session.NotFoundError", () => Effect.succeed(false)),
+      )
+
     return handlers
       .handle(
         "question.request.list",
         Effect.fn(function* () {
-          return yield* response((yield* QuestionV2.Service).list())
+          const requests = yield* (yield* QuestionV2.Service).list()
+          const owned = yield* Effect.forEach(requests, (request) => owns(request.sessionID), {
+            concurrency: "unbounded",
+          })
+          return yield* response(Effect.succeed(requests.filter((_, index) => owned[index])))
         }),
       )
       .handle(

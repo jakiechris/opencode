@@ -2,6 +2,8 @@ import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { SessionID } from "./schema"
 import { Effect, Layer, Context } from "effect"
 import { Database } from "@opencode-ai/core/database/database"
+import { PgScope } from "@opencode-ai/core/database/pg-scope"
+import { PgSession } from "@opencode-ai/core/database/pg-session"
 import { eq } from "drizzle-orm"
 import { asc } from "drizzle-orm"
 import { TodoTable } from "@opencode-ai/core/session/sql"
@@ -24,9 +26,31 @@ export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const events = yield* EventV2Bridge.Service
-    const { db } = yield* Database.Service
+    const database = yield* Database.Service
+    const { db } = database
+    const isPg = database.storage === "postgres"
 
     const update = Effect.fn("Todo.update")(function* (input: { sessionID: SessionID; todos: Info[] }) {
+      if (isPg) {
+        yield* PgScope.transaction(
+          database,
+          Effect.gen(function* () {
+            const scope = yield* PgScope.accessWith(database)
+            yield* PgSession.replaceTodos(
+              scope,
+              input.sessionID,
+              input.todos.map((todo, position) => ({
+                content: todo.content,
+                status: todo.status,
+                priority: todo.priority,
+                position,
+              })),
+            )
+          }),
+        ).pipe(Effect.orDie)
+        yield* events.publish(Event.Updated, input)
+        return
+      }
       yield* db
         .transaction((tx) =>
           Effect.gen(function* () {
@@ -51,6 +75,15 @@ export const layer = Layer.effect(
     })
 
     const get = Effect.fn("Todo.get")(function* (sessionID: SessionID) {
+      if (isPg) {
+        const scope = yield* PgScope.accessWith(database)
+        const rows = yield* PgSession.listTodos(scope, sessionID).pipe(Effect.orDie)
+        return rows.map((row) => ({
+          content: String(row.content),
+          status: String(row.status),
+          priority: String(row.priority),
+        }))
+      }
       const rows = yield* db
         .select()
         .from(TodoTable)

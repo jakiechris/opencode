@@ -31,6 +31,8 @@ import { SessionLocationMiddleware } from "@opencode-ai/server/middleware/sessio
 import { GlobalApi } from "./groups/global"
 import { Authorization } from "./middleware/authorization"
 import { SchemaErrorMiddleware } from "./middleware/schema-error"
+import { TenantMiddleware as ProtocolTenantMiddleware } from "@opencode-ai/protocol/middleware/tenant"
+import { TenantMiddleware } from "./middleware/tenant"
 
 const EventSchema = Schema.Union([
   ...EventManifest.Latest.values()
@@ -49,6 +51,7 @@ export const ServerApi = makeApi({
   definitions: EventManifest.Latest.values().toArray(),
   locationMiddleware: LocationMiddleware,
   sessionLocationMiddleware: SessionLocationMiddleware,
+  tenantMiddleware: ProtocolTenantMiddleware,
 })
 
 export const RootHttpApi = HttpApi.make("opencode-root")
@@ -57,6 +60,7 @@ export const RootHttpApi = HttpApi.make("opencode-root")
   .addHttpApi(GlobalApi)
   .middleware(SchemaErrorMiddleware)
   .middleware(Authorization)
+  .middleware(ProtocolTenantMiddleware)
 
 export const InstanceHttpApi = HttpApi.make("opencode-instance")
   .addHttpApi(ConfigApi)
@@ -75,6 +79,7 @@ export const InstanceHttpApi = HttpApi.make("opencode-instance")
   .addHttpApi(TuiApi)
   .addHttpApi(WorkspaceApi)
   .middleware(SchemaErrorMiddleware)
+  .middleware(TenantMiddleware)
 
 export const OpenCodeHttpApi = HttpApi.make("opencode")
   .addHttpApi(RootHttpApi)

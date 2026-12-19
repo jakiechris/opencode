@@ -1,8 +1,9 @@
 import { Location } from "@opencode-ai/core/location"
-import { LocationServiceMap } from "@opencode-ai/core/location-layer"
+import { LocationServiceMap, locationKey } from "@opencode-ai/core/location-layer"
+import { PgTenant } from "@opencode-ai/core/database/pg-tenant"
 import { AbsolutePath } from "@opencode-ai/core/schema"
 import { WorkspaceV2 } from "@opencode-ai/core/workspace"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Option } from "effect"
 import { HttpServerRequest } from "effect/unstable/http"
 import { HttpApiMiddleware } from "effect/unstable/httpapi"
 
@@ -53,7 +54,8 @@ export const layer = Layer.effect(
     return LocationMiddleware.of((effect) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest
-        return yield* effect.pipe(Effect.provide(locations.get(ref(request))))
+        const tenant = Option.getOrUndefined(yield* Effect.serviceOption(PgTenant.TenantContext))
+        return yield* effect.pipe(Effect.provide(locations.get(locationKey(ref(request), tenant))))
       }),
     )
   }),

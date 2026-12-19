@@ -12,6 +12,8 @@ import { SessionMessageID } from "./message-id"
 export function fromRow(row: typeof SessionTable.$inferSelect): SessionSchema.Info {
   return SessionSchema.Info.make({
     id: SessionSchema.ID.make(row.id),
+    ...("app_id" in row ? { app_id: (row as { app_id?: string }).app_id } : {}),
+    ...("user_id" in row ? { user_id: (row as { user_id?: string }).user_id } : {}),
     projectID: ProjectV2.ID.make(row.project_id),
     title: row.title,
     parentID: row.parent_id ? SessionSchema.ID.make(row.parent_id) : undefined,

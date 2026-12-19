@@ -6,6 +6,7 @@ import { usePrompt } from "@/context/prompt"
 import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
 import { useServerSync } from "@/context/server-sync"
+import { useNewSessionTenant } from "@/context/new-session-tenant"
 import {
   createSessionComposerControls,
   createSessionComposerState,
@@ -23,6 +24,7 @@ export default function NewSessionPage() {
   const sdk = useSDK()
   const sync = useSync()
   const serverSync = useServerSync()
+  const newSessionTenant = useNewSessionTenant()
   const comments = useComments()
   const route = useSessionKey()
   const [searchParams, setSearchParams] = useSearchParams<{ prompt?: string }>()
@@ -72,6 +74,8 @@ export default function NewSessionPage() {
                     inputRef = el
                   },
                   newSessionWorktree: newSessionWorktree(),
+                  newSessionTenant: newSessionTenant.tenant(),
+                  promptNewSessionTenant: newSessionTenant.prompt,
                   onSubmit: () => comments.clear(),
                 }}
                 todo={{ collapsed: false, onToggle: () => {} }}

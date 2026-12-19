@@ -13,12 +13,15 @@ import { Session } from "@/session/session"
 import { MessageV2 } from "@/session/message-v2"
 import type { SessionID } from "@/session/schema"
 import { Database } from "@opencode-ai/core/database/database"
+import { PgScope } from "@opencode-ai/core/database/pg-scope"
+import { PgShare } from "@opencode-ai/core/database/pg-share"
 import { eq } from "drizzle-orm"
 import { Config } from "@/config/config"
 import { SessionShareTable } from "@opencode-ai/core/share/sql"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { ModelV2 } from "@opencode-ai/core/model"
 import { EventV2 } from "@opencode-ai/core/event"
+import { PgTenant } from "@opencode-ai/core/database/pg-tenant"
 
 const disabled = process.env["OPENCODE_DISABLE_SHARE"] === "true" || process.env["OPENCODE_DISABLE_SHARE"] === "1"
 
@@ -115,7 +118,9 @@ export const layer = Layer.effect(
     const account = yield* Account.Service
     const events = yield* EventV2Bridge.Service
     const cfg = yield* Config.Service
-    const { db } = yield* Database.Service
+    const database = yield* Database.Service
+    const db = database.db
+    const isPg = database.storage === "postgres"
     const http = yield* HttpClient.HttpClient
     const httpOk = HttpClient.filterStatusOk(http)
     const provider = yield* Provider.Service
@@ -163,12 +168,18 @@ export const layer = Layer.effect(
 
         if (disabled) return cache
 
+        const tenant = Option.getOrUndefined(yield* Effect.serviceOption(PgTenant.TenantContext))
         const watch = <D extends EventV2.Definition>(
           def: D,
           fn: (data: EventV2.Data<D>) => Effect.Effect<void, unknown>,
         ) =>
           events.listen((event) => {
-            if (event.type !== def.type || event.location?.directory !== _ctx.directory) return Effect.void
+            if (
+              !PgTenant.matches(tenant, event.tenant) ||
+              event.type !== def.type ||
+              event.location?.directory !== _ctx.directory
+            )
+              return Effect.void
             return fn(event.data as EventV2.Data<D>).pipe(
               Effect.catchCause((cause) =>
                 Effect.logError("share subscriber failed", { type: def.type, cause: cause }),
@@ -222,6 +233,12 @@ export const layer = Layer.effect(
     })
 
     const get = Effect.fnUntraced(function* (sessionID: SessionID) {
+      if (isPg) {
+        const scope = yield* PgScope.accessWith(database)
+        const row = yield* PgShare.get(scope, sessionID)
+        if (!row) return
+        return { id: row.id, secret: row.secret, url: row.url } satisfies Share
+      }
       const row = yield* db
         .select()
         .from(SessionShareTable)
@@ -317,15 +334,20 @@ export const layer = Layer.effect(
         Effect.flatMap((r) => httpOk.execute(r)),
         Effect.flatMap(HttpClientResponse.schemaBodyJson(ShareSchema)),
       )
-      yield* db
-        .insert(SessionShareTable)
-        .values({ session_id: sessionID, id: result.id, secret: result.secret, url: result.url })
-        .onConflictDoUpdate({
-          target: SessionShareTable.session_id,
-          set: { id: result.id, secret: result.secret, url: result.url },
-        })
-        .run()
-        .pipe(Effect.orDie)
+      if (isPg) {
+        const scope = yield* PgScope.accessWith(database)
+        yield* PgShare.upsert(scope, sessionID, result).pipe(Effect.orDie)
+      } else {
+        yield* db
+          .insert(SessionShareTable)
+          .values({ session_id: sessionID, id: result.id, secret: result.secret, url: result.url })
+          .onConflictDoUpdate({
+            target: SessionShareTable.session_id,
+            set: { id: result.id, secret: result.secret, url: result.url },
+          })
+          .run()
+          .pipe(Effect.orDie)
+      }
       const s = yield* InstanceState.get(state)
       s.shared.set(sessionID, result)
       yield* full(sessionID).pipe(
@@ -353,7 +375,12 @@ export const layer = Layer.effect(
         Effect.flatMap((r) => httpOk.execute(r)),
       )
 
-      yield* db.delete(SessionShareTable).where(eq(SessionShareTable.session_id, sessionID)).run().pipe(Effect.orDie)
+      if (isPg) {
+        const scope = yield* PgScope.accessWith(database)
+        yield* PgShare.remove(scope, sessionID).pipe(Effect.orDie)
+      } else {
+        yield* db.delete(SessionShareTable).where(eq(SessionShareTable.session_id, sessionID)).run().pipe(Effect.orDie)
+      }
       s.shared.delete(sessionID)
       s.queue.delete(sessionID)
     })

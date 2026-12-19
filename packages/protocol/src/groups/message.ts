@@ -5,6 +5,8 @@ import { HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/unstable/httpapi"
 import { InvalidCursorError, SessionNotFoundError, UnknownError } from "../errors"
 
 export const SessionMessagesQuery = Schema.Struct({
+  time_from: Schema.optional(Schema.String.check(Schema.isPattern(/^[0-9]+$/))),
+  time_to: Schema.optional(Schema.String.check(Schema.isPattern(/^[0-9]+$/))),
   limit: Schema.optional(
     Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(200)),
   ).annotate({

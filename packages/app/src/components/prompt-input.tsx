@@ -168,6 +168,8 @@ export interface PromptInputProps {
   controls: PromptInputControls
   ref?: (el: HTMLDivElement) => void
   newSessionWorktree?: string
+  newSessionTenant?: import("@/utils/tenant").Tenant
+  promptNewSessionTenant?: () => Promise<import("@/utils/tenant").Tenant | undefined>
   edit?: { id: string; prompt: Prompt; context: FollowupDraft["context"] }
   onEditLoaded?: () => void
   shouldQueue?: () => boolean
@@ -1189,6 +1191,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       setMode: (mode) => setStore("mode", mode),
       setPopover: (popover) => setStore("popover", popover),
       newSessionWorktree: () => props.newSessionWorktree,
+      newSessionTenant: () => props.newSessionTenant,
+      promptNewSessionTenant: props.promptNewSessionTenant,
       shouldQueue: props.shouldQueue,
       onQueue: props.onQueue,
       onAbort: props.onAbort,

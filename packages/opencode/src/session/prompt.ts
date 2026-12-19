@@ -48,6 +48,8 @@ import { SessionRunState } from "./run-state"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { Database } from "@opencode-ai/core/database/database"
+import { PgScope } from "@opencode-ai/core/database/pg-scope"
+import { PgSession } from "@opencode-ai/core/database/pg-session"
 import { SessionEvent } from "@opencode-ai/core/session/event"
 import { SessionMessage } from "@opencode-ai/core/session/message"
 import { ModelV2 } from "@opencode-ai/core/model"
@@ -609,12 +611,19 @@ export const layer = Layer.effect(
     })
 
     const currentModel = Effect.fnUntraced(function* (sessionID: SessionID) {
-      const current = yield* db
-        .select({ model: SessionTable.model })
-        .from(SessionTable)
-        .where(eq(SessionTable.id, sessionID))
-        .get()
-        .pipe(Effect.orDie)
+      const current =
+        database.storage === "postgres"
+          ? yield* PgScope.accessWith(database).pipe(
+              Effect.flatMap((scope) => PgSession.getSession(scope, sessionID)),
+              Effect.orDie,
+              Effect.map((row) => (row ? { model: row.model as { providerID: string; id: string; variant?: string } | null } : undefined)),
+            )
+          : yield* db
+              .select({ model: SessionTable.model })
+              .from(SessionTable)
+              .where(eq(SessionTable.id, sessionID))
+              .get()
+              .pipe(Effect.orDie)
       if (current?.model) {
         return {
           providerID: ProviderV2.ID.make(current.model.providerID),
@@ -640,12 +649,26 @@ export const layer = Layer.effect(
         throw error
       }
 
-      const current = yield* db
-        .select({ agent: SessionTable.agent, model: SessionTable.model })
-        .from(SessionTable)
-        .where(eq(SessionTable.id, input.sessionID))
-        .get()
-        .pipe(Effect.orDie)
+      const current =
+        database.storage === "postgres"
+          ? yield* PgScope.accessWith(database).pipe(
+              Effect.flatMap((scope) => PgSession.getSession(scope, input.sessionID)),
+              Effect.orDie,
+              Effect.map((row) =>
+                row
+                  ? {
+                      agent: row.agent as string | null,
+                      model: row.model as { providerID: string; id: string; variant?: string } | null,
+                    }
+                  : undefined,
+              ),
+            )
+          : yield* db
+              .select({ agent: SessionTable.agent, model: SessionTable.model })
+              .from(SessionTable)
+              .where(eq(SessionTable.id, input.sessionID))
+              .get()
+              .pipe(Effect.orDie)
       const model = input.model ?? ag.model ?? (yield* currentModel(input.sessionID))
       const same = ag.model && model.providerID === ag.model.providerID && model.modelID === ag.model.modelID
       const full =

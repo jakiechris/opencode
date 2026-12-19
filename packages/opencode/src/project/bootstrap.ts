@@ -107,6 +107,7 @@ export const layer = Layer.effect(
     function preload(name: string, directory: string, effect: Effect.Effect<Record<string, unknown>, unknown>) {
       return Effect.gen(function* () {
         const started = Date.now()
+        yield* Effect.logInfo(`[preload] ${name} started`, { directory })
         const info = yield* effect
         yield* Effect.logInfo(`${name} preloaded`, { directory, ...info, duration: Date.now() - started })
       }).pipe(

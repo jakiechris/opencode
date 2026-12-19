@@ -14,16 +14,18 @@
 //             root rebuilds and fills it again.
 import { existsSync } from "fs"
 import path from "path"
-import { Effect } from "effect"
+import { Effect, Option } from "effect"
 import { ProjectV2 } from "@opencode-ai/core/project"
+import { PgTenant } from "@opencode-ai/core/database/pg-tenant"
 import type { InstanceContext } from "./instance-context"
 
 const state = {
   enabled: false,
   root: undefined as string | undefined,
   // Bumped by clear() so a build already in flight does not repopulate data that the
-  // dispose just dropped.
-  epoch: 0,
+  // dispose just dropped. Separate epochs keep one tenant's dispose from aborting
+  // another tenant's in-flight build.
+  epochs: new Map<string, number>(),
   data: new Map<string, unknown>(),
   // Single flight per product: concurrent sibling directories join the first build.
   inflight: new Map<string, unknown>(),
@@ -31,16 +33,37 @@ const state = {
   building: 0,
 }
 
+function partOf(tenant: PgTenant.Tenant | undefined) {
+  return tenant ? PgTenant.tenantKey(tenant) : ""
+}
+
+function epochOf(part: string) {
+  return state.epochs.get(part) ?? 0
+}
+
+function bump(part: string) {
+  state.epochs.set(part, epochOf(part) + 1)
+}
+
 export function enter(root: string) {
   state.enabled = true
   state.root = root
-  state.epoch += 1
+  state.epochs.clear()
   state.data = new Map()
 }
 
-export function clear() {
-  state.epoch += 1
-  state.data.clear()
+export function clear(tenant?: PgTenant.Tenant) {
+  if (!tenant) {
+    bump("")
+    state.data.clear()
+    return
+  }
+  const part = partOf(tenant)
+  bump(part)
+  const suffix = `\u0000${part}`
+  for (const key of state.data.keys()) {
+    if (key.endsWith(suffix)) state.data.delete(key)
+  }
 }
 
 export function isEnabled() {
@@ -128,6 +151,9 @@ export function get<A, E, R>(
   return Effect.gen(function* () {
     const root = state.root
     if (!state.enabled || root === undefined) return yield* build()
+    const tenant = Option.getOrUndefined(yield* Effect.serviceOption(PgTenant.TenantContext))
+    const part = partOf(tenant)
+    const cacheKey = tenant ? `${name}\u0000${part}` : name
     if (nearest(ctx) !== root) {
       yield* Effect.logDebug("[warmup] bypass: different root", { product: name, directory: ctx.directory })
       return yield* build()
@@ -136,28 +162,28 @@ export function get<A, E, R>(
       yield* Effect.logDebug("[warmup] bypass: local config", { product: name, directory: ctx.directory })
       return yield* build()
     }
-    if (state.data.has(name)) {
+    if (state.data.has(cacheKey)) {
       yield* Effect.logInfo("[warmup] reused", { product: name, directory: ctx.directory })
-      return state.data.get(name) as A
+      return state.data.get(cacheKey) as A
     }
 
-    const existing = state.inflight.get(name) as Effect.Effect<A, E, R> | undefined
+    const existing = state.inflight.get(cacheKey) as Effect.Effect<A, E, R> | undefined
     if (existing) return yield* existing
 
     const cached = yield* Effect.cached(
       Effect.gen(function* () {
         yield* Effect.logInfo("[warmup] building", { product: name, directory: ctx.directory })
-        const epoch = state.epoch
+        const epoch = epochOf(part)
         const value = yield* build()
-        if (state.enabled && state.root === root && state.epoch === epoch) state.data.set(name, value)
+        if (state.enabled && state.root === root && epochOf(part) === epoch) state.data.set(cacheKey, value)
         return value
       }),
     )
-    state.inflight.set(name, cached)
+    state.inflight.set(cacheKey, cached)
     return yield* cached.pipe(
       Effect.onExit(() =>
         Effect.sync(() => {
-          if (state.inflight.get(name) === cached) state.inflight.delete(name)
+          if (state.inflight.get(cacheKey) === cached) state.inflight.delete(cacheKey)
         }),
       ),
     )
@@ -167,15 +193,17 @@ export function get<A, E, R>(
 // One warmup request per confpath at a time; later callers join the first.
 export function singleflight<A, E, R>(key: string, build: () => Effect.Effect<A, E, R>): Effect.Effect<A, E, R> {
   return Effect.gen(function* () {
-    const existing = state.runs.get(key) as Effect.Effect<A, E, R> | undefined
+    const tenant = Option.getOrUndefined(yield* Effect.serviceOption(PgTenant.TenantContext))
+    const scopedKey = tenant ? `${partOf(tenant)}\u0000${key}` : key
+    const existing = state.runs.get(scopedKey) as Effect.Effect<A, E, R> | undefined
     if (existing) return yield* existing
 
     const cached = yield* Effect.cached(build())
-    state.runs.set(key, cached)
+    state.runs.set(scopedKey, cached)
     return yield* cached.pipe(
       Effect.onExit(() =>
         Effect.sync(() => {
-          if (state.runs.get(key) === cached) state.runs.delete(key)
+          if (state.runs.get(scopedKey) === cached) state.runs.delete(scopedKey)
         }),
       ),
     )

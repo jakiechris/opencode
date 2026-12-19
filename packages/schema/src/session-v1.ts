@@ -549,6 +549,8 @@ export type PromptProfile = typeof PromptProfile.Type
 
 export const SessionInfo = Schema.Struct({
   id: SessionID,
+  app_id: optionalOmitUndefined(Schema.String),
+  user_id: optionalOmitUndefined(Schema.String),
   slug: Schema.String,
   projectID: Project.ID,
   workspaceID: optionalOmitUndefined(WorkspaceID),

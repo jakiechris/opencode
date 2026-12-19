@@ -10,6 +10,10 @@ import { Decimal } from "decimal.js"
 import type { ProviderMetadata, Usage } from "@opencode-ai/llm"
 import { InstallationVersion } from "@opencode-ai/core/installation/version"
 import { Database } from "@opencode-ai/core/database/database"
+import { PgLegacy } from "@opencode-ai/core/database/pg-legacy"
+import { PgScope } from "@opencode-ai/core/database/pg-scope"
+import { PgSession } from "@opencode-ai/core/database/pg-session"
+import { PgTenant } from "@opencode-ai/core/database/pg-tenant"
 import { makeRuntime } from "@opencode-ai/core/effect/runtime"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { SessionV2 } from "@opencode-ai/core/session"
@@ -79,6 +83,8 @@ export function fromRow(row: SessionRow): Info {
     : undefined
   return {
     id: row.id,
+    app_id: "app_id" in row ? ((row as { app_id?: string }).app_id ?? undefined) : undefined,
+    user_id: "user_id" in row ? ((row as { user_id?: string }).user_id ?? undefined) : undefined,
     slug: row.slug,
     projectID: row.project_id,
     workspaceID: row.workspace_id ?? undefined,
@@ -107,7 +113,7 @@ export function fromRow(row: SessionRow): Info {
       },
     },
     share,
-    metadata: row.metadata ?? undefined,
+    metadata: PgTenant.sanitizeMetadata(row.metadata ?? undefined),
     revert,
     permission: row.permission ? [...row.permission] : undefined,
     promptProfile: row.prompt_profile ?? undefined,
@@ -138,7 +144,7 @@ export function toRow(info: Info) {
     summary_deletions: info.summary?.deletions,
     summary_files: info.summary?.files,
     summary_diffs: info.summary?.diffs,
-    metadata: info.metadata,
+    metadata: PgTenant.sanitizeMetadata(info.metadata),
     cost: info.cost ?? 0,
     tokens_input: (info.tokens ?? EmptyTokens).input,
     tokens_output: (info.tokens ?? EmptyTokens).output,
@@ -230,6 +236,8 @@ export const Metadata = Schema.Record(Schema.String, Schema.Any)
 
 export const Info = Schema.Struct({
   id: SessionID,
+  app_id: optionalOmitUndefined(Schema.String),
+  user_id: optionalOmitUndefined(Schema.String),
   slug: Schema.String,
   projectID: ProjectV2.ID,
   workspaceID: optionalOmitUndefined(WorkspaceV2.ID),
@@ -522,8 +530,10 @@ export const layer: Layer.Layer<
     }) {
       const started = Date.now()
       const ctx = yield* InstanceState.context
+      const tenant = Option.getOrUndefined(yield* Effect.serviceOption(PgTenant.TenantContext))
       const result: Info = {
         id: SessionID.descending(input.id),
+        ...(database.storage === "postgres" && tenant ? { app_id: tenant.app_id, user_id: tenant.user_id } : {}),
         slug: Slug.create(),
         version: InstallationVersion,
         projectID: ctx.project.id,
@@ -534,7 +544,7 @@ export const layer: Layer.Layer<
         title: input.title ?? (input.parentID ? childTitlePrefix : parentTitlePrefix) + new Date().toISOString(),
         agent: input.agent,
         model: input.model,
-        metadata: input.metadata,
+        metadata: PgTenant.sanitizeMetadata(input.metadata),
         permission: input.permission ? [...input.permission] : undefined,
         promptProfile: input.promptProfile,
         cost: 0,
@@ -557,7 +567,15 @@ export const layer: Layer.Layer<
       return result
     })
 
+    const isPg = database.storage === "postgres"
+
     const get = Effect.fn("Session.get")(function* (id: SessionID) {
+      if (isPg) {
+        const scope = yield* PgScope.accessWith(database)
+        const row = yield* PgSession.getSession(scope, id).pipe(Effect.orDie)
+        if (!row) return yield* Effect.fail(new NotFoundError({ message: `Session not found: ${id}` }))
+        return fromRow(row as unknown as SessionRow)
+      }
       const row = yield* db.select().from(SessionTable).where(eq(SessionTable.id, id)).get().pipe(Effect.orDie)
       if (!row) return yield* Effect.fail(new NotFoundError({ message: `Session not found: ${id}` }))
       return fromRow(row)
@@ -565,6 +583,21 @@ export const layer: Layer.Layer<
 
     const list = Effect.fn("Session.list")(function* (input?: ListInput) {
       const ctx = yield* InstanceState.context
+      if (isPg) {
+        const scope = yield* PgScope.accessWith(database)
+        const rows = yield* PgLegacy.listByProject(scope, {
+          projectID: ctx.project.id,
+          workspaceID: input?.workspaceID,
+          path: input?.path,
+          directory: input?.directory,
+          scope: input?.scope,
+          roots: input?.roots,
+          start: input?.start,
+          search: input?.search,
+          limit: input?.limit,
+        }).pipe(Effect.orDie)
+        return rows.map((row) => fromRow(row as unknown as SessionRow))
+      }
       return yield* listByProject(db, {
         projectID: ctx.project.id,
         experimentalWorkspaces: flags.experimentalWorkspaces,
@@ -573,6 +606,24 @@ export const layer: Layer.Layer<
     })
 
     const listGlobal = Effect.fn("Session.listGlobal")(function* (input?: GlobalListInput) {
+      if (isPg) {
+        const scope = yield* PgScope.accessWith(database)
+        const rows = yield* PgLegacy.listGlobal(scope, input ?? {}).pipe(Effect.orDie)
+        const ids = [...new Set(rows.map((row) => String(row.project_id)))]
+        const projects = new Map<string, ProjectInfo>()
+        const items = yield* PgLegacy.projectsByIDs(scope, ids).pipe(Effect.orDie)
+        for (const item of items) {
+          projects.set(item.id, {
+            id: ProjectV2.ID.make(item.id),
+            name: item.name ?? undefined,
+            worktree: item.worktree,
+          })
+        }
+        return rows.map((row) => ({
+          ...fromRow(row as unknown as SessionRow),
+          project: projects.get(String(row.project_id)) ?? null,
+        }))
+      }
       const conditions: SQL[] = []
       if (input?.directory) conditions.push(eq(SessionTable.directory, input.directory))
       if (input?.roots) conditions.push(isNull(SessionTable.parent_id))
@@ -604,7 +655,7 @@ export const layer: Layer.Layer<
           .pipe(Effect.orDie)
         for (const item of items) {
           projects.set(item.id, {
-            id: item.id,
+            id: ProjectV2.ID.make(item.id),
             name: item.name ?? undefined,
             worktree: item.worktree,
           })
@@ -614,6 +665,11 @@ export const layer: Layer.Layer<
     })
 
     const children = Effect.fn("Session.children")(function* (parentID: SessionID) {
+      if (isPg) {
+        const scope = yield* PgScope.accessWith(database)
+        const rows = yield* PgLegacy.children(scope, parentID).pipe(Effect.orDie)
+        return rows.map((row) => fromRow(row as unknown as SessionRow))
+      }
       const rows = yield* db
         .select()
         .from(SessionTable)
@@ -675,6 +731,21 @@ export const layer: Layer.Layer<
       }).pipe(Effect.withSpan("Session.updateMessageWithParts"))
 
     const getPart: Interface["getPart"] = Effect.fn("Session.getPart")(function* (input) {
+      if (isPg) {
+        const scope = yield* PgScope.accessWith(database)
+        const row = yield* PgLegacy.getPart(scope, {
+          sessionID: input.sessionID,
+          messageID: input.messageID,
+          partID: input.partID,
+        }).pipe(Effect.orDie)
+        if (!row) return
+        return {
+          ...(row.data as Record<string, unknown>),
+          id: row.id,
+          sessionID: row.session_id,
+          messageID: row.message_id,
+        } as SessionV1.Part
+      }
       const row = yield* db
         .select()
         .from(PartTable)
@@ -798,7 +869,10 @@ export const layer: Layer.Layer<
     })
 
     const setMetadata = Effect.fn("Session.setMetadata")(function* (input: typeof SetMetadataInput.Type) {
-      yield* patch(input.sessionID, { metadata: input.metadata, time: { updated: Date.now() } }).pipe(Effect.orDie)
+      yield* patch(input.sessionID, {
+        metadata: PgTenant.sanitizeMetadata(input.metadata),
+        time: { updated: Date.now() },
+      }).pipe(Effect.orDie)
     })
 
     const setPermission = Effect.fn("Session.setPermission")(function* (input: {

@@ -6,7 +6,8 @@ import { Pty } from "@opencode-ai/core/pty"
 import { PtyProtocol } from "@opencode-ai/core/pty/protocol"
 import { PtyID } from "@opencode-ai/core/pty/schema"
 import { PtyTicket } from "@opencode-ai/core/pty/ticket"
-import { LocationServiceMap } from "@opencode-ai/core/location-layer"
+import { PgTenant } from "@opencode-ai/core/database/pg-tenant"
+import { LocationServiceMap, invalidateDirectory, locationKey } from "@opencode-ai/core/location-layer"
 import { Location } from "@opencode-ai/core/location"
 import { AbsolutePath } from "@opencode-ai/core/schema"
 import { Shell } from "@opencode-ai/core/shell"
@@ -32,7 +33,8 @@ function validOrigin(request: HttpServerRequest.HttpServerRequest, opts: CorsOpt
 const ticketScope = Effect.gen(function* () {
   const instance = yield* InstanceRef
   const workspaceID = yield* WorkspaceRef
-  return { directory: instance?.directory, workspaceID }
+  const tenant = Option.getOrUndefined(yield* Effect.serviceOption(PgTenant.TenantContext))
+  return { directory: instance?.directory, workspaceID, tenant }
 })
 
 // Legacy surface compatibility: before exited-session retention, sessions vanished the moment
@@ -44,15 +46,17 @@ export const ptyHandlers = HttpApiBuilder.group(InstanceHttpApi, "pty", (handler
     const cors = yield* CorsConfig
     const plugin = yield* Plugin.Service
     const locations = yield* LocationServiceMap
-    const unregister = registerDisposer((directory) =>
-      Effect.runPromise(locations.invalidate(Location.Ref.make({ directory: AbsolutePath.make(directory) }))),
+    const unregister = registerDisposer((directory, tenant) =>
+      Effect.runPromise(invalidateDirectory(locations, directory, tenant)),
     )
     yield* Effect.addFinalizer(() => Effect.sync(unregister))
 
     const pty = Effect.fnUntraced(function* <A, E, R>(effect: Effect.Effect<A, E, R>) {
+      const directory = (yield* InstanceState.context).directory
+      const tenant = Option.getOrUndefined(yield* Effect.serviceOption(PgTenant.TenantContext))
       return yield* effect.pipe(
         Effect.provide(
-          locations.get(Location.Ref.make({ directory: AbsolutePath.make((yield* InstanceState.context).directory) })),
+          locations.get(locationKey(Location.Ref.make({ directory: AbsolutePath.make(directory) }), tenant)),
         ),
       )
     })
@@ -165,15 +169,17 @@ export const ptyConnectHandlers = HttpApiBuilder.group(PtyConnectApi, "pty-conne
     const tickets = yield* PtyTicket.Service
     const cors = yield* CorsConfig
     const locations = yield* LocationServiceMap
-    const unregister = registerDisposer((directory) =>
-      Effect.runPromise(locations.invalidate(Location.Ref.make({ directory: AbsolutePath.make(directory) }))),
+    const unregister = registerDisposer((directory, tenant) =>
+      Effect.runPromise(invalidateDirectory(locations, directory, tenant)),
     )
     yield* Effect.addFinalizer(() => Effect.sync(unregister))
 
     const pty = Effect.fnUntraced(function* <A, E, R>(effect: Effect.Effect<A, E, R>) {
+      const directory = (yield* InstanceState.context).directory
+      const tenant = Option.getOrUndefined(yield* Effect.serviceOption(PgTenant.TenantContext))
       return yield* effect.pipe(
         Effect.provide(
-          locations.get(Location.Ref.make({ directory: AbsolutePath.make((yield* InstanceState.context).directory) })),
+          locations.get(locationKey(Location.Ref.make({ directory: AbsolutePath.make(directory) }), tenant)),
         ),
       )
     })

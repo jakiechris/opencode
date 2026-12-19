@@ -1,5 +1,6 @@
 import { EventV2 } from "@opencode-ai/core/event"
-import { Effect, Stream } from "effect"
+import { Effect, Option, Stream } from "effect"
+import { PgTenant } from "@opencode-ai/core/database/pg-tenant"
 import { HttpServerResponse } from "effect/unstable/http"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
 import * as Sse from "effect/unstable/encoding/Sse"
@@ -19,14 +20,18 @@ export const EventHandler = HttpApiBuilder.group(Api, "server.event", (handlers)
     const events = yield* EventV2.Service
     return handlers.handleRaw("event.subscribe", () =>
       Effect.gen(function* () {
+        const tenant = Option.getOrUndefined(yield* Effect.serviceOption(PgTenant.TenantContext))
         const connected = {
           id: EventV2.ID.create(),
           type: "server.connected",
           data: {},
         }
+        const visible = events.all().pipe(
+          Stream.filter((event) => PgTenant.matches(tenant, event.tenant)),
+        )
         return HttpServerResponse.stream(
           Stream.make(connected).pipe(
-            Stream.concat(events.all()),
+            Stream.concat(visible),
             Stream.map(eventData),
             Stream.pipeThroughChannel(Sse.encode()),
             Stream.encodeText,

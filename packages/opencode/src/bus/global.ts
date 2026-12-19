@@ -1,7 +1,9 @@
 import { EventEmitter } from "events"
 import { Identifier } from "@/id/id"
+import type { PgTenant } from "@opencode-ai/core/database/pg-tenant"
 
 export type GlobalEvent = {
+  tenant?: PgTenant.Tenant
   directory?: string
   project?: string
   workspace?: string

@@ -5,6 +5,8 @@ import { useParams } from "@solidjs/router"
 import { useSDK, type DirectorySDK } from "./sdk"
 import type { Platform } from "./platform"
 import { useServerSDK } from "./server-sdk"
+import { useSync } from "./sync"
+import { sessionTenant, type Tenant } from "@/utils/tenant"
 import { base64Encode } from "@opencode-ai/core/util/encode"
 import { defaultTitle, titleNumber } from "./terminal-title"
 import { Persist, persisted, removePersisted } from "@/utils/persist"
@@ -85,8 +87,16 @@ export function migrateTerminalState(value: unknown) {
   }
 }
 
-export function getWorkspaceTerminalCacheKey(dir: string, scope: ServerScopeValue = ServerScope.local) {
-  return ScopedKey.from(scope, dir, WORKSPACE_KEY)
+function tenantCachePart(tenant: Tenant | undefined) {
+  return tenant ? `${WORKSPACE_KEY}:${tenant.app_id}:${tenant.user_id}` : WORKSPACE_KEY
+}
+
+export function getWorkspaceTerminalCacheKey(
+  dir: string,
+  scope: ServerScopeValue = ServerScope.local,
+  tenant?: Tenant,
+) {
+  return ScopedKey.from(scope, dir, tenantCachePart(tenant))
 }
 
 export function getLegacyTerminalStorageKeys(dir: string, legacySessionID?: string) {
@@ -113,8 +123,12 @@ const trimTerminal = (pty: LocalPTY) => {
   }
 }
 
-function terminalPersistTarget(scope: ServerScopeValue, dir: string, legacy?: string[]) {
-  return Persist.serverWorkspace(scope, dir, "terminal", legacy)
+function terminalPersistKey(tenant?: Tenant) {
+  return tenant ? `terminal:${tenant.app_id}:${tenant.user_id}` : "terminal"
+}
+
+function terminalPersistTarget(scope: ServerScopeValue, dir: string, tenant?: Tenant, legacy?: string[]) {
+  return Persist.serverWorkspace(scope, dir, terminalPersistKey(tenant), tenant ? undefined : legacy)
 }
 
 export function clearWorkspaceTerminals(
@@ -122,14 +136,15 @@ export function clearWorkspaceTerminals(
   sessionIDs?: string[],
   platform?: Platform,
   scope: ServerScopeValue = ServerScope.local,
+  tenant?: Tenant,
 ) {
-  const key = getWorkspaceTerminalCacheKey(dir, scope)
+  const key = getWorkspaceTerminalCacheKey(dir, scope, tenant)
   for (const cache of caches) {
     const entry = cache.get(key)
     entry?.value.clear()
   }
 
-  void removePersisted(terminalPersistTarget(scope, dir), platform)
+  void removePersisted(terminalPersistTarget(scope, dir, tenant), platform)
 
   if (scope !== ServerScope.local) return
   const legacy = new Set(getLegacyTerminalStorageKeys(dir))
@@ -148,12 +163,14 @@ function createWorkspaceTerminalSession(
   dir: string,
   scope: ServerScopeValue,
   legacySessionID?: string,
+  tenant?: Tenant,
 ) {
-  const legacy = scope === ServerScope.local ? getLegacyTerminalStorageKeys(dir, legacySessionID) : []
+  const legacy = !tenant && scope === ServerScope.local ? getLegacyTerminalStorageKeys(dir, legacySessionID) : []
+  const client = tenant ? sdk.createClient({ directory: dir, tenant, throwOnError: true }) : sdk.client
 
   const [store, setStore, _, ready] = persisted(
     {
-      ...terminalPersistTarget(scope, dir, legacy),
+      ...terminalPersistTarget(scope, dir, tenant, legacy),
       migrate: migrateTerminalState,
     },
     createStore<{
@@ -259,6 +276,7 @@ function createWorkspaceTerminalSession(
 
   return {
     ready,
+    client: () => client,
     all: createMemo(() => store.all),
     active: createMemo(() => store.active),
     clear() {
@@ -270,7 +288,7 @@ function createWorkspaceTerminalSession(
     new() {
       const nextNumber = pickNextTerminalNumber()
 
-      sdk.client.pty
+      client.pty
         .create({ title: defaultTitle(nextNumber) })
         .then((pty: { data?: { id?: string; title?: string } }) => {
           const id = pty.data?.id
@@ -288,7 +306,7 @@ function createWorkspaceTerminalSession(
         })
     },
     update(pty: Partial<LocalPTY> & { id: string }) {
-      update(sdk.client, pty)
+      update(client, pty)
     },
     trim(id: string) {
       const index = store.all.findIndex((x) => x.id === id)
@@ -303,10 +321,9 @@ function createWorkspaceTerminalSession(
       })
     },
     async clone(id: string) {
-      await clone(sdk.client, id)
+      await clone(client, id)
     },
     bind() {
-      const client = sdk.client
       return {
         trim(id: string) {
           const index = store.all.findIndex((x) => x.id === id)
@@ -353,7 +370,7 @@ function createWorkspaceTerminalSession(
         })
       }
 
-      await sdk.client.pty.remove({ ptyID: id }).catch((error: unknown) => {
+      await client.pty.remove({ ptyID: id }).catch((error: unknown) => {
         console.error("Failed to close terminal", error)
       })
     },
@@ -376,10 +393,18 @@ export const { use: useTerminal, provider: TerminalProvider } = createSimpleCont
   init: () => {
     const sdk = useSDK()
     const serverSDK = useServerSDK()
+    const sync = useSync()
     const params = useParams()
     const cache = new Map<string, TerminalCacheEntry>()
     const scope = () => serverSDK().scope
     const directory = createMemo(() => base64Encode(sdk().directory))
+    const tenant = createMemo<Tenant | undefined>(() => {
+      const id = params.id
+      if (!id) return
+      const info = sync().session.get(id)
+      if (info?.app_id && info.user_id) return { app_id: info.app_id, user_id: info.user_id }
+      return sessionTenant(sdk().url, id)
+    })
 
     caches.add(cache)
     onCleanup(() => caches.delete(cache))
@@ -403,9 +428,14 @@ export const { use: useTerminal, provider: TerminalProvider } = createSimpleCont
       }
     }
 
-    const loadWorkspace = (dir: string, legacySessionID: string | undefined, serverScope: ServerScopeValue) => {
-      // Terminals are workspace-scoped so tabs persist while switching sessions in the same directory.
-      const key = getWorkspaceTerminalCacheKey(dir, serverScope)
+    const loadWorkspace = (
+      dir: string,
+      legacySessionID: string | undefined,
+      serverScope: ServerScopeValue,
+      sessionTenantValue?: Tenant,
+    ) => {
+      // Terminals are directory-scoped within a tenant so tabs persist while switching sessions.
+      const key = getWorkspaceTerminalCacheKey(dir, serverScope, sessionTenantValue)
       const existing = cache.get(key)
       if (existing) {
         cache.delete(key)
@@ -414,7 +444,7 @@ export const { use: useTerminal, provider: TerminalProvider } = createSimpleCont
       }
 
       const entry = createRoot((dispose) => ({
-        value: createWorkspaceTerminalSession(sdk(), dir, serverScope, legacySessionID),
+        value: createWorkspaceTerminalSession(sdk(), dir, serverScope, legacySessionID, sessionTenantValue),
         dispose,
       }))
 
@@ -423,16 +453,21 @@ export const { use: useTerminal, provider: TerminalProvider } = createSimpleCont
       return entry.value
     }
 
-    const workspace = createMemo(() => loadWorkspace(directory(), params.id, scope()))
+    const workspace = createMemo(() => loadWorkspace(directory(), params.id, scope(), tenant()))
 
     createEffect(
       on(
-        () => ({ dir: directory(), id: params.id, scope: scope() }),
+        () => ({ dir: directory(), id: params.id, scope: scope(), tenant: tenant() }),
         (next, prev) => {
           if (!prev?.dir) return
-          if (next.dir === prev.dir && next.id === prev.id && next.scope === prev.scope) return
-          if (next.dir === prev.dir && next.id && next.scope === prev.scope) return
-          loadWorkspace(prev.dir, prev.id, prev.scope).trimAll()
+          const sameTenant =
+            next.tenant?.app_id === prev.tenant?.app_id && next.tenant?.user_id === prev.tenant?.user_id
+          if (next.dir === prev.dir && next.tenant && sameTenant) {
+            if (next.id === prev.id && next.scope === prev.scope) return
+            if (next.id && next.scope === prev.scope) return
+          }
+          if (next.dir === prev.dir && !next.tenant && !prev.tenant && next.id && next.scope === prev.scope) return
+          loadWorkspace(prev.dir, prev.id, prev.scope, prev.tenant).trimAll()
         },
         { defer: true },
       ),
@@ -440,6 +475,7 @@ export const { use: useTerminal, provider: TerminalProvider } = createSimpleCont
 
     return {
       ready: () => workspace().ready(),
+      client: () => workspace().client(),
       all: () => workspace().all(),
       active: () => workspace().active(),
       new: () => workspace().new(),

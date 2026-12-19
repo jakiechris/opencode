@@ -192,6 +192,7 @@ export function NewHome() {
   })
   const sessionLoad = useQuery(() => ({
     queryKey: ["home", "sessions", state.selection.server, ...projectDirectories()] as const,
+    enabled: focusedSync().tenant.ready,
     queryFn: async () => {
       await Promise.all(
         projectDirectories().map((directory) =>
@@ -1126,6 +1127,11 @@ function HomeSessionSearchResultRow(props: {
         <Show when={showProjectName()}>
           <span class={HOME_SEARCH_RESULT_META}>{props.record.projectName}</span>
         </Show>
+        <Show when={props.record.session.app_id && props.record.session.user_id}>
+          <span class={`${HOME_SEARCH_RESULT_META} shrink-0 max-w-[240px] truncate`}>
+            {props.record.session.app_id} / {props.record.session.user_id}
+          </span>
+        </Show>
       </div>
     </button>
   )
@@ -1188,6 +1194,11 @@ function HomeSessionRow(props: {
         <Show when={showProjectName()}>
           <span class="min-w-0 flex-[1_1_auto] overflow-hidden text-ellipsis whitespace-nowrap text-v2-text-text-muted [font-weight:440]">
             {props.record.projectName}
+          </span>
+        </Show>
+        <Show when={props.record.session.app_id && props.record.session.user_id}>
+          <span class="min-w-0 shrink-0 max-w-[240px] overflow-hidden text-ellipsis whitespace-nowrap text-[10px] leading-4 text-v2-text-text-muted">
+            {props.record.session.app_id} / {props.record.session.user_id}
           </span>
         </Show>
       </button>

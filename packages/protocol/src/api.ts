@@ -29,10 +29,13 @@ const makeApiFromGroup = <
   LocationService,
   SessionLocationId extends HttpApiMiddleware.AnyId,
   SessionLocationService,
+  TenantId extends HttpApiMiddleware.AnyId,
+  TenantService,
 >(
   eventGroup: Group,
   locationMiddleware: Context.Key<LocationId, LocationService>,
   sessionLocationMiddleware: Context.Key<SessionLocationId, SessionLocationService>,
+  tenantMiddleware: Context.Key<TenantId, TenantService>,
 ) =>
   HttpApi.make("server")
     .add(HealthGroup)
@@ -62,25 +65,43 @@ const makeApiFromGroup = <
     )
     .middleware(Authorization)
     .middleware(SchemaErrorMiddleware)
+    .middleware(tenantMiddleware)
 
 export const makeApi = <
   LocationId extends HttpApiMiddleware.AnyId,
   LocationService,
   SessionLocationId extends HttpApiMiddleware.AnyId,
   SessionLocationService,
+  TenantId extends HttpApiMiddleware.AnyId,
+  TenantService,
 >(options: {
   readonly definitions: ReadonlyArray<Definition>
   readonly locationMiddleware: Context.Key<LocationId, LocationService>
   readonly sessionLocationMiddleware: Context.Key<SessionLocationId, SessionLocationService>
+  readonly tenantMiddleware: Context.Key<TenantId, TenantService>
 }) =>
-  makeApiFromGroup(makeEventGroup(options.definitions), options.locationMiddleware, options.sessionLocationMiddleware)
+  makeApiFromGroup(
+    makeEventGroup(options.definitions),
+    options.locationMiddleware,
+    options.sessionLocationMiddleware,
+    options.tenantMiddleware,
+  )
 
 export const makeDefaultApi = <
   LocationId extends HttpApiMiddleware.AnyId,
   LocationService,
   SessionLocationId extends HttpApiMiddleware.AnyId,
   SessionLocationService,
+  TenantId extends HttpApiMiddleware.AnyId,
+  TenantService,
 >(options: {
   readonly locationMiddleware: Context.Key<LocationId, LocationService>
   readonly sessionLocationMiddleware: Context.Key<SessionLocationId, SessionLocationService>
-}) => makeApiFromGroup(EventGroup, options.locationMiddleware, options.sessionLocationMiddleware)
+  readonly tenantMiddleware: Context.Key<TenantId, TenantService>
+}) =>
+  makeApiFromGroup(
+    EventGroup,
+    options.locationMiddleware,
+    options.sessionLocationMiddleware,
+    options.tenantMiddleware,
+  )
