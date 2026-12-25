@@ -6,7 +6,6 @@ const option = (name: string) => {
   return index === -1 ? undefined : args[index + 1]
 }
 
-const schema = option("schema") === "public" ? "public" : "opencode"
 const role = option("role") ?? PgDdl.DEFAULT_ROLE
 const out = option("out") ?? "../../session-tools/opencode-pg-b2-ddl.sql"
 const start = option("start")
@@ -17,7 +16,6 @@ if (!startYear || !startMonth || startMonth < 1 || startMonth > 12) {
 }
 
 const sql = PgDdl.generate({
-  schema,
   role,
   startYear,
   startMonth,
@@ -25,4 +23,4 @@ const sql = PgDdl.generate({
 })
 
 await Bun.write(out, sql)
-console.log(`wrote ${out} (${PgDdl.TABLES.length} tables, ${PgDdl.partitions({ schema, startYear, startMonth }).length} partitions)`)
+console.log(`wrote ${out} (${PgDdl.TABLES.length} tables, ${PgDdl.partitions({ startYear, startMonth }).length} partitions)`)

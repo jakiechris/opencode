@@ -2,16 +2,16 @@
 // directories.
 //
 // Products built here are shared by reference across every directory that resolves
-// up to `state.root`, so nothing downstream may mutate them.
+// up to a warmed root, so nothing downstream may mutate them.
 //
-// Three fields, three lifetimes:
-//   enabled   set true by a warmup request, never cleared by dispose, reset only by a
-//             process restart. It records "warmup mode was requested", which is what
-//             lets a directory tell "never enabled" (old logic) apart from "enabled
-//             but cleared by dispose" (rebuild from disk).
-//   root      the single confpath a warmup request named.
-//   data      the products. Any dispose clears it; the next directory that resolves to
-//             root rebuilds and fills it again.
+// Two lifetimes:
+//   roots     set of `.opencode` roots warmed on this Pod. A warmup request only
+//             adds its root; dispose never removes it, reset only by a process
+//             restart. It records "warmup mode was requested".
+//   data      the products. Any dispose clears the affected tenant/root entries;
+//             the next directory that resolves to a warmed root rebuilds and fills
+//             them again. Multiple roots within one Pod coexist without clobbering
+//             each other.
 import { existsSync } from "fs"
 import path from "path"
 import { Effect, Option } from "effect"
@@ -20,13 +20,10 @@ import { PgTenant } from "@opencode-ai/core/database/pg-tenant"
 import type { InstanceContext } from "./instance-context"
 
 const state = {
-  enabled: false,
-  root: undefined as string | undefined,
-  // Bumped by clear() so a build already in flight does not repopulate data that the
-  // dispose just dropped. Separate epochs keep one tenant's dispose from aborting
-  // another tenant's in-flight build.
+  roots: new Set<string>(),
+  rootEpochs: new Map<string, number>(),
   epochs: new Map<string, number>(),
-  data: new Map<string, unknown>(),
+  data: new Map<string, { root: string; part: string; value: unknown }>(),
   // Single flight per product: concurrent sibling directories join the first build.
   inflight: new Map<string, unknown>(),
   runs: new Map<string, unknown>(),
@@ -37,41 +34,64 @@ function partOf(tenant: PgTenant.Tenant | undefined) {
   return tenant ? PgTenant.tenantKey(tenant) : ""
 }
 
-function epochOf(part: string) {
-  return state.epochs.get(part) ?? 0
+function rootEpoch(root: string) {
+  return state.rootEpochs.get(root) ?? 0
 }
 
-function bump(part: string) {
-  state.epochs.set(part, epochOf(part) + 1)
+function epochOf(root: string, part: string) {
+  return state.epochs.get(`${root}\u0000${part}`) ?? 0
+}
+
+function epochKey(root: string, part: string) {
+  return `${rootEpoch(root)}:${epochOf(root, part)}`
+}
+
+function bumpRoot(root: string) {
+  state.rootEpochs.set(root, rootEpoch(root) + 1)
+}
+
+function bumpPart(root: string, part: string) {
+  const key = `${root}\u0000${part}`
+  state.epochs.set(key, (state.epochs.get(key) ?? 0) + 1)
+}
+
+function dataKey(root: string, part: string, name: string) {
+  return `${root}\u0000${part}\u0000${name}`
 }
 
 export function enter(root: string) {
-  state.enabled = true
-  state.root = root
-  state.epochs.clear()
-  state.data = new Map()
+  state.roots.add(root)
+  bumpRoot(root)
+  for (const key of [...state.data.keys()]) {
+    if (key.startsWith(`${root}\u0000`)) state.data.delete(key)
+  }
 }
 
 export function clear(tenant?: PgTenant.Tenant) {
   if (!tenant) {
-    bump("")
     state.data.clear()
+    for (const root of state.roots) bumpRoot(root)
+    for (const key of [...state.epochs.keys()]) {
+      state.epochs.set(key, (state.epochs.get(key) ?? 0) + 1)
+    }
     return
   }
   const part = partOf(tenant)
-  bump(part)
-  const suffix = `\u0000${part}`
-  for (const key of state.data.keys()) {
-    if (key.endsWith(suffix)) state.data.delete(key)
+  for (const [key, entry] of state.data) {
+    if (entry.part === part) state.data.delete(key)
   }
+  for (const root of state.roots) bumpPart(root, part)
 }
 
 export function isEnabled() {
-  return state.enabled && state.root !== undefined
+  return state.roots.size > 0
 }
 
 export function peek<A>(name: string) {
-  return state.data.get(name) as A | undefined
+  for (const [key, entry] of state.data) {
+    if (key.endsWith(`\u0000${name}`)) return entry.value as A
+  }
+  return undefined
 }
 
 // Config loading must not write while warming: `.opencode` is read-only and unchanged
@@ -149,41 +169,40 @@ export function get<A, E, R>(
   build: () => Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> {
   return Effect.gen(function* () {
-    const root = state.root
-    if (!state.enabled || root === undefined) return yield* build()
+    const root = nearest(ctx)
+    if (root === undefined || !state.roots.has(root)) return yield* build()
     const tenant = Option.getOrUndefined(yield* Effect.serviceOption(PgTenant.TenantContext))
     const part = partOf(tenant)
-    const cacheKey = tenant ? `${name}\u0000${part}` : name
-    if (nearest(ctx) !== root) {
-      yield* Effect.logDebug("[warmup] bypass: different root", { product: name, directory: ctx.directory })
-      return yield* build()
-    }
+    const cacheKey = dataKey(root, part, name)
     if (hasLocalConfig(ctx.directory, root)) {
       yield* Effect.logDebug("[warmup] bypass: local config", { product: name, directory: ctx.directory })
       return yield* build()
     }
-    if (state.data.has(cacheKey)) {
+    const cached = state.data.get(cacheKey)
+    if (cached) {
       yield* Effect.logInfo("[warmup] reused", { product: name, directory: ctx.directory })
-      return state.data.get(cacheKey) as A
+      return cached.value as A
     }
 
     const existing = state.inflight.get(cacheKey) as Effect.Effect<A, E, R> | undefined
     if (existing) return yield* existing
 
-    const cached = yield* Effect.cached(
+    const built = yield* Effect.cached(
       Effect.gen(function* () {
         yield* Effect.logInfo("[warmup] building", { product: name, directory: ctx.directory })
-        const epoch = epochOf(part)
+        const epoch = epochKey(root, part)
         const value = yield* build()
-        if (state.enabled && state.root === root && epochOf(part) === epoch) state.data.set(cacheKey, value)
+        if (state.roots.has(root) && epochKey(root, part) === epoch) {
+          state.data.set(cacheKey, { root, part, value })
+        }
         return value
       }),
     )
-    state.inflight.set(cacheKey, cached)
-    return yield* cached.pipe(
+    state.inflight.set(cacheKey, built)
+    return yield* built.pipe(
       Effect.onExit(() =>
         Effect.sync(() => {
-          if (state.inflight.get(cacheKey) === cached) state.inflight.delete(cacheKey)
+          if (state.inflight.get(cacheKey) === built) state.inflight.delete(cacheKey)
         }),
       ),
     )

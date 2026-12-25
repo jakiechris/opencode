@@ -23,7 +23,7 @@ export OPENCODE_PG_PASSWORD='0I40T_!Yd'
 - `OPENCODE_PG_URL` 在 `postgres` 模式下必填，只包含协议、host/port、数据库名和 query 参数，不含用户名密码。
 - `OPENCODE_PG_USERNAME`、`OPENCODE_PG_PASSWORD` 在 `postgres` 模式下必填；原始字符串传给 driver，不要求手工 URL 编码。
 - 任一必填变量缺失、格式错误或启动连接/健康检查失败时 opencode 直接启动失败，不回退 SQLite。
-- **schema 定稿**：默认统一使用独立 schema `opencode`，由 DBA 预先创建并授权，opencode 应用不得执行 `CREATE SCHEMA`；仅当 DBA 明确不允许新增 schema 时，整体切换为 `public` 下 `oc_` 表前缀方案（DDL 文件名、repository 表名和只读校验必须同步使用同一套命名，不在运行时自动混用两种命名）。当前 `laipllmaopr` 无 `CREATE` 权限，因此 schema/表必须由 DBA 按交付 DDL 创建并授权。
+- **schema 定稿**：目标平台不支持自定义 schema，所有对象固定使用 `public` schema；为避免与 `public` 中其他对象冲突，所有表统一使用 `oc_` 表前缀（DDL 文件、repository 表名和只读校验使用同一套命名）。目标环境已新建 opencode 专用库。应用不得执行 `CREATE SCHEMA` 或任何 DDL，表和权限必须由 DBA 按交付 DDL 创建并授权。
 - 部署示例（systemd、Docker、K8s）见 [2.1 连接配置与环境变量](#21-连接配置与环境变量)。
 
 ### 0.2 所有业务请求必须携带 app_id + user_id
@@ -108,7 +108,7 @@ B2 模式下 opencode serve 自带 Web 前端需要支持填写和展示租户�
 - 不按每个 app/user 动态创建独立 database 或 schema。
 - 不依赖 PostgreSQL 超级用户权限做集群管理、健康检查。
 - 不信任客户端单独传入的 `app_id`/`user_id`，必须和认证身份或签名上下文绑定。
-- 不读取或依赖目标库中已有业务表数据；opencode 只使用自己的 schema/表。
+- 不读取或依赖目标库中已有业务表数据；opencode 只使用 `public` schema 下 `oc_` 前缀表。
 
 ---
 
@@ -126,7 +126,6 @@ B2 模式下 opencode serve 自带 Web 前端需要支持填写和展示租户�
 | `OPENCODE_PG_URL` | `postgres` 模式必填 | PostgreSQL 连接 URL，只含协议、host/port、数据库名和 query 参数，不含用户名密码 |
 | `OPENCODE_PG_USERNAME` | `postgres` 模式必填 | PostgreSQL 用户名，原始字符串 |
 | `OPENCODE_PG_PASSWORD` | `postgres` 模式必填 | PostgreSQL 密码，原始字符串 |
-| `OPENCODE_PG_SCHEMA` | 否 | opencode 专用 schema，默认 `opencode`；仅当 DBA 明确不允许新增 schema 时整体切换为 `public`，此时所有表名统一加 `oc_` 前缀（由代码和 DDL 使用同一套命名映射，不在运行时自动混用） |
 | `OPENCODE_PG_MAX_POOL_SIZE` | 否 | 单进程连接池上限，默认 `20` |
 | `OPENCODE_PG_CONNECT_TIMEOUT_MS` | 否 | 连接超时，默认 `10000` |
 | `OPENCODE_PG_STATEMENT_TIMEOUT_MS` | 否 | 单条语句超时，默认 `30000` |
@@ -189,7 +188,6 @@ OPENCODE_STORAGE=postgres
 OPENCODE_PG_URL=postgresql://T0PLAIPLLMA-postgresql.dbstg.paic.com.cn:3019/laipllma?connect_timeout=10&statement_timeout=30000
 OPENCODE_PG_USERNAME=laipllmaopr
 OPENCODE_PG_PASSWORD=0I40T_!Yd
-OPENCODE_PG_SCHEMA=opencode
 OPENCODE_PG_RECENT_MONTHS=6
 ```
 
@@ -211,7 +209,6 @@ services:
       OPENCODE_PG_URL: "${OPENCODE_PG_URL}"
       OPENCODE_PG_USERNAME: "${OPENCODE_PG_USERNAME}"
       OPENCODE_PG_PASSWORD: "${OPENCODE_PG_PASSWORD}"
-      OPENCODE_PG_SCHEMA: "opencode"
       OPENCODE_PG_RECENT_MONTHS: "6"
 ```
 
@@ -240,8 +237,6 @@ env:
       secretKeyRef:
         name: opencode-postgres
         key: password
-  - name: OPENCODE_PG_SCHEMA
-    value: opencode
   - name: OPENCODE_PG_RECENT_MONTHS
     value: "6"
 ```
@@ -260,9 +255,9 @@ env:
 - **postgres 模式启用时，缺失 `OPENCODE_PG_URL`/`OPENCODE_PG_USERNAME`/`OPENCODE_PG_PASSWORD` 任意一个都必须 fail-closed 启动失败**，不能静默回退到 SQLite、默认目录或默认租户；
 - connection string、用户名、密码都可能敏感，日志和错误信息输出时不要打印密码或带凭据的 URI；
 - 不要在任何 handler 内重复读取环境变量或创建连接池，进程级复用单例连接池；
-- 启动后执行 `SELECT 1` 健康检查，并只读校验当前用户对目标 schema 的 `USAGE`、已有 opencode 表的读写权限、`data_migration` 中约定的 schema 版本记录、关键表及当前月分区是否存在；不要求、也不校验 `CREATE` 权限；
+- 启动后执行 `SELECT 1` 健康检查，并只读校验当前用户对 `public` schema 的 `USAGE`、已有 opencode 表的读写权限、`oc_data_migration` 中约定的 schema 版本记录、关键表及当前月分区是否存在；不要求、也不校验 `CREATE` 权限；
 - 设置 `application_name=opencode`、`statement_timeout`、`lock_timeout`，避免慢查询长期占锁；
-- 显式设置连接 `search_path` 为所选 schema（如 `opencode, pg_catalog`），并使用 schema 限定或统一表名映射，不能依赖目标库默认的 `"$user", public, pgext, dbmgr`，避免同名对象解析到其他 schema；
+- 显式设置连接 `search_path` 为 `public, pg_catalog`，并始终使用 `public."oc_*"` 表名映射，不能依赖目标库默认的 `"$user", public, pgext, dbmgr`；
 - postgres 模式下不得初始化或打开本地 SQLite 文件，也不得执行现有 Drizzle SQLite migration；启动只读校验 PostgreSQL schema 版本/对象/权限，不通过即 fail-closed。
 
 ### 2.2 目标库基础状态（已确认）
@@ -271,6 +266,7 @@ env:
 
 | 项目 | 结果 |
 |---|---|
+| 数据库平台 | **rasesql**（PostgreSQL 兼容数据库；`SELECT version()` 回报为 PostgreSQL 16.11，不能直接等同于原生 PostgreSQL 16.11，需按 2.3 补齐兼容性验证） |
 | 数据库版本 | `PostgreSQL 16.11 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 7.3.0, 64-bit` |
 | `server_version_num` | `160011` |
 | 当前数据库 | `laipllma` |
@@ -295,13 +291,13 @@ env:
 
 观察到的关键点：
 
-- 目标库是 **PostgreSQL 16.11 主库**，当前没有可见备库、复制槽、publication、subscription，`archive_mode=off`；从数据库层面看是**单主实例**，没有正在运行的流复制/逻辑复制/归档。`wal_level=logical` 只说明允许逻辑复制，不代表已有集群。
+- 目标库平台是 **rasesql**（PostgreSQL 兼容），版本输出为 **PostgreSQL 16.11** 主库；当前没有可见备库、复制槽、publication、subscription，`archive_mode=off`；从数据库层面看是**单主实例**，没有正在运行的流复制/逻辑复制/归档。`wal_level=logical` 只说明允许逻辑复制，不代表已有集群。
 - `search_path` 中存在 `pgext`、`dbmgr` 两个非默认 schema，像是扩展/管理 schema；opencode 不应写入这两个 schema。
 - 现有库约 12 GB，账号为 `laipllmaopr`，不是 `postgres` 超级用户。
 - **严格环境约束**：`laipllmaopr` 目前对数据库、`public`、`current_schema` 都没有 `CREATE` 权限，也没有 `createdb/createrole` 权限；目标环境明确禁止 opencode 应用发起任何 DDL，schema、表、索引、约束、分区和权限必须由 DBA 手工执行，应用账号只保留 DML 权限。
 - `max_connections=1000`，当前有 93 个连接且 92 个 idle，说明已有连接池常驻；opencode 连接池必须控制上限，不能把单进程池开得过大。
 - 服务端时区为 `Asia/Shanghai`；opencode 内部时间继续使用 UTC/epoch ms 逻辑，数据库存储约定见 3.3。
-- 当前库 `laipllma` 可能已被目标系统大量使用，opencode 表必须放在独立 schema/前缀下，避免对象名冲突。
+- 目标环境已新建 opencode 专用库；由于平台不支持自定义 schema，opencode 表固定放在 `public` 下并统一加 `oc_` 前缀，避免对象名冲突。
 - `lock_timeout=3000ms` 来自巡检脚本自身连接参数（`source=client`），不是服务器默认配置。
 
 ### 2.3 待补全的元数据（搭建同构库前必须确认）
@@ -310,21 +306,22 @@ env:
 
 1. 所有 schema 及 owner、`laipllmaopr` 所属的 2 个角色成员关系、可用可写 schema；确认是否能通过成员角色获得建表权限。
 2. 已安装扩展（`pg_extension`）与可用扩展，尤其确认是否已有 `pgcrypto`、`uuid-ossp`、`pg_trgm`、`postgis` 等。
-3. 现有表/视图/序列/函数/触发器/类型/枚举/分区结构数量；确认 opencode 可用 schema 是否为空、是否存在名称冲突。
+3. 现有表/视图/序列/函数/触发器/类型/枚举/分区结构数量；确认目标 opencode 专用库 `public` 中 `oc_` 前缀对象是否存在名称冲突。
 4. 角色、成员关系、`laipllmaopr` 的 schema/表/函数权限、默认权限。
 5. 剩余关键 GUC：`shared_buffers`、`work_mem`、`maintenance_work_mem`、`max_wal_size`、`min_wal_size`、`password_encryption`、`ssl`、`statement_timeout`、`checkpoint_completion_target` 等。
-6. 认证/网络配置：`pg_hba_file_rules`（是否强制 SSL/认证方式）、代理层类型（`3019` 到 `6235`）。
+6. 认证/网络配置：`pg_hba_file_rules`（是否强制 SSL/认证方式）、rasesql 代理入口（`3019` 到 `6235`）及代理层对连接参数、DDL/DML 和分区语法的支持情况。
 7. 是否启用 FDW、事件触发器、RLS、tablespace 及自定义对象。
 8. 基础设施侧信息：CPU、内存、磁盘、是否平台托管/高可用、备份策略；这些无法只靠 SQL 完全确认。
 
 ### 2.4 目标库使用边界与风险
 
-- opencode 只使用独立 schema `opencode`（或 `public` 下 `oc_` 前缀表），禁止读写 `pgext`、`dbmgr` 及目标系统已有表。
+- **目标库是 rasesql，不是我们自建的原生 PostgreSQL**：`PARTITION BY RANGE` / `PARTITION OF`、外键引用分区表、分区裁剪、`pg_advisory_xact_lock(hashtextextended(...))`、`jsonb`、`ON CONFLICT`、`RETURNING`、CTE 等 DDL/DML 特性必须列入 rasesql 兼容性验收，在目标实例上实际执行确认，不能只凭 `SELECT version()` 判定。此前仅按版本输出当作原生 PostgreSQL 16.11 评估，结论不充分。
+- opencode 只使用 `public` schema 下的 `oc_` 前缀表，禁止读写 `pgext`、`dbmgr` 及目标系统已有表。
 - 所有 DDL（`CREATE/ALTER/DROP/TRUNCATE/GRANT`、扩展安装、分区创建等）由 DBA 手工执行，opencode 应用只执行 DML（`SELECT/INSERT/UPDATE/DELETE` 及 `SELECT ... FOR UPDATE`）；DBA 变更脚本只修改 opencode 自己的对象，不得影响现有系统对象。
 - 不使用超级用户；应用账号只授予 opencode 对象所需最小权限。
 - 当前库是 primary 且未见备库/复制槽：备份、恢复和 schema 变更需要运维侧确认，不假定存在自动高可用。
 - 连接池总连接数受 `max_connections=1000` 约束，先按单进程 `20` 以内设计，多实例部署需整体核算并预留管理员/监控连接。
-- 目标库库名 `laipllma`，服务端实际端口 `6235` 与入口端口 `3019` 不一致，说明入口经过代理/转发；连接配置以入口地址为准，不能把内网真实地址写进代码。
+- 目标库库名 `laipllma`，平台为 rasesql，服务端实际端口 `6235` 与 rasesql 入口端口 `3019` 不一致，说明入口经过 rasesql 代理/转发；连接配置以入口地址为准，不能把内网真实地址写进代码。
 
 ---
 
@@ -349,7 +346,7 @@ Repository / Storage interface
    │  不再直接在业务代码使用 Drizzle SQLite
    ▼
 PostgreSQL Repository
-   │  opencode 专用 schema/表
+   │  public schema 下 oc_ 前缀表
    │  每行必带 app_id + user_id
    ▼
 PostgreSQL 16.11 (laipllma)
@@ -498,7 +495,7 @@ SSE / WebSocket 在握手阶段校验租户身份，建立连接后整个 stream
 
 #### 基本约定
 
-- opencode 使用独立 schema `opencode`（默认，由 DBA 创建并授权），或由 DBA 决定使用 `public` 下统一 `oc_` 前缀；应用代码不执行建 schema/建表 DDL；所有 opencode 对象不得和现有业务表重名。
+- opencode 固定使用 `public` schema 下统一 `oc_` 前缀的表名；应用代码不执行建 schema/建表 DDL；所有 opencode 对象不得和现有业务表重名。
 - 不区分 staging / prod，不按环境使用不同表前缀；所有环境统一结构，隔离依靠 `app_id` + `user_id`。
 - 由 DBA 在变更脚本评审阶段检查对象名冲突；应用运行时只读校验所需表和版本是否存在，发现缺失或冲突直接 fail-closed，不创建、不删除已有对象。
 - 所有租户业务表（除全局 `data_migration`）顶层包含：
@@ -809,9 +806,9 @@ DDL 文件必须包含：
 2. **36 个月子分区建表语句**：上述每张分区表都提供连续 36 个月的子分区 `CREATE TABLE ... PARTITION OF ... FOR VALUES FROM (...) TO (...)`；**起始月份在 DDL 交付时按计划上线月份写成常量（例如 2026-12 至 2029-11 共 36 个子分区），DBA 执行前确认并按需调整，不能在 SQL 中用 `now()` 动态生成边界**。180 张子分区（5 张父表 × 36 个月）由同一个生成脚本产出，避免手写漏月；月份边界按 `Asia/Shanghai` 月初换算成 UTC 毫秒时间戳，范围左闭右开；子分区不重复写列和索引，自动继承父表定义。到期前由 DBA 另行补建新月份分区。
 3. **所有其他不分区表的 `CREATE TABLE`**：包含 `session_input`、`session_context_epoch`、`todo`、`event_sequence`、`permission`、`project`、`project_directory`、`workspace`、`session_share`、`credential`、`account`、`account_state`、`control_account` 以及全局 `data_migration`；除 `data_migration` 为全局表外，其余均包含 `app_id`/`user_id`、主键、唯一约束、外键和默认值。
 4. **所有索引语句**：包括主键/唯一索引、查询索引、部分唯一索引、必要的 GIN 索引等；分区表的索引建在父表上，由 PostgreSQL 自动继承到各子分区；分区表的唯一索引必须包含分区键时间列。
-5. **必要的 schema 与权限语句**：按 DBA 要求提供 `CREATE SCHEMA`、`GRANT USAGE ON SCHEMA`、表 `SELECT/INSERT/UPDATE/DELETE`、序列 `USAGE`/`SELECT` 等最小权限语句；不得授予应用账号任何 DDL 权限。应用只读校验的 schema 版本记录（例如 `data_migration` 中的 `postgres_b2_v1`）也在 DDL 文件内由 DBA 执行写入。
+5. **必要的权限语句**：提供 `GRANT USAGE ON SCHEMA "public"`、表 `SELECT/INSERT/UPDATE/DELETE` 等最小权限语句（不包含 `CREATE SCHEMA`）；不得授予应用账号任何 DDL 权限。应用只读校验的 schema 版本记录（例如 `oc_data_migration` 中的 `postgres_b2_v1`）也在 DDL 文件内由 DBA 执行写入。
 6. **不包含**：自动迁移逻辑、应用启动时执行逻辑、`DROP` 现有对象的语句、业务数据 DML/迁移脚本（如需数据迁移另行提供）。
-7. **命名与 schema**：DDL 文件按最终确定的 schema/表名生成（默认 `opencode` schema；若 DBA 要求 `public` 则统一使用 `oc_` 表前缀），与实际代码配置的 `OPENCODE_PG_SCHEMA`、只读 schema 校验保持一致。
+7. **命名与 schema**：目标平台不支持自定义 schema，DDL 文件固定生成 `public` schema 下的 `oc_` 表前缀（不包含 `CREATE SCHEMA`），与实际代码中的固定命名和只读 schema 校验保持一致。
 
 交付验收要求：开发必须在本地同构 PostgreSQL 上用该 DDL 文件从空库建出完整结构，验证所有表、36 个月分区、索引、约束和权限均可创建并符合本文档约定；DDL 文件与代码中的 repository 查询、只读 schema 校验版本保持一致。
 
@@ -824,7 +821,7 @@ DDL 文件必须包含：
 - 抽象 repository/service 接口；
 - 完成 PostgreSQL 连接配置、连接池、健康检查、只读/读写权限验证；
 - 用本地同构 PG 验证现有核心表映射、事务和租户过滤；
-- 确认目标库完整元数据及 `laipllmaopr` 权限，确定使用 `opencode` schema 还是 `public` + `oc_` 前缀。
+- 确认目标库完整元数据及 `laipllmaopr` 权限；命名已定稿为 `public` schema + `oc_` 前缀。
 
 ### Phase 1：Schema / 表 / 索引 / Migration
 
@@ -872,15 +869,15 @@ DDL 文件必须包含：
 - 所有分区表查询都带 `time_from`/`time_to` 或默认窗口范围；`EXPLAIN` 能裁剪分区；超出窗口的旧数据只有显式传入覆盖范围才能访问。
 - 日志不输出密码或带凭据 URI；连接失败/权限不足时启动 fail-closed。
 - 前端创建 session 必须填写租户，session 列表展示租户，刷新后能恢复绑定。
-- 不读写目标库已有业务表和非 opencode schema（`pgext`、`dbmgr` 等）。
+- 不读写目标库已有业务表、`pgext`、`dbmgr` 以及非 `oc_` 前缀对象。
 
 ---
 
 ## 7. 当前结论
 
-1. 目标库已确认是 **PostgreSQL 16.11 主库**，库名 `laipllma`，约 12 GB，主库运行约 123 天，当前无备库和复制槽，`max_connections=1000`、巡检时连接数 93，时区 Asia/Shanghai。
+1. 目标库平台为 **rasesql**（PostgreSQL 兼容，版本输出 PostgreSQL 16.11）主库，库名 `laipllma`，约 12 GB，主库运行约 123 天，当前无备库和复制槽，`max_connections=1000`、巡检时连接数 93，时区 Asia/Shanghai；rasesql 兼容性待按 2.3、2.4 实测确认。
 2. 已验证 `/data/pg_inspect.py` 可在内网获取全量元数据；搭建同构开发库前应运行该脚本，补齐 schema、扩展、表结构、权限和 GUC 信息。
-3. B2 设计确定为 **PostgreSQL 共享主存储多租户**：独立 schema `opencode` + `app_id`/`user_id` 列 + 按月 RANGE 分区 + 复合索引/外键 + PostgreSQL 事务/行锁/advisory lock。
+3. B2 设计确定为 **PostgreSQL 共享主存储多租户**：`public` schema 下 `oc_` 前缀表 + `app_id`/`user_id` 列 + 按月 RANGE 分区 + 复合索引/外键 + PostgreSQL 事务/行锁/advisory lock。
 4. 先以 session sticky routing 落地多实例，后续按需演进到分布式协调；不引入按租户拆库拆 schema。
 5. 本地同构开发库已用 PostgreSQL 16.11（Docker 容器 `postgres`，`127.0.0.1:15432`）启动，已创建 `laipllma` 数据库和 `laipllmaopr` 角色；schema、表和分区尚未创建，待开发交付 DDL 文件后由 DBA 按步骤在本地和目标环境执行。本地开发只验证结构兼容，不代替目标 DBA 变更流程。
 
@@ -892,7 +889,7 @@ DDL 文件必须包含：
 
 - `OPENCODE_STORAGE=sqlite`：保持现有行为，不做租户改造，继续使用现有 SQLite/Drizzle 实现和本地文件。
 - `OPENCODE_STORAGE=postgres`：强制 PG 连接配置，启动失败不回退 SQLite；不打开 SQLite 文件、不执行 SQLite migration，只使用 PostgreSQL repository。
-- 不区分 stg/prd 表结构；默认统一使用 `opencode` schema，仅当 DBA 要求时整体切换 `public` + `oc_` 表前缀；DDL 文件、代码和只读校验使用同一套命名。
+- 不区分 stg/prd 表结构；固定使用 `public` schema + `oc_` 表前缀；DDL 文件、代码和只读校验使用同一套命名。
 
 ### 8.2 租户身份契约
 
@@ -948,7 +945,7 @@ DDL 文件必须包含：
 ### 8.8 连接、配置和健康检查
 
 - 连接信息只从 `OPENCODE_PG_URL`/`OPENCODE_PG_USERNAME`/`OPENCODE_PG_PASSWORD` 读取；查询时间窗口只从 `OPENCODE_PG_RECENT_MONTHS` 读取（`1..36`，默认 6，非法值 fail-closed）；
-- 启动只读检查连接、schema `USAGE`/已有对象读写权限、`data_migration` 中约定的 schema 版本记录、关键父表存在以及当前月分区存在；不检查 `CREATE`，不执行任何 DDL；
+- 启动只读检查连接、`public` schema `USAGE`/已有对象读写权限、`oc_data_migration` 中约定的 schema 版本记录、关键父表存在以及当前月分区存在；不检查 `CREATE`，不执行任何 DDL；
 - 日志不输出密码和完整带凭据 URI；
 - 失败 fail-closed，不回退 SQLite。
 

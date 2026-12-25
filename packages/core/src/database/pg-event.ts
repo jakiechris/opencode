@@ -159,6 +159,54 @@ export const deleteAggregate = (scope: PgScope.Scope, aggregateID: string) =>
     )
   })
 
+export interface LocatedEventRow extends EventRow {
+  readonly directory: string
+  readonly workspace_id: string | null
+  readonly project_id: string
+}
+
+export const readAllAfter = (
+  scope: PgScope.Scope,
+  cursor: { readonly time: number; readonly aggregateID: string; readonly seq: number },
+  limit = 500,
+) =>
+  PgScope.rows<LocatedEventRow>(
+    scope,
+    `SELECT e.id, e.aggregate_id, e.seq, e.type, e.data, e.time,
+            s.directory, s.workspace_id, s.project_id
+     FROM ${PgScope.table(scope, "event")} e
+     JOIN ${PgScope.table(scope, "session")} s
+       ON s.app_id = e.app_id AND s.user_id = e.user_id AND s.id = e.aggregate_id
+     WHERE e.app_id = $1 AND e.user_id = $2
+       AND e.time >= $3 AND e.time < $4
+       AND (
+         e.time > $5
+         OR (e.time = $5 AND e.aggregate_id > $6)
+         OR (e.time = $5 AND e.aggregate_id = $6 AND e.seq > $7)
+       )
+     ORDER BY e.time ASC, e.aggregate_id ASC, e.seq ASC
+     LIMIT $8`,
+    [
+      scope.tenant.app_id,
+      scope.tenant.user_id,
+      scope.window.timeFrom,
+      scope.window.timeTo,
+      cursor.time,
+      cursor.aggregateID,
+      cursor.seq,
+      limit,
+    ],
+  ).pipe(
+    Effect.map((rows) =>
+      rows.map((row) => ({
+        ...normalize(row),
+        directory: row.directory,
+        workspace_id: row.workspace_id,
+        project_id: row.project_id,
+      })),
+    ),
+  )
+
 function normalize(row: EventRow): EventRow {
   return { ...row, data: PgScope.parseJson(row.data) }
 }

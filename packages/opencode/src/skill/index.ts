@@ -7,6 +7,9 @@ import type { Agent } from "@/agent/agent"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { Database } from "@opencode-ai/core/database/database"
 import { PgTenant } from "@opencode-ai/core/database/pg-tenant"
+import { PgSharedCache } from "@opencode-ai/core/database/pg-shared-cache"
+import { instanceID } from "@opencode-ai/core/runtime-id"
+import fs from "node:fs"
 import { InstanceState } from "@/effect/instance-state"
 import { Global } from "@opencode-ai/core/global"
 import { Permission } from "@/permission"
@@ -19,6 +22,7 @@ import { Glob } from "@opencode-ai/core/util/glob"
 import { Discovery } from "./discovery"
 import { Warmup } from "@/project/warmup"
 import { isRecord } from "@/util/record"
+import type { InstanceContext } from "@/project/instance-context"
 
 const CLAUDE_EXTERNAL_DIR = ".claude"
 const AGENTS_EXTERNAL_DIR = ".agents"
@@ -128,7 +132,9 @@ const add = Effect.fnUntraced(function* (
 
   const cached = parseCache.get(match)
   if (cached?.mtimeMs === mtimeMs) {
-    if (cached.info) yield* remember(state, match, cached.info)
+    if (cached.info) {
+      yield* remember(state, match, cached.info)
+    }
     return
   }
 
@@ -157,7 +163,10 @@ const add = Effect.fnUntraced(function* (
   )
 
   parseCache.set(match, { mtimeMs, info })
-  if (info) yield* remember(state, match, info)
+  if (info) {
+    yield* remember(state, match, info)
+  } else {
+  }
 })
 
 // Scan results are shared across instances of the same directory tree. The key
@@ -295,6 +304,77 @@ const loadSkills = Effect.fnUntraced(function* (
   yield* Effect.logInfo("init", { count: skillNames.length, names: skillNames.join(", ") })
 })
 
+function legacyRoot(directory: string, worktree: string) {
+  const stop = path.resolve(worktree)
+  let current = path.resolve(directory)
+  while (true) {
+    const candidate = path.join(current, ".opencode")
+    if (fs.existsSync(candidate)) return path.resolve(candidate)
+    if (current === stop) return path.resolve(directory)
+    const parent = path.dirname(current)
+    if (parent === current) return path.resolve(directory)
+    current = parent
+  }
+}
+
+function legacyScopeKey(directory: string, worktree: string) {
+  return legacyRoot(directory, worktree)
+}
+
+const legacyFingerprint = Effect.fnUntraced(function* (
+  config: Config.Interface,
+  global: Global.Interface,
+  flags: { readonly disableExternalSkills: boolean; readonly disableClaudeCodeSkills: boolean },
+  scopeRoot: string,
+) {
+  const cfg = yield* config.get()
+  const configDirs = yield* config.directories()
+  const roots = new Set<string>()
+  for (const dir of configDirs) roots.add(path.resolve(dir))
+  for (const item of cfg.skills?.paths ?? []) {
+    const expanded = item.startsWith("~/") ? path.join(global.home, item.slice(2)) : item
+    roots.add(path.resolve(path.isAbsolute(expanded) ? expanded : path.join(scopeRoot, expanded)))
+  }
+  if (flags.disableExternalSkills !== true) {
+    if (flags.disableClaudeCodeSkills !== true) roots.add(path.resolve(path.join(global.home, ".claude")))
+    roots.add(path.resolve(path.join(global.home, ".agents")))
+    for (const name of flags.disableClaudeCodeSkills === true ? [".agents"] : [".claude", ".agents"]) {
+      for (let current = scopeRoot; ; current = path.dirname(current)) {
+        const candidate = path.join(current, name)
+        if (fs.existsSync(candidate)) roots.add(path.resolve(candidate))
+        const parent = path.dirname(current)
+        if (parent === current) break
+      }
+    }
+  }
+  const manifests = yield* Effect.forEach(
+    [...roots].sort(),
+    (root) =>
+      Effect.gen(function* () {
+        const meta = yield* Effect.promise(() =>
+          PgSharedCache.manifestWithMeta(root, {
+            filterKey: "legacy-skill-roots",
+            filter: (relative, type) => type === "dir" || relative.endsWith("SKILL.md") || relative.endsWith(".md"),
+          }),
+        )
+        return { root, manifest: meta.manifest }
+      }),
+    { concurrency: "unbounded" },
+  )
+  const value = PgSharedCache.fingerprint({
+    schema: 1,
+    scope: scopeRoot,
+    home: global.home,
+    flags: {
+      disableExternalSkills: flags.disableExternalSkills,
+      disableClaudeCodeSkills: flags.disableClaudeCodeSkills,
+    },
+    skills: cfg.skills ?? null,
+    manifests,
+  })
+  return value
+})
+
 export class Service extends Context.Service<Service, Interface>()("@opencode/Skill") {}
 
 export const layer = Layer.effect(
@@ -306,9 +386,11 @@ export const layer = Layer.effect(
     const fsys = yield* FSUtil.Service
     const global = yield* Global.Service
     const flags = yield* RuntimeFlags.Service
-    const discovered = yield* InstanceState.make(
-      Effect.fn("Skill.discovery")(function* (ctx) {
-        return yield* Warmup.get("skill.discovery", ctx, () => discoverSkills(
+    const database = Option.getOrUndefined(yield* Effect.serviceOption(Database.Service))
+    const currentTenant = Effect.serviceOption(PgTenant.TenantContext)
+    const computeDiscovery = (ctx: InstanceContext) =>
+      Warmup.get("skill.discovery", ctx, () =>
+        discoverSkills(
           config,
           discovery,
           fsys,
@@ -317,44 +399,120 @@ export const layer = Layer.effect(
           flags.disableClaudeCodeSkills,
           ctx.directory,
           ctx.worktree,
-        ))
+        ),
+      )
+
+    const computeState = (ctx: InstanceContext, found: DiscoveryState) =>
+      Warmup.get("skill.state", ctx, () =>
+        Effect.gen(function* () {
+          const s: State = { skills: {}, dirs: new Set() }
+          yield* loadSkills(s, found, events, fsys)
+          return s
+        }),
+      )
+
+    const discovered = yield* InstanceState.make(
+      Effect.fn("Skill.discovery")(function* (ctx) {
+        return yield* computeDiscovery(ctx)
       }),
     )
     const state = yield* InstanceState.make(
       Effect.fn("Skill.state")(function* (ctx) {
-        return yield* Warmup.get("skill.state", ctx, () =>
-          Effect.gen(function* () {
-            const s: State = { skills: {}, dirs: new Set() }
-            yield* loadSkills(s, yield* InstanceState.get(discovered), events, fsys)
-            return s
-          }),
-        )
+        return yield* computeState(ctx, yield* InstanceState.get(discovered))
       }),
     )
 
+    const loadDiscovered = Effect.fnUntraced(function* (ctx: InstanceContext) {
+      const tenant = yield* currentTenant
+      if (database?.storage !== "postgres" || Option.isNone(tenant)) {
+        return yield* InstanceState.get(discovered)
+      }
+      const key = legacyScopeKey(ctx.directory, ctx.worktree)
+      const diskFingerprint = yield* legacyFingerprint(config, global, flags, key)
+      const expected = yield* PgSharedCache.effectiveFingerprint(database, key, diskFingerprint)
+      return yield* PgSharedCache.getOrCompute<DiscoveryState, never, never>(
+        database,
+        {
+          namespace: "skill.legacy.scan",
+          cacheKey: key,
+          scopeKey: key,
+          fingerprint: expected,
+          owner: instanceID(),
+        },
+        Effect.gen(function* () {
+          return yield* discoverSkills(
+            config,
+            discovery,
+            fsys,
+            global,
+            flags.disableExternalSkills,
+            flags.disableClaudeCodeSkills,
+            ctx.directory,
+            ctx.worktree,
+          )
+        }),
+      )
+    })
+
+    const loadState = Effect.fnUntraced(function* (ctx: InstanceContext) {
+      const tenant = yield* currentTenant
+      if (database?.storage !== "postgres" || Option.isNone(tenant)) {
+        return yield* InstanceState.get(state)
+      }
+      const key = legacyScopeKey(ctx.directory, ctx.worktree)
+      const diskFingerprint = yield* legacyFingerprint(config, global, flags, key)
+      const expected = yield* PgSharedCache.effectiveFingerprint(database, key, diskFingerprint)
+      return yield* PgSharedCache.getOrCompute<State, never, never>(
+        database,
+        {
+          namespace: "skill.legacy.state",
+          cacheKey: key,
+          scopeKey: key,
+          fingerprint: expected,
+          owner: instanceID(),
+          serialize: (s) => ({ skills: s.skills, dirs: [...s.dirs] }),
+          deserialize: (value) => {
+            const data = value as { skills: Record<string, Info>; dirs: string[] }
+            return { skills: data.skills ?? {}, dirs: new Set(data.dirs ?? []) }
+          },
+        },
+        Effect.gen(function* () {
+          const found = yield* loadDiscovered(ctx)
+          const s: State = { skills: {}, dirs: new Set() }
+          yield* loadSkills(s, found, events, fsys)
+          return s
+        }),
+      )
+    })
+
     const get = Effect.fn("Skill.get")(function* (name: string) {
-      const s = yield* InstanceState.get(state)
+      const ctx = yield* InstanceState.context
+      const s = yield* loadState(ctx)
       return s.skills[name]
     })
 
     const require = Effect.fn("Skill.require")(function* (name: string) {
-      const s = yield* InstanceState.get(state)
+      const ctx = yield* InstanceState.context
+      const s = yield* loadState(ctx)
       const info = s.skills[name]
       if (info) return info
       return yield* new NotFoundError({ name, available: Object.keys(s.skills).toSorted() })
     })
 
     const all = Effect.fn("Skill.all")(function* () {
-      const s = yield* InstanceState.get(state)
+      const ctx = yield* InstanceState.context
+      const s = yield* loadState(ctx)
       return Object.values(s.skills)
     })
 
     const dirs = Effect.fn("Skill.dirs")(function* () {
-      return (yield* InstanceState.get(discovered)).dirs
+      const ctx = yield* InstanceState.context
+      return (yield* loadDiscovered(ctx)).dirs
     })
 
     const available = Effect.fn("Skill.available")(function* (agent?: Agent.Info) {
-      const s = yield* InstanceState.get(state)
+      const ctx = yield* InstanceState.context
+      const s = yield* loadState(ctx)
       const list = Object.values(s.skills).toSorted((a, b) => a.name.localeCompare(b.name))
       if (!agent) return list
       return list.filter((skill) => Permission.evaluate("skill", skill.name, agent.permission).action !== "deny")
@@ -407,6 +565,7 @@ export const node = LayerNode.make(layer, [
   FSUtil.node,
   Global.node,
   RuntimeFlags.node,
+  Database.node,
 ])
 
 export * as Skill from "."

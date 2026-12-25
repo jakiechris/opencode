@@ -7,8 +7,8 @@ export interface Config {
   url: string
   username: string
   password: string
-  schema: "opencode" | "public"
-  tablePrefix: "" | "oc_"
+  schema: "public"
+  tablePrefix: "oc_"
   maxPoolSize: number
   connectTimeoutMs: number
   statementTimeoutMs: number
@@ -36,15 +36,14 @@ export function load(env: Record<string, string | undefined> = process.env): Con
   const parsed = parseUrl(url)
   const username = requireEnv(env, "OPENCODE_PG_USERNAME")
   const password = requireEnv(env, "OPENCODE_PG_PASSWORD")
-  const schema = parseSchema(env["OPENCODE_PG_SCHEMA"])
-
   return {
     storage: "postgres",
     url,
     username,
     password,
-    schema,
-    tablePrefix: schema === "public" ? "oc_" : "",
+    // Target platforms do not allow configuring a custom schema; all objects live in public.
+    schema: "public",
+    tablePrefix: "oc_",
     maxPoolSize: parseInteger(env, "OPENCODE_PG_MAX_POOL_SIZE", 20, 1, Number.MAX_SAFE_INTEGER),
     connectTimeoutMs: parseInteger(env, "OPENCODE_PG_CONNECT_TIMEOUT_MS", 10000, 1, Number.MAX_SAFE_INTEGER),
     statementTimeoutMs: parseInteger(env, "OPENCODE_PG_STATEMENT_TIMEOUT_MS", 30000, 1, Number.MAX_SAFE_INTEGER),
@@ -88,12 +87,6 @@ function parseUrl(raw: string) {
     throw new PgConfigError("OPENCODE_PG_URL must include a database name in the path")
   }
   return { database: decodeURIComponent(path) }
-}
-
-function parseSchema(raw: string | undefined): "opencode" | "public" {
-  if (raw === undefined || raw === "") return "opencode"
-  if (raw === "opencode" || raw === "public") return raw
-  throw new PgConfigError("OPENCODE_PG_SCHEMA must be 'opencode' or 'public'")
 }
 
 function parseInteger(

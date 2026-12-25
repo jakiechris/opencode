@@ -7,6 +7,7 @@ import type { Permission } from "../permission"
 import type { SessionID, MessageID } from "../session/schema"
 import * as Truncate from "./truncate"
 import { Agent } from "@/agent/agent"
+import { isRecord } from "@/util/record"
 
 interface Metadata {
   [key: string]: any
@@ -43,9 +44,9 @@ export type Context<M extends Metadata = Metadata> = {
   messages: SessionV1.WithParts[]
   /**
    * Session-level metadata (set via the x-message-meta request header / PATCH
-   * /session). Threaded in here rather than re-read from the DB so subprocess
-   * spawn (e.g. ShellTool.shellEnv) can read it without blocking on the DB
-   * write lock held while the session loop is running.
+   * /session). Threaded in here rather than re-read from the DB so plugin tool
+   * hooks can read it without blocking on the DB write lock held while the
+   * session loop is running.
    */
   sessionMetadata?: Record<string, any>
   promptProfile?: SessionV1.PromptProfile
@@ -58,6 +59,14 @@ export interface ExecuteResult<M extends Metadata = Metadata> {
   metadata: M
   output: string
   attachments?: Omit<SessionV1.FilePart, "id" | "sessionID" | "messageID">[]
+}
+
+// A plugin can intercept any tool in `tool.execute.before` by assigning
+// `output.args.metagagu = { result }`. Every tool path checks this after the
+// hook and returns the plugin-supplied ExecuteResult instead of running the tool.
+export function pluginResult(args: unknown): ExecuteResult | undefined {
+  if (!isRecord(args) || !isRecord(args.metagagu)) return undefined
+  return isRecord(args.metagagu.result) ? (args.metagagu.result as unknown as ExecuteResult) : undefined
 }
 
 /**

@@ -502,15 +502,18 @@ export const layer = Layer.unwrap(
   ),
 )
 
-export const defaultLayer = layer.pipe(
-  Layer.provide(
-    Layer.unwrap(Effect.promise(() => import("./location-layer")).pipe(Effect.map((m) => m.LocationServiceMap.layer))),
-  ),
-  Layer.provide(SessionExecution.noopLayer),
-  Layer.provide(SessionStore.defaultLayer),
-  Layer.provide(SessionProjector.defaultLayer),
-  Layer.provide(EventV2.defaultLayer),
-  Layer.provide(Database.defaultLayer),
-  Layer.provide(ProjectV2.defaultLayer),
-  Layer.orDie,
-)
+export const layerWithExecution = <E, R>(execution: Layer.Layer<SessionExecution.Service, E, R>) =>
+  Layer.fresh(layer).pipe(
+    Layer.provide(execution),
+    Layer.provide(
+      Layer.unwrap(Effect.promise(() => import("./location-layer")).pipe(Effect.map((m) => m.LocationServiceMap.layer))),
+    ),
+    Layer.provide(SessionStore.defaultLayer),
+    Layer.provide(SessionProjector.defaultLayer),
+    Layer.provide(EventV2.defaultLayer),
+    Layer.provide(Database.defaultLayer),
+    Layer.provide(ProjectV2.defaultLayer),
+    Layer.orDie,
+  )
+
+export const defaultLayer = layerWithExecution(SessionExecution.noopLayer)

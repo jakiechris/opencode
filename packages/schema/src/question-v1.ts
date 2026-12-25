@@ -55,9 +55,10 @@ export const Rejected = Schema.Struct({ sessionID: SessionID, requestID: ID }).a
   identifier: "QuestionRejected",
 })
 
-const Asked = define({ type: "question.asked", schema: Request.fields })
-const RepliedEvent = define({ type: "question.replied", schema: Replied.fields })
-const RejectedEvent = define({ type: "question.rejected", schema: Rejected.fields })
+const durable = { durable: { aggregate: "sessionID", version: 1 } } as const
+const Asked = define({ type: "question.asked", ...durable, schema: Request.fields })
+const RepliedEvent = define({ type: "question.replied", ...durable, schema: Replied.fields })
+const RejectedEvent = define({ type: "question.rejected", ...durable, schema: Rejected.fields })
 export const Event = {
   Asked,
   Replied: RepliedEvent,

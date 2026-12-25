@@ -7,6 +7,12 @@ import { Deferred, Effect, Layer, Context } from "effect"
 import os from "os"
 import { PermissionV1 } from "@opencode-ai/core/v1/permission"
 import { EventV2Bridge } from "@/event-v2-bridge"
+import { Database } from "@opencode-ai/core/database/database"
+import { PgScope } from "@opencode-ai/core/database/pg-scope"
+import { PgSession } from "@opencode-ai/core/database/pg-session"
+import { PgPermissionRequest } from "@opencode-ai/core/database/pg-permission-request"
+import { PgExecutionLease } from "@opencode-ai/core/database/pg-execution-lease"
+import { instanceID } from "@opencode-ai/core/runtime-id"
 import { PermissionV1Event } from "@opencode-ai/schema/permission-v1"
 
 export const Event = PermissionV1Event
@@ -62,6 +68,8 @@ export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const events = yield* EventV2Bridge.Service
+    const databaseOption = yield* Effect.serviceOption(Database.Service)
+    const database = databaseOption._tag === "Some" ? databaseOption.value : undefined
     const state = yield* InstanceState.make<State>(
       Effect.fn("Permission.state")(function* (ctx) {
         void ctx
@@ -83,10 +91,100 @@ export const layer = Layer.effect(
       }),
     )
 
+    const pgScope = (tenant: PgTenant.Tenant) =>
+      Effect.gen(function* () {
+        if (!database || database.storage !== "postgres") return undefined
+        return yield* PgScope.accessWith(database).pipe(
+          Effect.provideService(PgTenant.TenantContext, tenant),
+        )
+      })
+
+    const askPg = (
+      db: Database.Interface,
+      scope: PgScope.Scope,
+      input: PermissionV1.AskInput,
+      id: PermissionV1.ID,
+      request: Omit<PermissionV1.Request, "id">,
+    ) =>
+      Effect.gen(function* () {
+        const tenant = yield* currentTenant
+        const saved = yield* PgPermissionRequest.grants(scope, request.sessionID)
+        const rules: PermissionV1.Rule[] = saved.map((row) => ({
+          permission: row.permission,
+          pattern: row.pattern,
+          action: row.action,
+        }))
+        let needsAsk = false
+        for (const pattern of request.patterns) {
+          const rule = evaluate(request.permission, pattern, input.ruleset, rules)
+          if (rule.action === "deny") {
+            return yield* new PermissionV1.DeniedError({
+              ruleset: input.ruleset.filter((item) => Wildcard.match(request.permission, item.permission)),
+            })
+          }
+          if (rule.action === "allow") continue
+          needsAsk = true
+        }
+        if (!needsAsk) return
+        const info: PermissionV1.Request = { ...request, id }
+        const created = yield* PgSession.sessionTimeCreated(scope, request.sessionID)
+        const lease = yield* PgExecutionLease.currentLease
+        yield* PgScope.transaction(
+          db,
+          Effect.gen(function* () {
+            const txScope = yield* PgScope.accessWith(db)
+            yield* PgPermissionRequest.ask(txScope, {
+              id,
+              sessionID: request.sessionID,
+              sessionTimeCreated: created,
+              permission: request.permission,
+              patterns: [...request.patterns],
+              metadata: request.metadata,
+              always: [...request.always],
+              tool: request.tool,
+              ownerID: lease?.owner_id ?? instanceID(),
+              ...(lease ? { leaseEpoch: lease.lease_epoch } : {}),
+            })
+            yield* Effect.logInfo("asking", { id, permission: info.permission, patterns: info.patterns })
+            yield* events.publish(Event.Asked, info)
+          }),
+        )
+        let delay = 500
+        while (true) {
+          yield* Effect.sleep(`${delay} millis`)
+          if (lease) {
+            const ok = yield* PgExecutionLease.guard(scope, lease, 15_000)
+            if (!ok) {
+              return yield* Effect.die(
+                new PgExecutionLease.LeaseLostError(`Lease lost for session ${request.sessionID}`),
+              )
+            }
+          }
+          const row = yield* PgPermissionRequest.get(scope, id)
+          if (!row || row.state === "cancelled" || row.state === "expired") {
+            if (tenant) return yield* new PermissionV1.RejectedError()
+            return
+          }
+          if (row.state === "approved") return
+          if (row.state === "rejected" || row.state === "corrected") {
+            if (row.reply_message) {
+              return yield* new PermissionV1.CorrectedError({ feedback: row.reply_message })
+            }
+            return yield* new PermissionV1.RejectedError()
+          }
+          delay = Math.min(delay * 2, 2000)
+        }
+      })
+
     const ask = Effect.fn("Permission.ask")(function* (input: PermissionV1.AskInput) {
       const tenant = yield* currentTenant
-      const { approved, pending } = tenantState(yield* InstanceState.get(state), tenant)
       const { ruleset, ...request } = input
+      const id = request.id ?? PermissionV1.ID.ascending()
+      if (tenant && database && database.storage === "postgres") {
+        const scope = yield* pgScope(tenant)
+        if (scope) return yield* askPg(database, scope, input, id, request)
+      }
+      const { approved, pending } = tenantState(yield* InstanceState.get(state), tenant)
       let needsAsk = false
 
       for (const pattern of request.patterns) {
@@ -102,7 +200,6 @@ export const layer = Layer.effect(
 
       if (!needsAsk) return
 
-      const id = request.id ?? PermissionV1.ID.ascending()
       const info: PermissionV1.Request = {
         id,
         sessionID: request.sessionID,
@@ -125,8 +222,85 @@ export const layer = Layer.effect(
       )
     })
 
+    const replyPg = (db: Database.Interface, input: PermissionV1.ReplyInput) =>
+      PgScope.transaction(
+        db,
+        Effect.gen(function* () {
+        const scope = yield* PgScope.accessWith(db)
+        const stateName = input.reply === "reject" ? "rejected" : "approved"
+        const existing = yield* PgPermissionRequest.reply(scope, {
+          id: input.requestID,
+          state: stateName,
+          reply: input.reply,
+          message: input.message,
+        })
+        if (!existing) return yield* new PermissionV1.NotFoundError({ requestID: input.requestID })
+        yield* events.publish(Event.Replied, {
+          sessionID: existing.session_id as PermissionV1.Request["sessionID"],
+          requestID: existing.id as PermissionV1.ID,
+          reply: input.reply,
+        })
+
+        if (input.reply === "reject") {
+          const rows = yield* PgPermissionRequest.rejectSession(
+            scope,
+            existing.session_id,
+            existing.id,
+          )
+          for (const row of rows) {
+            yield* events.publish(Event.Replied, {
+              sessionID: row.session_id as PermissionV1.Request["sessionID"],
+              requestID: row.id as PermissionV1.ID,
+              reply: "reject",
+            })
+          }
+          return
+        }
+        if (input.reply === "once") return
+
+        const created = yield* PgSession.sessionTimeCreated(scope, existing.session_id)
+        for (const pattern of existing.always ?? []) {
+          yield* PgPermissionRequest.addGrant(scope, {
+            sessionID: existing.session_id,
+            sessionTimeCreated: created,
+            permission: existing.permission,
+            pattern,
+            action: "allow",
+            sourceRequestID: existing.id,
+          })
+        }
+        const all = yield* PgPermissionRequest.list(scope)
+        const rules: PermissionV1.Rule[] = (
+          yield* PgPermissionRequest.grants(scope, existing.session_id)
+        ).map((row) => ({ permission: row.permission, pattern: row.pattern, action: row.action }))
+        for (const candidate of all) {
+          if (candidate.session_id !== existing.session_id) continue
+          const patterns = Array.isArray(candidate.patterns) ? (candidate.patterns as string[]) : []
+          const ok = patterns.every(
+            (pattern) => evaluate(candidate.permission, pattern, rules).action === "allow",
+          )
+          if (!ok) continue
+          const approved = yield* PgPermissionRequest.reply(scope, {
+            id: candidate.id,
+            state: "approved",
+            reply: "always",
+          })
+          if (!approved) continue
+          yield* events.publish(Event.Replied, {
+            sessionID: approved.session_id as PermissionV1.Request["sessionID"],
+            requestID: approved.id as PermissionV1.ID,
+            reply: "always",
+          })
+        }
+        }),
+      )
+
     const reply = Effect.fn("Permission.reply")(function* (input: PermissionV1.ReplyInput) {
       const tenant = yield* currentTenant
+      if (tenant && database && database.storage === "postgres") {
+        const scope = yield* pgScope(tenant)
+        if (scope) return yield* replyPg(database, input)
+      }
       const { approved, pending } = tenantState(yield* InstanceState.get(state), tenant)
       const existing = pending.get(input.requestID)
       if (!existing) return yield* new PermissionV1.NotFoundError({ requestID: input.requestID })
@@ -188,6 +362,21 @@ export const layer = Layer.effect(
 
     const list = Effect.fn("Permission.list")(function* () {
       const tenant = yield* currentTenant
+      if (tenant && database?.storage === "postgres") {
+        const scope = yield* pgScope(tenant)
+        if (scope) {
+          const rows = yield* PgPermissionRequest.list(scope)
+          return rows.map((row) => ({
+            id: row.id as PermissionV1.Request["id"],
+            sessionID: row.session_id as PermissionV1.Request["sessionID"],
+            permission: row.permission,
+            patterns: row.patterns,
+            metadata: row.metadata as PermissionV1.Request["metadata"],
+            always: row.always,
+            tool: row.tool as PermissionV1.Request["tool"],
+          })) satisfies ReadonlyArray<PermissionV1.Request>
+        }
+      }
       const pending = tenantState(yield* InstanceState.get(state), tenant).pending
       return Array.from(pending.values(), (item) => item.info)
     })
@@ -236,6 +425,6 @@ export function disabled(tools: string[], ruleset: PermissionV1.Ruleset): Set<st
 
 export const defaultLayer = layer.pipe(Layer.provide(EventV2Bridge.defaultLayer))
 
-export const node = LayerNode.make(layer, [EventV2Bridge.node])
+export const node = LayerNode.make(layer, [EventV2Bridge.node, Database.node])
 
 export * as Permission from "."

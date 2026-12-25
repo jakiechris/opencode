@@ -34,6 +34,10 @@ import { ConfigPaths } from "./paths"
 import { ConfigPlugin } from "./plugin"
 import { ConfigVariable } from "./variable"
 import { withTransientReadRetry } from "@/util/effect-http-client"
+import { Database } from "@opencode-ai/core/database/database"
+import { PgTenant } from "@opencode-ai/core/database/pg-tenant"
+import { PgSharedCache } from "@opencode-ai/core/database/pg-shared-cache"
+import { instanceID } from "@opencode-ai/core/runtime-id"
 
 // Custom merge function that concatenates array fields instead of replacing them
 // Keep remeda's deep conditional merge type out of hot config-loading paths; TS profiling showed it dominates here.
@@ -178,6 +182,10 @@ export const layer = Layer.effect(
     const accountSvc = yield* Account.Service
     const env = yield* Env.Service
     const http = yield* HttpClient.HttpClient
+    const database = Option.getOrUndefined(yield* Effect.serviceOption(Database.Service))
+    const currentTenant = Effect.serviceOption(PgTenant.TenantContext)
+    const usePg = (tenant: Option.Option<PgTenant.Tenant | undefined>) =>
+      database?.storage === "postgres" && Option.isSome(tenant)
 
     const readConfigFile = (filepath: string) => fs.readFileStringSafe(filepath).pipe(Effect.orDie)
 
@@ -374,7 +382,9 @@ export const layer = Layer.effect(
           }
         }
 
-        const global = Object.keys(authEnv).length ? yield* loadGlobal(authEnv) : yield* getGlobal()
+        const tenant = yield* currentTenant
+        const global =
+          Object.keys(authEnv).length || usePg(tenant) ? yield* loadGlobal(authEnv) : yield* getGlobal()
         yield* merge(Global.Path.config, global, "global")
 
         if (Flag.OPENCODE_CONFIG) {
@@ -410,9 +420,12 @@ export const layer = Layer.effect(
             }
           }
 
-          result.command = mergeDeep(result.command ?? {}, yield* Effect.promise(() => ConfigCommand.load(dir)))
-          result.agent = mergeDeep(result.agent ?? {}, yield* Effect.promise(() => ConfigAgent.load(dir)))
-          result.agent = mergeDeep(result.agent ?? {}, yield* Effect.promise(() => ConfigAgent.loadMode(dir)))
+          const commands = yield* Effect.promise(() => ConfigCommand.load(dir))
+          result.command = mergeDeep(result.command ?? {}, commands)
+          const agents = yield* Effect.promise(() => ConfigAgent.load(dir))
+          result.agent = mergeDeep(result.agent ?? {}, agents)
+          const modes = yield* Effect.promise(() => ConfigAgent.loadMode(dir))
+          result.agent = mergeDeep(result.agent ?? {}, modes)
           // Auto-discovered plugins under `.opencode/plugin(s)` are already local files, so ConfigPlugin.load
           // returns normalized Specs and we only need to attach origin metadata here.
           const list = yield* Effect.promise(() => ConfigPlugin.load(dir))
@@ -550,29 +563,124 @@ export const layer = Layer.effect(
       Effect.provideService(FSUtil.Service, fs),
     )
 
+    const configDiskFingerprint = Effect.fnUntraced(function* (ctx: InstanceContext, dirs: string[]) {
+      const roots = new Set<string>()
+      roots.add(path.resolve(Global.Path.config))
+      for (const dir of dirs) roots.add(path.resolve(dir))
+      if (Flag.OPENCODE_CONFIG_DIR) roots.add(path.resolve(Flag.OPENCODE_CONFIG_DIR))
+      const manifests = yield* Effect.forEach(
+        [...roots].sort(),
+        (root) =>
+          Effect.gen(function* () {
+            const meta = yield* Effect.promise(() =>
+              PgSharedCache.manifestWithMeta(root, {
+                filterKey: "config-state",
+                filter: (relative) =>
+                  /^(opencode|config)\.jsonc?$/.test(relative) ||
+                  relative === "config" ||
+                  /^(agents?|modes?|commands?|plugins?)(\/|$)/.test(relative),
+              }),
+            )
+            return { root, manifest: meta.manifest }
+          }),
+        { concurrency: "unbounded" },
+      )
+      const explicitPaths = new Set<string>()
+      if (Flag.OPENCODE_CONFIG) explicitPaths.add(path.resolve(Flag.OPENCODE_CONFIG))
+      for (const name of ["config.json", "opencode.json", "opencode.jsonc"]) {
+        explicitPaths.add(path.resolve(Global.Path.config, name))
+      }
+      let current = path.resolve(ctx.directory)
+      const stop = path.resolve(ctx.worktree)
+      while (true) {
+        explicitPaths.add(current)
+        explicitPaths.add(path.join(current, "opencode.json"))
+        explicitPaths.add(path.join(current, "opencode.jsonc"))
+        if (current === stop) break
+        const parent = path.dirname(current)
+        if (parent === current) break
+        current = parent
+      }
+      const explicit = yield* Effect.promise(() =>
+        Promise.all(
+          [...explicitPaths].sort().map(async (filepath) => {
+            const stat = await fsNode.lstat(filepath, { bigint: true }).catch(() => undefined)
+            return {
+              path: filepath,
+              type: stat ? (stat.isDirectory() ? "dir" : stat.isSymbolicLink() ? "symlink" : "file") : null,
+              size: stat ? stat.size.toString() : null,
+              mtimeNs: stat ? stat.mtimeNs.toString() : null,
+            }
+          }),
+        ),
+      )
+      const value = PgSharedCache.fingerprint({
+        schema: 1,
+        directory: path.resolve(ctx.directory),
+        worktree: path.resolve(ctx.worktree),
+        flags: {
+          config: Flag.OPENCODE_CONFIG ?? null,
+          configDir: Flag.OPENCODE_CONFIG_DIR ?? null,
+          configContent: Flag.OPENCODE_CONFIG_CONTENT ?? null,
+          permission: process.env.OPENCODE_PERMISSION ?? null,
+          disableProjectConfig: Flag.OPENCODE_DISABLE_PROJECT_CONFIG,
+        },
+        manifests,
+        explicit,
+      })
+      return value
+    })
+
     const state = yield* InstanceState.make<State>(
       Effect.fn("Config.state")(function* (ctx) {
         return yield* Warmup.get("config", ctx, () => loadInstanceState(ctx).pipe(Effect.orDie))
       }),
     )
 
+    const loadState = Effect.fnUntraced(function* () {
+      const tenant = yield* currentTenant
+      if (!usePg(tenant) || !database) return yield* InstanceState.get(state)
+      const ctx = yield* InstanceState.context
+      const dirs = yield* ConfigPaths.directories(ctx.directory, ctx.worktree).pipe(
+        Effect.provideService(FSUtil.Service, fs),
+        Effect.orDie,
+      )
+      const key = JSON.stringify([path.resolve(ctx.directory), path.resolve(ctx.worktree)])
+      const diskFingerprint = yield* configDiskFingerprint(ctx, dirs)
+      const expected = yield* PgSharedCache.effectiveFingerprint(database, key, diskFingerprint)
+      return yield* PgSharedCache.getOrCompute<State, never, never>(
+        database,
+        {
+          namespace: "config.state",
+          cacheKey: key,
+          scopeKey: key,
+          fingerprint: expected,
+          owner: instanceID(),
+        },
+        Effect.gen(function* () {
+          const loaded = yield* loadInstanceState(ctx).pipe(Effect.orDie)
+          return loaded
+        }),
+      )
+    })
+
     const get = Effect.fn("Config.get")(function* () {
-      return yield* InstanceState.use(state, (s) => s.config)
+      return (yield* loadState()).config
     })
 
     const directories = Effect.fn("Config.directories")(function* () {
-      return yield* InstanceState.use(state, (s) => s.directories)
+      return (yield* loadState()).directories
     })
 
     const getConsoleState = Effect.fn("Config.getConsoleState")(function* () {
-      return yield* InstanceState.use(state, (s) => s.consoleState)
+      return (yield* loadState()).consoleState
     })
 
     // Config loading no longer installs anything into the config directories: those
     // directories are frequently read-only mirrors, and `@opencode-ai/plugin` ships with
     // opencode itself. The seam is kept so existing callers stay source-compatible.
     const waitForDependencies = Effect.fn("Config.waitForDependencies")(function* () {
-      yield* InstanceState.get(state)
+      yield* loadState()
     })
 
     const update = Effect.fn("Config.update")(function* (config: Info) {
@@ -635,6 +743,13 @@ export const defaultLayer = layer.pipe(
   Layer.provide(FetchHttpClient.layer),
 )
 
-export const node = LayerNode.make(layer, [FSUtil.node, Auth.node, Account.node, Env.node, httpClient])
+export const node = LayerNode.make(layer, [
+  FSUtil.node,
+  Auth.node,
+  Account.node,
+  Env.node,
+  httpClient,
+  Database.node,
+])
 
 export * as Config from "./config"

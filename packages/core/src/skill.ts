@@ -1,7 +1,7 @@
 export * as SkillV2 from "./skill"
 
 import path from "path"
-import { Context, Effect, Layer, Schema, Types } from "effect"
+import { Context, Effect, Layer, Option, Schema, Types } from "effect"
 import { Skill } from "@opencode-ai/schema/skill"
 import { AgentV2 } from "./agent"
 import { ConfigMarkdown } from "./config/markdown"
@@ -10,6 +10,10 @@ import { PermissionV2 } from "./permission"
 import { AbsolutePath } from "./schema"
 import { SkillDiscovery } from "./skill/discovery"
 import { State } from "./state"
+import { Database } from "./database/database"
+import { PgSharedCache } from "./database/pg-shared-cache"
+import { PgTenant } from "./database/pg-tenant"
+import { instanceID } from "./runtime-id"
 
 export const DirectorySource = Skill.DirectorySource
 export type DirectorySource = Skill.DirectorySource
@@ -105,11 +109,57 @@ export const layer = Layer.effect(
 
     // QUESTION(Dax): Should local skill sources invalidate on filesystem watch
     // events, following the reload policy chosen for other context sources?
+    const database = Option.getOrUndefined(yield* Effect.serviceOption(Database.Service))
+    const tenant = yield* Effect.serviceOption(PgTenant.TenantContext)
     const cache = new Map<string, Info[]>()
+    const fingerprintOf = (source: Source) =>
+      Effect.gen(function* () {
+        if (source.type === "embedded") {
+          const value = PgSharedCache.fingerprint({ type: "embedded", name: source.skill.name })
+          return value
+        }
+        if (source.type === "url") {
+          const bucket = Math.floor(Date.now() / 300_000)
+          const value = PgSharedCache.fingerprint({ type: "url", url: source.url, bucket })
+          return value
+        }
+        const root = path.resolve(source.path)
+        const meta = yield* Effect.promise(() =>
+          PgSharedCache.manifestWithMeta(root, {
+            filterKey: "skill-v2",
+            filter: (relative, type) => type === "dir" || relative.endsWith(".md"),
+          }),
+        )
+        return meta.fingerprint
+      })
     const list = Effect.fn("SkillV2.list")(function* () {
       const skills = new Map<string, Info>()
       for (const source of state.get().sources) {
         const key = Source.key(source)
+        if (source.type === "embedded") {
+          for (const skill of [source.skill]) skills.set(skill.name, skill)
+          continue
+        }
+        const usePg = database?.storage === "postgres" && Option.isSome(tenant)
+        if (usePg && database?.storage === "postgres") {
+          const scopeKey = source.type === "directory" ? path.resolve(source.path) : ""
+          const diskFingerprint = yield* fingerprintOf(source)
+          const expected = yield* PgSharedCache.effectiveFingerprint(database, scopeKey, diskFingerprint)
+          const loaded = yield* PgSharedCache.getOrCompute(
+            database,
+            {
+              namespace: "skill.v2",
+              cacheKey: key,
+              scopeKey,
+              fingerprint: expected,
+              owner: instanceID(),
+              expiresInMs: source.type === "url" ? 300_000 : undefined,
+            },
+            load(source),
+          )
+          for (const skill of loaded) skills.set(skill.name, skill)
+          continue
+        }
         const loaded = cache.get(key) ?? (yield* load(source))
         cache.set(key, loaded)
         for (const skill of loaded) skills.set(skill.name, skill)

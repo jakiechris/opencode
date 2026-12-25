@@ -323,7 +323,7 @@ export namespace PluginLoader {
                 // Fallback for non-Bun environments: write temp file and import
                 const tmpDirPath = join(tmpdir(), "opencode-plugins")
                 mkdirSync(tmpDirPath, { recursive: true })
-                const tmpFile = join(tmpDirPath, `.opencode-imports-${basename(filePath)}`)
+                const tmpFile = join(tmpDirPath, `.opencode-imports-${file.mtimeMs}-${file.size}-${basename(filePath)}`)
                 writeFileSync(tmpFile, resolved)
                 try {
                   mod = await import(pathToFileURL(tmpFile).href)
@@ -336,7 +336,14 @@ export namespace PluginLoader {
         }
       }
       if (!mod) {
-        mod = await import(row.entry)
+        if (row.entry.startsWith("file://")) {
+          const file = statSync(fileURLToPath(row.entry))
+          const url = new URL(row.entry)
+          url.searchParams.set("v", `${file.mtimeMs}-${file.size}`)
+          mod = await import(url.href)
+        } else {
+          mod = await import(row.entry)
+        }
       }
     } catch (error) {
       return { ok: false, error }

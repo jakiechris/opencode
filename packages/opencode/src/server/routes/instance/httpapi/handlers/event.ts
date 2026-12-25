@@ -29,12 +29,12 @@ function eventResponse(events: EventV2.Interface) {
     const workspaceID = yield* InstanceState.workspaceID
     const tenant = Option.getOrUndefined(yield* Effect.serviceOption(PgTenant.TenantContext))
     const visible = (eventTenant: PgTenant.Tenant | undefined) => PgTenant.matches(tenant, eventTenant)
-    // Listener registration is eager, so events published after this point cannot
-    // be lost while the HTTP body fiber is starting or emitting server.connected.
-    const queue = yield* Queue.unbounded<EventV2.Payload>()
-    const unsubscribe = yield* events.listen((event) => Effect.sync(() => Queue.offerUnsafe(queue, event)))
-    yield* Effect.addFinalizer(() => unsubscribe)
-    const stream = Stream.fromQueue(queue).pipe(
+    // The response body stream is consumed after the handler returns, so carry
+    // the request tenant explicitly instead of relying on ambient context.
+    const all = tenant
+      ? events.all().pipe(Stream.provideService(PgTenant.TenantContext, tenant))
+      : events.all()
+    const stream = all.pipe(
       Stream.filter(
         (event) =>
           visible(event.tenant) &&

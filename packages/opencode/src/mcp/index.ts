@@ -28,7 +28,7 @@ import { McpAuth } from "./auth"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { TuiEvent } from "@/server/tui-event"
 import open from "open"
-import { Cause, Effect, Exit, Layer, Option, Context, Schema, Stream } from "effect"
+import { Cause, Effect, Exit, Layer, Option, Context, Schema, Semaphore, Stream } from "effect"
 import { EffectBridge } from "@/effect/bridge"
 import { InstanceState } from "@/effect/instance-state"
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process"
@@ -146,6 +146,7 @@ interface State {
   clients: Record<string, MCPClient>
   defs: Record<string, MCPToolDef[]>
   instructions: Record<string, string>
+  applied: Record<string, string>
 }
 
 export interface ServerInstructions {
@@ -550,6 +551,7 @@ export const layer = Layer.effect(
           clients: {},
           defs: {},
           instructions: {},
+          applied: {},
         }
 
         yield* Effect.forEach(
@@ -561,6 +563,7 @@ export const layer = Layer.effect(
                 return
               }
 
+              s.applied[key] = JSON.stringify(mcp)
               if (mcp.enabled === false) {
                 s.status[key] = { status: "disabled" }
                 return
@@ -646,10 +649,12 @@ export const layer = Layer.effect(
       return s.status[name]
     })
 
+    const configLock = Semaphore.makeUnsafe(1)
+
     const status = Effect.fn("MCP.status")(function* () {
       const started = Date.now()
       yield* Effect.logInfo("[mcp] status waiting for state")
-      const s = yield* InstanceState.get(state)
+      const s = yield* sync()
       yield* Effect.logInfo("[mcp] status state ready", { duration: Date.now() - started })
 
       const cfg = yield* cfgSvc.get()
@@ -669,12 +674,12 @@ export const layer = Layer.effect(
     })
 
     const clients = Effect.fn("MCP.clients")(function* () {
-      const s = yield* InstanceState.get(state)
+      const s = yield* sync()
       return s.clients
     })
 
     const instructions = Effect.fn("MCP.instructions")(function* () {
-      const s = yield* InstanceState.get(state)
+      const s = yield* sync()
       return Object.entries(s.instructions)
         .filter(([name]) => s.status[name]?.status === "connected")
         .sort(([a], [b]) => a.localeCompare(b))
@@ -699,24 +704,66 @@ export const layer = Layer.effect(
       return yield* storeClient(s, name, result.mcpClient, result.defs!, result.instructions, mcp.timeout)
     })
 
-    const add = Effect.fn("MCP.add")(function* (name: string, mcp: ConfigMCPV1.Info) {
+    const sync = Effect.fnUntraced(function* () {
       const s = yield* InstanceState.get(state)
-      s.config[name] = mcp
-      yield* createAndStore(name, mcp)
-      return { status: s.status }
+      const cfg = yield* cfgSvc.get()
+      const next = cfg.mcp ?? {}
+      yield* configLock.withPermits(1)(
+        Effect.gen(function* () {
+          for (const [key, entry] of Object.entries(next)) {
+            if (!isMcpConfigured(entry) || s.config[key]) continue
+            const fingerprint = JSON.stringify(entry)
+            if (s.applied[key] === fingerprint) continue
+            const action = s.applied[key] ? "reload" : "add"
+            yield* Effect.logInfo("[mcp] config changed; reloading server", { key, action, fingerprint })
+            yield* closeClient(s, key)
+            delete s.status[key]
+            delete s.defs[key]
+            delete s.instructions[key]
+            yield* createAndStore(key, entry)
+            s.applied[key] = fingerprint
+          }
+          for (const key of Object.keys(s.applied)) {
+            if (next[key] && isMcpConfigured(next[key])) continue
+            if (s.config[key]) continue
+            yield* Effect.logInfo("[mcp] config removed; closing server", { key })
+            yield* closeClient(s, key)
+            delete s.status[key]
+            delete s.defs[key]
+            delete s.instructions[key]
+            delete s.applied[key]
+          }
+        }),
+      )
+      return s
+    })
+
+    const add = Effect.fn("MCP.add")(function* (name: string, mcp: ConfigMCPV1.Info) {
+      return yield* configLock.withPermits(1)(
+        Effect.gen(function* () {
+          const s = yield* InstanceState.get(state)
+          s.config[name] = mcp
+          yield* createAndStore(name, mcp)
+          return { status: s.status }
+        }),
+      )
     })
 
     const connect = Effect.fn("MCP.connect")(function* (name: string) {
       const mcp = yield* requireMcpConfig(name)
-      yield* createAndStore(name, { ...mcp, enabled: true })
+      yield* configLock.withPermits(1)(createAndStore(name, { ...mcp, enabled: true }))
     })
 
     const disconnect = Effect.fn("MCP.disconnect")(function* (name: string) {
       yield* requireMcpConfig(name)
-      const s = yield* InstanceState.get(state)
-      yield* closeClient(s, name)
-      delete s.clients[name]
-      s.status[name] = { status: "disabled" }
+      yield* configLock.withPermits(1)(
+        Effect.gen(function* () {
+          const s = yield* InstanceState.get(state)
+          yield* closeClient(s, name)
+          delete s.clients[name]
+          s.status[name] = { status: "disabled" }
+        }),
+      )
     })
 
     function requestTimeout(s: State, name: string, configured: McpEntry | undefined, fallback?: number) {
@@ -726,7 +773,7 @@ export const layer = Layer.effect(
 
     const tools = Effect.fn("MCP.tools")(function* () {
       const result: Record<string, Tool> = {}
-      const s = yield* InstanceState.get(state)
+      const s = yield* sync()
 
       const cfg = yield* cfgSvc.get()
       const config = cfg.mcp ?? {}
@@ -776,12 +823,12 @@ export const layer = Layer.effect(
     }
 
     const prompts = Effect.fn("MCP.prompts")(function* () {
-      return yield* collectFromConnected(yield* InstanceState.get(state), McpCatalog.prompts, "prompts")
+      return yield* collectFromConnected(yield* sync(), McpCatalog.prompts, "prompts")
     })
 
     const resources = Effect.fn("MCP.resources")(function* (clientName?: string) {
       return yield* collectFromConnected(
-        yield* InstanceState.get(state),
+        yield* sync(),
         McpCatalog.resources,
         "resources",
         (resource) => resource.uri,
@@ -791,7 +838,7 @@ export const layer = Layer.effect(
 
     const resourceTemplates = Effect.fn("MCP.resourceTemplates")(function* (clientName?: string) {
       return yield* collectFromConnected(
-        yield* InstanceState.get(state),
+        yield* sync(),
         McpCatalog.resourceTemplates,
         "resource templates",
         (template) => template.uriTemplate,
@@ -805,7 +852,7 @@ export const layer = Layer.effect(
       label: string,
       meta?: Record<string, unknown>,
     ) {
-      const s = yield* InstanceState.get(state)
+      const s = yield* sync()
       const client = s.clients[clientName]
       if (!client) {
         yield* Effect.logWarning(`client not found for ${label}`, { clientName })

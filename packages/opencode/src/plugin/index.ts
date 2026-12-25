@@ -20,7 +20,7 @@ import { AzureAuthPlugin } from "./azure"
 import { DigitalOceanAuthPlugin } from "./digitalocean"
 import { XaiAuthPlugin } from "./xai"
 import { SnowflakeCortexAuthPlugin } from "./snowflake-cortex"
-import { Effect, Layer, Context, Option } from "effect"
+import { Effect, Layer, Context, Option, Semaphore } from "effect"
 import { EffectBridge } from "@/effect/bridge"
 import { InstanceState } from "@/effect/instance-state"
 import { errorMessage } from "@/util/error"
@@ -32,6 +32,14 @@ import { RuntimeFlags } from "@/effect/runtime-flags"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { InstallationChannel } from "@opencode-ai/core/installation/version"
 import { PgTenant } from "@opencode-ai/core/database/pg-tenant"
+import { Database } from "@opencode-ai/core/database/database"
+import { PgSharedCache } from "@opencode-ai/core/database/pg-shared-cache"
+import { instanceID } from "@opencode-ai/core/runtime-id"
+import { ConfigPlugin } from "@/config/plugin"
+import type { InstanceContext } from "@/project/instance-context"
+import path from "path"
+import fsNode from "node:fs/promises"
+import { fileURLToPath } from "node:url"
 
 type State = {
   hooks: Hooks[]
@@ -127,9 +135,12 @@ export const layer = Layer.effect(
     const events = yield* EventV2Bridge.Service
     const config = yield* Config.Service
     const flags = yield* RuntimeFlags.Service
+    const database = Option.getOrUndefined(yield* Effect.serviceOption(Database.Service))
+    const currentTenant = Effect.serviceOption(PgTenant.TenantContext)
+    const refreshLock = Semaphore.makeUnsafe(1)
+    const pgStates = new Map<string, { fingerprint: string; state: State; cleanup: Effect.Effect<void> }>()
 
-    const state = yield* InstanceState.make<State>(
-      Effect.fn("Plugin.state")(function* (ctx) {
+    const buildState = Effect.fnUntraced(function* (ctx: InstanceContext) {
         const hooks: Hooks[] = []
         const bridge = yield* EffectBridge.make()
 
@@ -267,10 +278,9 @@ export const layer = Layer.effect(
             }
           })
         })
-        yield* Effect.addFinalizer(() => unsubscribe)
-
-        yield* Effect.addFinalizer(() =>
-          Effect.forEach(
+        const cleanup = Effect.gen(function* () {
+          yield* unsubscribe
+          yield* Effect.forEach(
             hooks,
             (hook) =>
               Effect.tryPromise({
@@ -281,12 +291,98 @@ export const layer = Layer.effect(
                 Effect.ignore,
               ),
             { discard: true },
-          ),
-        )
+          )
+        })
+        return { state: { hooks }, cleanup }
+    })
 
-        return { hooks }
+    const state = yield* InstanceState.make<State>(
+      Effect.fn("Plugin.state")(function* (ctx) {
+        const built = yield* buildState(ctx)
+        yield* Effect.addFinalizer(() => built.cleanup)
+        return built.state
       }),
     )
+
+    type PluginPlan = {
+      directory: string
+      items: Array<{
+        spec: string
+        source: string
+        scope: string
+        pathStat: { path: string; type: string | null; size: string | null; mtimeNs: string | null } | null
+      }>
+    }
+
+    const loadState = Effect.fnUntraced(function* () {
+      const tenant = yield* currentTenant
+      if (!database || database.storage !== "postgres" || Option.isNone(tenant)) {
+        return yield* InstanceState.get(state)
+      }
+      const ctx = yield* InstanceState.context
+      const cfg = yield* config.get()
+      const origins = flags.pure ? [] : (cfg.plugin_origins ?? [])
+      const items = yield* Effect.forEach(
+        origins,
+        (origin) =>
+          Effect.promise(async () => {
+            const spec = ConfigPlugin.pluginSpecifier(origin.spec)
+            const pathStat = spec.startsWith("file://")
+              ? await (async () => {
+                  const filepath = fileURLToPath(spec)
+                  const stat = await fsNode.lstat(filepath, { bigint: true }).catch(() => undefined)
+                  return {
+                    path: filepath,
+                    type: stat ? (stat.isDirectory() ? "dir" : stat.isSymbolicLink() ? "symlink" : "file") : null,
+                    size: stat ? stat.size.toString() : null,
+                    mtimeNs: stat ? stat.mtimeNs.toString() : null,
+                  }
+                })()
+              : null
+            return { spec, source: origin.source, scope: origin.scope, pathStat }
+          }),
+        { concurrency: 8 },
+      )
+      const key = JSON.stringify([path.resolve(ctx.directory), path.resolve(ctx.worktree)])
+      const diskFingerprint = PgSharedCache.fingerprint({
+        schema: 1,
+        directory: path.resolve(ctx.directory),
+        worktree: path.resolve(ctx.worktree),
+        config: cfg,
+        items,
+      })
+      const expected = yield* PgSharedCache.effectiveFingerprint(database, key, diskFingerprint)
+      const plan = yield* PgSharedCache.getOrCompute<PluginPlan, never, never>(
+        database,
+        {
+          namespace: "plugin.derived",
+          cacheKey: key,
+          scopeKey: key,
+          fingerprint: expected,
+          owner: instanceID(),
+        },
+        Effect.gen(function* () {
+          return { directory: path.resolve(ctx.directory), items }
+        }),
+      )
+      const cached = pgStates.get(key)
+      if (cached && cached.fingerprint === expected) {
+        return cached.state
+      }
+      return yield* refreshLock.withPermit(
+        Effect.gen(function* () {
+          const current = pgStates.get(key)
+          if (current && current.fingerprint === expected) return current.state
+          if (current) {
+            yield* current.cleanup
+            pgStates.delete(key)
+          }
+          const built = yield* buildState(ctx)
+          pgStates.set(key, { fingerprint: expected, state: built.state, cleanup: built.cleanup })
+          return built.state
+        }),
+      )
+    })
 
     const trigger = Effect.fn("Plugin.trigger")(function* <
       Name extends TriggerName,
@@ -294,7 +390,7 @@ export const layer = Layer.effect(
       Output = Parameters<Required<Hooks>[Name]>[1],
     >(name: Name, input: Input, output: Output) {
       if (!name) return output
-      const s = yield* InstanceState.get(state)
+      const s = yield* loadState()
       for (const hook of s.hooks) {
         const fn = hook[name] as any
         if (!fn) continue
@@ -304,12 +400,12 @@ export const layer = Layer.effect(
     })
 
     const list = Effect.fn("Plugin.list")(function* () {
-      const s = yield* InstanceState.get(state)
+      const s = yield* loadState()
       return s.hooks
     })
 
     const init = Effect.fn("Plugin.init")(function* () {
-      yield* InstanceState.get(state)
+      yield* loadState()
     })
 
     return Service.of({ trigger, list, init })
@@ -322,6 +418,6 @@ export const defaultLayer = layer.pipe(
   Layer.provide(RuntimeFlags.defaultLayer),
 )
 
-export const node = LayerNode.make(layer, [EventV2Bridge.node, Config.node, RuntimeFlags.node])
+export const node = LayerNode.make(layer, [EventV2Bridge.node, Config.node, RuntimeFlags.node, Database.node])
 
 export * as Plugin from "."

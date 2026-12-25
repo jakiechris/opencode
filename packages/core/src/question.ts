@@ -4,6 +4,13 @@ import { Context, Deferred, Effect, Layer, Schema } from "effect"
 import { Question } from "@opencode-ai/schema/question"
 import { EventV2 } from "./event"
 import { SessionSchema } from "./session/schema"
+import { Database } from "./database/database"
+import { PgScope } from "./database/pg-scope"
+import { PgSession } from "./database/pg-session"
+import { PgQuestion } from "./database/pg-question"
+import { PgExecutionLease } from "./database/pg-execution-lease"
+import { PgTenant } from "./database/pg-tenant"
+import { instanceID } from "./runtime-id"
 
 export const ID = Question.ID
 export type ID = typeof ID.Type
@@ -75,7 +82,26 @@ export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const events = yield* EventV2.Service
+    const databaseOption = yield* Effect.serviceOption(Database.Service)
+    const database = databaseOption._tag === "Some" ? databaseOption.value : undefined
     const pending = new Map<ID, Pending>()
+
+    const currentTenant = Effect.serviceOption(PgTenant.TenantContext).pipe(
+      Effect.map((tenant) => (tenant._tag === "Some" ? tenant.value : undefined)),
+    )
+
+    const pgScope = (tenant: PgTenant.Tenant) =>
+      Effect.gen(function* () {
+        if (!database || database.storage !== "postgres") return undefined
+        return yield* PgScope.accessWith(database).pipe(Effect.provideService(PgTenant.TenantContext, tenant))
+      })
+
+    const rowRequest = (row: PgQuestion.QuestionRow): Request => ({
+      id: row.id as ID,
+      sessionID: row.session_id as Request["sessionID"],
+      questions: row.questions as ReadonlyArray<Info>,
+      ...(row.tool === null || row.tool === undefined ? {} : { tool: row.tool as Tool }),
+    })
 
     yield* Effect.addFinalizer(() =>
       Effect.forEach(pending.values(), (item) => Deferred.fail(item.deferred, new RejectedError()), {
@@ -89,12 +115,57 @@ export const layer = Layer.effect(
       ),
     )
 
+    const askPg = (db: Database.Interface, scope: PgScope.Scope, request: Request) =>
+      Effect.gen(function* () {
+        const created = yield* PgSession.sessionTimeCreated(scope, request.sessionID)
+        const lease = yield* PgExecutionLease.currentLease
+        yield* PgScope.transaction(
+          db,
+          Effect.gen(function* () {
+            const txScope = yield* PgScope.accessWith(db)
+            yield* PgQuestion.ask(txScope, {
+              id: request.id,
+              sessionID: request.sessionID,
+              sessionTimeCreated: created,
+              questions: request.questions,
+              tool: request.tool,
+              ownerID: lease?.owner_id ?? instanceID(),
+              ...(lease ? { leaseEpoch: lease.lease_epoch } : {}),
+            })
+            yield* events.publish(Event.Asked, request)
+          }),
+        )
+        let delay = 500
+        while (true) {
+          yield* Effect.sleep(`${delay} millis`)
+          if (lease) {
+            const ok = yield* PgExecutionLease.guard(scope, lease, 15_000)
+            if (!ok) {
+              return yield* Effect.die(
+                new PgExecutionLease.LeaseLostError(`Lease lost for session ${request.sessionID}`),
+              )
+            }
+          }
+          const row = yield* PgQuestion.get(scope, request.id)
+          if (!row || row.state === "cancelled" || row.state === "rejected" || row.state === "expired") {
+            return yield* new RejectedError()
+          }
+          if (row.state === "answered") return (row.answers ?? []) as ReadonlyArray<Answer>
+          delay = Math.min(delay * 2, 2000)
+        }
+      })
+
     const ask = Effect.fn("QuestionV2.ask")((input: AskInput) =>
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
           const id = ID.ascending()
-          const deferred = yield* Deferred.make<ReadonlyArray<Answer>, RejectedError>()
           const request: Request = { id, ...input }
+          const tenant = yield* currentTenant
+          if (tenant && database && database.storage === "postgres") {
+            const scope = yield* pgScope(tenant)
+            if (scope) return yield* restore(askPg(database, scope, request))
+          }
+          const deferred = yield* Deferred.make<ReadonlyArray<Answer>, RejectedError>()
           pending.set(id, { request, deferred })
           return yield* events.publish(Event.Asked, request).pipe(
             Effect.andThen(restore(Deferred.await(deferred))),
@@ -111,6 +182,25 @@ export const layer = Layer.effect(
     const reply = Effect.fn("QuestionV2.reply")((input: ReplyInput) =>
       Effect.uninterruptible(
         Effect.gen(function* () {
+          const tenant = yield* currentTenant
+          if (tenant && database && database.storage === "postgres") {
+            const scope = yield* pgScope(tenant)
+            if (scope) {
+              return yield* PgScope.transaction(
+                database,
+                Effect.gen(function* () {
+                  const txScope = yield* PgScope.accessWith(database)
+                  const row = yield* PgQuestion.reply(txScope, input.requestID, input.answers)
+                  if (!row) return yield* new NotFoundError({ requestID: input.requestID })
+                  yield* events.publish(Event.Replied, {
+                    sessionID: row.session_id as Request["sessionID"],
+                    requestID: row.id as ID,
+                    answers: input.answers.map((answer) => [...answer]),
+                  })
+                }),
+              )
+            }
+          }
           const existing = pending.get(input.requestID)
           if (!existing) return yield* new NotFoundError({ requestID: input.requestID })
           yield* events.publish(Event.Replied, {
@@ -127,6 +217,24 @@ export const layer = Layer.effect(
     const reject = Effect.fn("QuestionV2.reject")((requestID: ID) =>
       Effect.uninterruptible(
         Effect.gen(function* () {
+          const tenant = yield* currentTenant
+          if (tenant && database && database.storage === "postgres") {
+            const scope = yield* pgScope(tenant)
+            if (scope) {
+              return yield* PgScope.transaction(
+                database,
+                Effect.gen(function* () {
+                  const txScope = yield* PgScope.accessWith(database)
+                  const row = yield* PgQuestion.reject(txScope, requestID)
+                  if (!row) return yield* new NotFoundError({ requestID })
+                  yield* events.publish(Event.Rejected, {
+                    sessionID: row.session_id as Request["sessionID"],
+                    requestID: row.id as ID,
+                  })
+                }),
+              )
+            }
+          }
           const existing = pending.get(requestID)
           if (!existing) return yield* new NotFoundError({ requestID })
           yield* events.publish(Event.Rejected, {
@@ -140,6 +248,11 @@ export const layer = Layer.effect(
     )
 
     const list = Effect.fn("QuestionV2.list")(function* () {
+      const tenant = yield* currentTenant
+      if (tenant && database && database.storage === "postgres") {
+        const scope = yield* pgScope(tenant)
+        if (scope) return (yield* PgQuestion.list(scope)).map(rowRequest)
+      }
       return Array.from(pending.values(), (item) => item.request)
     })
 

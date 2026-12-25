@@ -5,6 +5,10 @@ import { Effect, Layer, Context } from "effect"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { SessionStatusEvent } from "@opencode-ai/schema/session-status-event"
 import { PgTenant } from "@opencode-ai/core/database/pg-tenant"
+import { Database } from "@opencode-ai/core/database/database"
+import { PgScope } from "@opencode-ai/core/database/pg-scope"
+import { PgExecutionLease } from "@opencode-ai/core/database/pg-execution-lease"
+import { instanceID } from "@opencode-ai/core/runtime-id"
 
 export const Info = SessionStatusEvent.Info
 export type Info = SessionStatusEvent.Info
@@ -23,6 +27,8 @@ export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const events = yield* EventV2Bridge.Service
+    const databaseOption = yield* Effect.serviceOption(Database.Service)
+    const database = databaseOption._tag === "Some" ? databaseOption.value : undefined
 
     const currentTenant = Effect.serviceOption(PgTenant.TenantContext).pipe(
       Effect.map((tenant) => tenant._tag === "Some" ? tenant.value : undefined),
@@ -42,14 +48,42 @@ export const layer = Layer.effect(
     // exposes another tenant's sessions or lets colliding IDs overwrite state.
     const active = new Map<string, { readonly info: Info; readonly tenant?: PgTenant.Tenant }>()
 
+    const pgScope = (tenant: PgTenant.Tenant) =>
+      Effect.gen(function* () {
+        if (!database || database.storage !== "postgres") return undefined
+        return yield* PgScope.accessWith(database).pipe(
+          Effect.provideService(PgTenant.TenantContext, tenant),
+        )
+      })
+
     const get = Effect.fn("SessionStatus.get")(function* (sessionID: SessionID) {
-      const data = yield* InstanceState.get(state)
       const tenant = yield* currentTenant
+      if (tenant && database?.storage === "postgres") {
+        const scope = yield* pgScope(tenant)
+        if (scope) {
+          const row = yield* PgExecutionLease.getActive(scope, sessionID)
+          if (!row) return { type: "idle" as const }
+          return (row.status_payload ?? { type: "busy" }) as Info
+        }
+      }
+      const data = yield* InstanceState.get(state)
       return data.get(keyOf(sessionID, tenant)) ?? { type: "idle" as const }
     })
 
     const list = Effect.fn("SessionStatus.list")(function* () {
       const tenant = yield* currentTenant
+      if (tenant && database?.storage === "postgres") {
+        const scope = yield* pgScope(tenant)
+        if (scope) {
+          const rows = yield* PgExecutionLease.listActive(scope)
+          return new Map(
+            rows.map((row) => [
+              row.session_id as SessionID,
+              (row.status_payload ?? { type: "busy" }) as Info,
+            ]),
+          )
+        }
+      }
       return new Map(
         [...active.entries()]
           .filter(([, entry]) =>
@@ -60,8 +94,20 @@ export const layer = Layer.effect(
     })
 
     const set = Effect.fn("SessionStatus.set")(function* (sessionID: SessionID, status: Info) {
-      const data = yield* InstanceState.get(state)
       const tenant = yield* currentTenant
+      if (tenant && database && database.storage === "postgres" && status.type !== "idle") {
+        const scope = yield* pgScope(tenant)
+        if (scope) {
+          const lease = yield* PgExecutionLease.currentLease
+          yield* PgExecutionLease.setStatusByOwner(scope, {
+            sessionID,
+            ownerID: lease?.owner_id ?? instanceID(),
+            payload: status,
+            ttlMs: 15_000,
+          })
+        }
+      }
+      const data = yield* InstanceState.get(state)
       const key = keyOf(sessionID, tenant)
       yield* events.publish(Event.Status, { sessionID, status })
       if (status.type === "idle") {
@@ -80,6 +126,6 @@ export const layer = Layer.effect(
 
 export const defaultLayer = layer.pipe(Layer.provide(EventV2Bridge.defaultLayer))
 
-export const node = LayerNode.make(layer, [EventV2Bridge.node])
+export const node = LayerNode.make(layer, [EventV2Bridge.node, Database.node])
 
 export * as SessionStatus from "./status"

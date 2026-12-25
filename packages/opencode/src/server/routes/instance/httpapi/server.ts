@@ -99,6 +99,7 @@ import { compressionLayer } from "./middleware/compression"
 import { corsVaryFix } from "./middleware/cors-vary"
 import { errorLayer } from "./middleware/error"
 import { fenceLayer } from "./middleware/fence"
+import { cacheAuditLayer } from "./middleware/cache-audit"
 import { requestLogLayer } from "./middleware/request-log"
 import { schemaErrorLayer } from "./middleware/schema-error"
 import { tenantLayer } from "./middleware/tenant"
@@ -266,6 +267,7 @@ export function createRoutes(
       compressionLayer,
       corsVaryFix,
       fenceLayer,
+      cacheAuditLayer,
       requestLogLayer,
       cors(corsOptions),
       MoveSession.defaultLayer,

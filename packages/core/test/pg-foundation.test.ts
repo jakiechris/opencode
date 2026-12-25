@@ -24,8 +24,8 @@ describe("PgConfig", () => {
       url: env.OPENCODE_PG_URL,
       username: "laipllmaopr",
       password: "0I40T_!Yd",
-      schema: "opencode",
-      tablePrefix: "",
+      schema: "public",
+      tablePrefix: "oc_",
       maxPoolSize: 20,
       connectTimeoutMs: 10000,
       statementTimeoutMs: 30000,
@@ -35,8 +35,8 @@ describe("PgConfig", () => {
     })
   })
 
-  test("public schema switches to oc_ prefix", () => {
-    const config = PgConfig.load({ ...env, OPENCODE_STORAGE: "postgres", OPENCODE_PG_SCHEMA: "public" })!
+  test("always uses public schema with oc_ table prefix", () => {
+    const config = PgConfig.load({ ...env, OPENCODE_STORAGE: "postgres", OPENCODE_PG_SCHEMA: "opencode" })!
     expect(config.schema).toBe("public")
     expect(config.tablePrefix).toBe("oc_")
     expect(PgConfig.tableName(config, "session")).toBe("oc_session")
@@ -50,7 +50,6 @@ describe("PgConfig", () => {
     expect(() => PgConfig.load({ ...env, OPENCODE_STORAGE: "postgres", OPENCODE_PG_RECENT_MONTHS: "0" })).toThrow()
     expect(() => PgConfig.load({ ...env, OPENCODE_STORAGE: "postgres", OPENCODE_PG_RECENT_MONTHS: "37" })).toThrow()
     expect(() => PgConfig.load({ ...env, OPENCODE_STORAGE: "postgres", OPENCODE_PG_RECENT_MONTHS: "6.5" })).toThrow()
-    expect(() => PgConfig.load({ ...env, OPENCODE_STORAGE: "postgres", OPENCODE_PG_SCHEMA: "other" })).toThrow()
     expect(() => PgConfig.load({ ...env, OPENCODE_STORAGE: "postgres", OPENCODE_PG_MAX_POOL_SIZE: "-1" })).toThrow()
     expect(() => PgConfig.load({ ...env, OPENCODE_STORAGE: "postgres", OPENCODE_PG_EVENT_RETENTION_DAYS: "0" })).not.toThrow()
   })
@@ -118,13 +117,13 @@ describe("PgWindow", () => {
 })
 
 describe("PgTenant", () => {
-  test("parses and strips tenant fields while preserving metadata", () => {
+  test("parses tenant fields and preserves all metadata fields", () => {
     const parsed = PgTenant.parseHeader(
       JSON.stringify({ app_id: "my-app", user_id: "user-123", "trace-source": "gateway", reqId: "req-001" }),
     )
     expect(parsed).toEqual({
       tenant: { app_id: "my-app", user_id: "user-123" },
-      metadata: { "trace-source": "gateway", reqId: "req-001" },
+      metadata: { app_id: "my-app", user_id: "user-123", "trace-source": "gateway", reqId: "req-001" },
     })
     expect(JSON.parse(PgTenant.serializeHeader(parsed.tenant, parsed.metadata))).toEqual({
       "trace-source": "gateway",
@@ -146,12 +145,17 @@ describe("PgTenant", () => {
     expect(() => PgTenant.parseHeader(JSON.stringify({ app_id: 1, user_id: "u" }))).toThrow()
   })
 
-  test("strips reserved tenant fields from persisted metadata", () => {
+  test("preserves all fields in persisted metadata", () => {
     const metadata = { app_id: "spoofed", user_id: "spoofed", reqId: "req-1", nested: { app_id: "kept" } }
-    expect(PgTenant.sanitizeMetadata(metadata)).toEqual({ reqId: "req-1", nested: { app_id: "kept" } })
+    expect(PgTenant.sanitizeMetadata(metadata)).toEqual({
+      app_id: "spoofed",
+      user_id: "spoofed",
+      reqId: "req-1",
+      nested: { app_id: "kept" },
+    })
     expect(metadata).toEqual({ app_id: "spoofed", user_id: "spoofed", reqId: "req-1", nested: { app_id: "kept" } })
     expect(PgTenant.sanitizeMetadata(undefined)).toBeUndefined()
-    expect(PgTenant.sanitizeMetadata({ app_id: "a", user_id: "u" })).toEqual({})
+    expect(PgTenant.sanitizeMetadata({ app_id: "a", user_id: "u" })).toEqual({ app_id: "a", user_id: "u" })
   })
 
   test("matches only identical tenants and never mixes tenantless and scoped values", () => {
@@ -205,24 +209,24 @@ describe("PgDdl", () => {
   const sql = PgDdl.generate({ completedAt: 1 })
 
   test("covers all tables and 36 monthly partitions per partitioned table", () => {
-    expect(PgDdl.TABLES).toHaveLength(19)
+    expect(PgDdl.TABLES).toHaveLength(26)
     expect(PgDdl.partitions({ months: 36 })).toHaveLength(180)
-    expect(sql).toContain(`CREATE TABLE "opencode"."session"`)
+    expect(sql).toContain(`CREATE TABLE "public"."oc_session"`)
     expect(sql).toContain(`PARTITION BY RANGE (time_created)`)
     expect(sql).toContain(`PARTITION BY RANGE (time)`)
-    expect(sql).toContain(`CREATE TABLE "opencode"."event_2026_12" PARTITION OF "opencode"."event" FOR VALUES FROM (1796054400000) TO (1798732800000);`)
-    expect(sql).toContain(`CREATE TABLE "opencode"."session_2029_11" PARTITION OF "opencode"."session"`)
+    expect(sql).toContain(`CREATE TABLE "public"."oc_event_2026_12" PARTITION OF "public"."oc_event" FOR VALUES FROM (1796054400000) TO (1798732800000);`)
+    expect(sql).toContain(`CREATE TABLE "public"."oc_session_2029_11" PARTITION OF "public"."oc_session"`)
     expect(sql).toContain(`WHERE promoted_seq IS NOT NULL`)
     expect(sql).toContain(`VALUES ('postgres_b2_v1', 1)`)
     expect(sql).not.toContain("now()")
+    expect(sql).not.toContain("CREATE SCHEMA")
   })
 
-  test("supports public schema with oc_ prefix", () => {
-    const pub = PgDdl.generate({ schema: "public", role: "app", completedAt: 1 })
+  test("grants access to public objects for the application role", () => {
+    const pub = PgDdl.generate({ role: "app", completedAt: 1 })
     expect(pub).toContain(`CREATE TABLE "public"."oc_session"`)
     expect(pub).toContain(`CREATE TABLE "public"."oc_session_2026_12" PARTITION OF "public"."oc_session"`)
     expect(pub).toContain(`GRANT USAGE ON SCHEMA "public" TO "app";`)
     expect(pub).toContain(`GRANT SELECT ON "public"."oc_data_migration" TO "app";`)
-    expect(pub).not.toContain("CREATE SCHEMA")
   })
 })

@@ -288,78 +288,83 @@ export const layer = Layer.effect(
       }
       yield* plugin.trigger(
         "tool.execute.before",
-        { tool: TaskTool.id, sessionID, callID: part.id },
+        { tool: TaskTool.id, sessionID, callID: part.id, sessionMetadata: session.metadata },
         { args: taskArgs },
       )
 
-      const taskAgent = yield* agents.get(task.agent)
-      if (!taskAgent) {
-        const available = (yield* agents.list()).filter((a) => !a.hidden).map((a) => a.name)
-        const hint = available.length ? ` Available agents: ${available.join(", ")}` : ""
-        const error = new NamedError.Unknown({ message: `Agent not found: "${task.agent}".${hint}` })
-        yield* events.publish(Session.Event.Error, { sessionID, error: error.toObject() })
-        throw error
-      }
-
+      const pluginResult = Tool.pluginResult(taskArgs)
       let error: Error | undefined
-      const taskAbort = new AbortController()
-      const result = yield* taskTool
-        .execute(taskArgs, {
-          agent: task.agent,
-          messageID: assistantMessage.id,
-          sessionID,
-          abort: taskAbort.signal,
-          callID: part.callID,
-          extra: { bypassAgentCheck: true, promptOps },
-          messages: msgs,
-          metadata: (val: { title?: string; metadata?: Record<string, any> }) =>
-            Effect.gen(function* () {
-              part = yield* sessions.updatePart({
-                ...part,
-                type: "tool",
-                state: { ...part.state, ...val },
-              } satisfies SessionV1.ToolPart)
-            }),
-          ask: (req: any) =>
-            permission
-              .ask({
-                ...req,
+      const result = pluginResult
+        ? pluginResult
+        : yield* Effect.gen(function* () {
+            const taskAgent = yield* agents.get(task.agent)
+            if (!taskAgent) {
+              const available = (yield* agents.list()).filter((a) => !a.hidden).map((a) => a.name)
+              const hint = available.length ? ` Available agents: ${available.join(", ")}` : ""
+              const missing = new NamedError.Unknown({ message: `Agent not found: "${task.agent}".${hint}` })
+              yield* events.publish(Session.Event.Error, { sessionID, error: missing.toObject() })
+              throw missing
+            }
+
+            const taskAbort = new AbortController()
+            return yield* taskTool
+              .execute(taskArgs, {
+                agent: task.agent,
+                messageID: assistantMessage.id,
                 sessionID,
-                ruleset: Permission.merge(taskAgent.permission, session.permission ?? []),
+                abort: taskAbort.signal,
+                callID: part.callID,
+                extra: { bypassAgentCheck: true, promptOps },
+                messages: msgs,
+                metadata: (val: { title?: string; metadata?: Record<string, any> }) =>
+                  Effect.gen(function* () {
+                    part = yield* sessions.updatePart({
+                      ...part,
+                      type: "tool",
+                      state: { ...part.state, ...val },
+                    } satisfies SessionV1.ToolPart)
+                  }),
+                ask: (req: any) =>
+                  permission
+                    .ask({
+                      ...req,
+                      sessionID,
+                      ruleset: Permission.merge(taskAgent.permission, session.permission ?? []),
+                    })
+                    .pipe(Effect.orDie),
               })
-              .pipe(Effect.orDie),
-        })
-        .pipe(
-          Effect.catchCause((cause) => {
-            const defect = Cause.squash(cause)
-            error = defect instanceof Error ? defect : new Error(String(defect))
-            return Effect.logError("subtask execution failed", {
-              error,
-              agent: task.agent,
-              description: task.description,
-            })
-          }),
-          Effect.onInterrupt(() =>
-            Effect.gen(function* () {
-              taskAbort.abort()
-              assistantMessage.finish = "tool-calls"
-              assistantMessage.time.completed = Date.now()
-              yield* sessions.updateMessage(assistantMessage)
-              if (part.state.status === "running") {
-                yield* sessions.updatePart({
-                  ...part,
-                  state: {
-                    status: "error",
-                    error: "Cancelled",
-                    time: { start: part.state.time.start, end: Date.now() },
-                    metadata: part.state.metadata,
-                    input: part.state.input,
-                  },
-                } satisfies SessionV1.ToolPart)
-              }
-            }),
-          ),
-        )
+              .pipe(
+                Effect.catchCause((cause) => {
+                  const defect = Cause.squash(cause)
+                  error = defect instanceof Error ? defect : new Error(String(defect))
+                  return Effect.logError("subtask execution failed", {
+                    error,
+                    agent: task.agent,
+                    description: task.description,
+                  })
+                }),
+                Effect.onInterrupt(() =>
+                  Effect.gen(function* () {
+                    taskAbort.abort()
+                    assistantMessage.finish = "tool-calls"
+                    assistantMessage.time.completed = Date.now()
+                    yield* sessions.updateMessage(assistantMessage)
+                    if (part.state.status === "running") {
+                      yield* sessions.updatePart({
+                        ...part,
+                        state: {
+                          status: "error",
+                          error: "Cancelled",
+                          time: { start: part.state.time.start, end: Date.now() },
+                          metadata: part.state.metadata,
+                          input: part.state.input,
+                        },
+                      } satisfies SessionV1.ToolPart)
+                    }
+                  }),
+                ),
+              )
+          })
 
       const attachments = result?.attachments?.map((attachment) => ({
         ...attachment,
@@ -370,7 +375,7 @@ export const layer = Layer.effect(
 
       yield* plugin.trigger(
         "tool.execute.after",
-        { tool: TaskTool.id, sessionID, callID: part.id, args: taskArgs },
+        { tool: TaskTool.id, sessionID, callID: part.id, args: taskArgs, sessionMetadata: session.metadata },
         result,
       )
 

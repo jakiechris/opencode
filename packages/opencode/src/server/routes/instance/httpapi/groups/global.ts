@@ -81,6 +81,23 @@ const GlobalWarmupResult = Schema.Struct({
       message: Schema.String,
     }),
   ),
+  tenant: Schema.Union([
+    Schema.Struct({
+      app_id: Schema.String,
+      user_id: Schema.String,
+    }),
+    Schema.Null,
+  ]),
+  directory: Schema.String,
+  generation: Schema.Finite,
+  warmedKeys: Schema.Array(
+    Schema.Struct({
+      namespace: Schema.String,
+      cacheKey: Schema.String,
+      fingerprint: Schema.String,
+    }),
+  ),
+  failedKeys: Schema.Array(Schema.String),
 })
 
 export const GlobalPaths = {

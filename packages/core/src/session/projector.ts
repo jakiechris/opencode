@@ -7,6 +7,9 @@ import { PgScope } from "../database/pg-scope"
 import { PgSession } from "../database/pg-session"
 import { PgTenant } from "../database/pg-tenant"
 import { PgWorkspace } from "../database/pg-workspace"
+import { PgToolRun } from "../database/pg-tool-run"
+import { PgExecutionLease } from "../database/pg-execution-lease"
+import { instanceID } from "../runtime-id"
 import { EventV2 } from "../event"
 import { LayerNode } from "../effect/layer-node"
 import { SessionEvent } from "./event"
@@ -189,6 +192,58 @@ function run(database: Database.Interface, event: SessionEvent.Event) {
         appendMessage,
       }
       yield* SessionMessageUpdater.update(adapter, event)
+      if (event.type === "session.next.tool.called") {
+        const lease = yield* PgExecutionLease.currentLease
+        const created = yield* PgSession.sessionTimeCreated(scope, event.data.sessionID)
+        yield* PgToolRun.start(scope, {
+          id: event.data.callID,
+          sessionID: event.data.sessionID,
+          sessionTimeCreated: created,
+          messageID: event.data.assistantMessageID,
+          toolName: event.data.tool,
+          ownerID: lease?.owner_id ?? instanceID(),
+          leaseEpoch: lease?.lease_epoch ?? 0,
+          startedAt: DateTime.toEpochMillis(event.data.timestamp),
+        })
+        return
+      }
+      if (event.type === "session.next.tool.progress") {
+        yield* PgToolRun.progress(scope, event.data.callID, {
+          structured: event.data.structured,
+          content: event.data.content,
+        })
+        return
+      }
+      if (event.type === "session.next.tool.success") {
+        yield* PgToolRun.finish(scope, {
+          id: event.data.callID,
+          state: "completed",
+          completedAt: DateTime.toEpochMillis(event.data.timestamp),
+          result: {
+            structured: event.data.structured,
+            content: event.data.content,
+            ...(event.data.outputPaths === undefined ? {} : { outputPaths: event.data.outputPaths }),
+            ...(event.data.result === undefined ? {} : { result: event.data.result }),
+          },
+        })
+        return
+      }
+      if (event.type === "session.next.tool.failed") {
+        const message =
+          typeof event.data.error === "object" && event.data.error !== null && "message" in event.data.error
+            ? String((event.data.error as { message?: unknown }).message)
+            : undefined
+        yield* PgToolRun.finish(scope, {
+          id: event.data.callID,
+          state: message === "Tool execution interrupted" ? "interrupted" : "failed",
+          completedAt: DateTime.toEpochMillis(event.data.timestamp),
+          result: {
+            error: event.data.error,
+            ...(event.data.result === undefined ? {} : { result: event.data.result }),
+          },
+        })
+        return
+      }
     })
   }
   const db = database.db

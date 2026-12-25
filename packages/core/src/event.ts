@@ -1,11 +1,12 @@
 export * as EventV2 from "./event"
 
-import { Cause, Context, Effect, Layer, Option, PubSub, Schema, Stream } from "effect"
+import { Cause, Context, Effect, Layer, Option, PubSub, Queue, Schema, Stream } from "effect"
 import { Event } from "@opencode-ai/schema/event"
 import type { Data, Definition, Payload as SchemaPayload } from "@opencode-ai/schema/event"
 import { and, asc, eq, gt } from "drizzle-orm"
 import { Database } from "./database/database"
 import { PgEvent } from "./database/pg-event"
+import { PgExecutionLease } from "./database/pg-execution-lease"
 import { PgScope } from "./database/pg-scope"
 import { PgTenant } from "./database/pg-tenant"
 import { EventSequenceTable, EventTable } from "./event/sql"
@@ -195,6 +196,7 @@ export const layerWith = (options?: LayerOptions) =>
                 database,
                 Effect.gen(function* () {
                   const scope = yield* PgScope.accessWith(database)
+                  yield* PgExecutionLease.fence(scope, aggregateID)
                   yield* PgEvent.lockAggregate(scope, aggregateID)
                   const at = Date.now()
                   const row = yield* PgEvent.sequence(scope, aggregateID)
@@ -625,6 +627,7 @@ export const layerWith = (options?: LayerOptions) =>
                   database,
                   Effect.gen(function* () {
                     const scope = yield* PgScope.accessWith(database)
+                    yield* PgExecutionLease.fence(scope, aggregateID)
                     yield* PgEvent.lockAggregate(scope, aggregateID)
                     const row = yield* PgEvent.sequence(scope, aggregateID)
                     let latest = row?.seq ?? -1
@@ -881,8 +884,62 @@ export const layerWith = (options?: LayerOptions) =>
         Stream.unwrap(
           Effect.gen(function* () {
             const tenant = yield* captureTenant()
-            return Stream.fromPubSub(pubsub.all).pipe(
-              Stream.filter((event) => PgTenant.matches(tenant, event.tenant)),
+            if (!isPg) {
+              return Stream.fromPubSub(pubsub.all).pipe(
+                Stream.filter((event) => PgTenant.matches(tenant, event.tenant)),
+              )
+            }
+            return Stream.callback<Payload>((queue) =>
+              Effect.gen(function* () {
+                const seen = new Map<string, number>()
+                const offer = (event: Payload) => {
+                  if (!PgTenant.matches(tenant, event.tenant)) return
+                  if (seen.has(event.id)) return
+                  const now = Date.now()
+                  seen.set(event.id, now)
+                  if (seen.size > 4096) {
+                    for (const [id, at] of seen) {
+                      if (now - at > 60_000) seen.delete(id)
+                    }
+                  }
+                  Queue.offerUnsafe(queue, event)
+                }
+                const listener = (event: Payload) => Effect.sync(() => offer(event))
+                yield* Effect.acquireRelease(
+                  Effect.sync(() => {
+                    listeners.push(listener)
+                    return () => {
+                      const index = listeners.indexOf(listener)
+                      if (index >= 0) listeners.splice(index, 1)
+                    }
+                  }),
+                  (remove) => Effect.sync(remove),
+                )
+                yield* Effect.gen(function* () {
+                  let cursor = { time: Date.now(), aggregateID: "", seq: -1 }
+                  let idle = 0
+                  while (true) {
+                    yield* Effect.sleep(idle === 0 ? "250 millis" : "1000 millis")
+                    let count = 0
+                    while (true) {
+                      const scope = yield* PgScope.accessWith(database)
+                      const rows = yield* PgEvent.readAllAfter(scope, cursor, 500)
+                      count = rows.length
+                      if (rows.length === 0) break
+                      for (const row of rows) {
+                        const location = {
+                          directory: row.directory,
+                          ...(row.workspace_id ? { workspaceID: row.workspace_id } : {}),
+                        } as unknown as Location.Ref
+                        offer(mapStoredEvent(row, scope.tenant, location))
+                        cursor = { time: row.time, aggregateID: row.aggregate_id, seq: row.seq }
+                      }
+                      if (rows.length < 500) break
+                    }
+                    idle = count === 0 ? Math.min(idle + 1, 4) : 0
+                  }
+                }).pipe(Effect.forkScoped)
+              }),
             )
           }),
         )
@@ -909,6 +966,7 @@ export const layerWith = (options?: LayerOptions) =>
           readonly data: unknown
         },
         tenant?: PgTenant.Tenant,
+        location?: Location.Ref,
       ) =>
         ({
           ...decodeSerializedEvent({
@@ -919,6 +977,7 @@ export const layerWith = (options?: LayerOptions) =>
             data: event.data as Record<string, unknown>,
           }),
           ...(tenant ? { tenant } : {}),
+          ...(location ? { location } : {}),
         }) as Payload
 
       const readAfter = (aggregateID: string, after: number) => {
@@ -973,7 +1032,7 @@ export const layerWith = (options?: LayerOptions) =>
       const durable = (input: { readonly aggregateID: string; readonly after?: number }): Stream.Stream<Payload> =>
         Stream.unwrap(
           Effect.gen(function* () {
-            const wakes = yield* subscribeDurable(input.aggregateID)
+            const tenant = yield* captureTenant()
             let sequence = input.after ?? -1
             const read = Effect.suspend(() => readAfter(input.aggregateID, sequence)).pipe(
               Effect.tap((events) =>
@@ -981,7 +1040,17 @@ export const layerWith = (options?: LayerOptions) =>
                   sequence = events.at(-1)?.durable?.seq ?? sequence
                 }),
               ),
+              Effect.map((events) => events.filter((event) => PgTenant.matches(tenant, event.tenant))),
             )
+            if (isPg) {
+              const historical = yield* read
+              const live = Stream.tick("250 millis").pipe(
+                Stream.mapEffect(() => read),
+                Stream.flattenIterable,
+              )
+              return Stream.concat(Stream.fromIterable(historical), live)
+            }
+            const wakes = yield* subscribeDurable(input.aggregateID)
             const historical = yield* read
             const live = Stream.fromSubscription(wakes).pipe(
               Stream.mapEffect(() => read),

@@ -58,9 +58,11 @@ export const ReplyInput = Schema.Struct({ requestID: ID, ...ReplyBody.fields }).
 })
 export type ReplyInput = typeof ReplyInput.Type
 
-const Asked = define({ type: "permission.asked", schema: Request.fields })
+const durable = { durable: { aggregate: "sessionID", version: 1 } } as const
+const Asked = define({ type: "permission.asked", ...durable, schema: Request.fields })
 const Replied = define({
   type: "permission.replied",
+  ...durable,
   schema: { sessionID: SessionID, requestID: ID, reply: Reply },
 })
 export const Event = { Asked, Replied, Definitions: inventory(Asked, Replied) }

@@ -2,7 +2,7 @@ import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { httpClient } from "@opencode-ai/core/effect/layer-node-platform"
 import path from "path"
 import { SessionV1 } from "@opencode-ai/core/v1/session"
-import { Effect, Layer, Context } from "effect"
+import { Effect, Layer, Context, Option } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/unstable/http"
 import { Config } from "@/config/config"
 import { InstanceState } from "@/effect/instance-state"
@@ -13,6 +13,11 @@ import { withTransientReadRetry } from "@/util/effect-http-client"
 import { Global } from "@opencode-ai/core/global"
 import type { MessageV2 } from "./message-v2"
 import type { MessageID } from "./schema"
+import fsNode from "node:fs/promises"
+import { Database } from "@opencode-ai/core/database/database"
+import { PgTenant } from "@opencode-ai/core/database/pg-tenant"
+import { PgSharedCache } from "@opencode-ai/core/database/pg-shared-cache"
+import { instanceID } from "@opencode-ai/core/runtime-id"
 
 function extract(messages: SessionV1.WithParts[]) {
   const paths = new Set<string>()
@@ -58,6 +63,8 @@ export const layer: Layer.Layer<
     const global = yield* Global.Service
     const flags = yield* RuntimeFlags.Service
     const http = HttpClient.filterStatusOk(withTransientReadRetry(yield* HttpClient.HttpClient))
+    const database = Option.getOrUndefined(yield* Effect.serviceOption(Database.Service))
+    const currentTenant = Effect.serviceOption(PgTenant.TenantContext)
     const globalFiles = [
       path.join(global.config, "AGENTS.md"),
       ...(!flags.disableClaudeCodePrompt ? [path.join(global.home, ".claude", "CLAUDE.md")] : []),
@@ -102,6 +109,47 @@ export const layer: Layer.Layer<
       if (!res) return ""
       const body = yield* res.arrayBuffer.pipe(Effect.catch(() => Effect.succeed(new ArrayBuffer(0))))
       return new TextDecoder().decode(body)
+    })
+
+    const provider =
+      Effect.gen(function* () {
+        const tenant = yield* currentTenant
+        if (!database || database.storage !== "postgres" || Option.isNone(tenant)) return null
+        return database
+      })
+
+    const fileStat = (filepath: string) =>
+      Effect.promise(async () => {
+        const stat = await fsNode.lstat(filepath, { bigint: true }).catch(() => undefined)
+        return {
+          path: filepath,
+          type: stat ? (stat.isDirectory() ? "dir" : stat.isSymbolicLink() ? "symlink" : "file") : null,
+          size: stat ? stat.size.toString() : null,
+          mtimeNs: stat ? stat.mtimeNs.toString() : null,
+        }
+      })
+
+    const loadFile = Effect.fnUntraced(function* (filepath: string) {
+      const db = yield* provider
+      if (!db) return yield* read(filepath)
+      const stat = yield* fileStat(filepath)
+      const diskFingerprint = PgSharedCache.fingerprint({ schema: 1, file: stat })
+      const key = `instruction.file:${path.resolve(filepath)}`
+      const expected = yield* PgSharedCache.effectiveFingerprint(db, key, diskFingerprint)
+      return yield* PgSharedCache.getOrCompute<string, never, never>(
+        db,
+        {
+          namespace: "instruction.file",
+          cacheKey: key,
+          scopeKey: key,
+          fingerprint: expected,
+          owner: instanceID(),
+        },
+        Effect.gen(function* () {
+          const content = yield* read(filepath)
+          return content
+        }),
+      )
     })
 
     const clear = Effect.fn("Instruction.clear")(function* (messageID: MessageID) {
@@ -156,39 +204,77 @@ export const layer: Layer.Layer<
 
     const system = Effect.fn("Instruction.system")(function* (profile?: SessionV1.PromptProfile) {
       const config = yield* cfg.get()
-      const paths = yield* systemPaths()
+      const ctx = yield* InstanceState.context
+      const paths = Array.from(yield* systemPaths()).sort()
       const urls = (config.instructions ?? []).filter(
         (item) => item.startsWith("https://") || item.startsWith("http://"),
       )
+      const zh = profile === "slim-cn"
 
-      if (profile === "slim" || profile === "slim-cn") {
-        // Rules are functionality, not scaffolding: slim inlines every instruction file
-        // (global and project) in full. Pointing at a path made the model read it on the
-        // first turn, and dropping the global file or remote URLs lost rules the full
-        // profile keeps.
-        const list = Array.from(paths)
-        const bodies = yield* Effect.forEach(list, read, { concurrency: 8 })
-        const remote = yield* Effect.forEach(urls, fetch, { concurrency: 4 })
-        const zh = profile === "slim-cn"
-        return [
-          ...list.flatMap((item, index) =>
-            bodies[index]
-              ? [zh ? `规则（来自：${item}）\n${bodies[index]}` : `Rules from: ${item}\n${bodies[index]}`]
-              : [],
-          ),
-          ...urls.flatMap((item, index) =>
-            remote[index] ? [zh ? `规则（来自：${item}）\n${remote[index]}` : `Rules from: ${item}\n${remote[index]}`] : [],
-          ),
-        ]
-      }
+      const db = yield* provider
+      const loaded = yield* (() => {
+        if (!db) {
+          return Effect.gen(function* () {
+            const files = yield* Effect.forEach(paths, read, { concurrency: 8 })
+            const remote = yield* Effect.forEach(urls, fetch, { concurrency: 4 })
+            return {
+              items: [
+                ...paths.map((filepath, index) => ({ kind: "file" as const, source: filepath, content: files[index] })),
+                ...urls.map((url, index) => ({ kind: "url" as const, source: url, content: remote[index] })),
+              ],
+            }
+          })
+        }
+        return Effect.gen(function* () {
+          const key = JSON.stringify([path.resolve(ctx.directory), path.resolve(ctx.worktree), profile ?? "full"])
+          const stats = yield* Effect.forEach(paths, fileStat, { concurrency: 8 })
+          const diskFingerprint = PgSharedCache.fingerprint({
+            schema: 1,
+            directory: path.resolve(ctx.directory),
+            worktree: path.resolve(ctx.worktree),
+            profile: profile ?? "full",
+            instructions: config.instructions ?? [],
+            files: stats,
+            urls,
+          })
+          const expected = yield* PgSharedCache.effectiveFingerprint(db, key, diskFingerprint)
+          return yield* PgSharedCache.getOrCompute<{
+            items: { kind: "file" | "url"; source: string; content: string }[]
+          }, never, never>(
+            db,
+            {
+              namespace: "instruction.derived",
+              cacheKey: key,
+              scopeKey: key,
+              fingerprint: expected,
+              owner: instanceID(),
+            },
+            Effect.gen(function* () {
+              const files = yield* Effect.forEach(paths, read, { concurrency: 8 })
+              const remote = yield* Effect.forEach(urls, fetch, { concurrency: 4 })
+              const items = [
+                ...paths.map((filepath, index) => ({ kind: "file" as const, source: filepath, content: files[index] })),
+                ...urls.map((url, index) => ({ kind: "url" as const, source: url, content: remote[index] })),
+              ]
+              return { items }
+            }),
+          )
+        })
+      })()
 
-      const files = yield* Effect.forEach(Array.from(paths), read, { concurrency: 8 })
-      const remote = yield* Effect.forEach(urls, fetch, { concurrency: 4 })
-
-      return [
-        ...Array.from(paths).flatMap((item, i) => (files[i] ? [`Instructions from: ${item}\n${files[i]}`] : [])),
-        ...urls.flatMap((item, i) => (remote[i] ? [`Instructions from: ${item}\n${remote[i]}`] : [])),
-      ]
+      return loaded.items.flatMap((item) => {
+        if (!item.content) return []
+        if (item.kind === "file") {
+          if (profile === "slim" || profile === "slim-cn") {
+            return [zh ? `规则（来自：${item.source}）\n${item.content}` : `Rules from: ${item.source}\n${item.content}`]
+          }
+          return [`Instructions from: ${item.source}\n${item.content}`]
+        }
+        if (profile === "slim" || profile === "slim-cn") {
+          return [zh ? `规则（来自：${item.source}）\n${item.content}` : `Rules from: ${item.source}\n${item.content}`]
+        }
+        return [`Instructions from: ${item.source}\n${item.content}`]
+      })
     })
 
     const find = Effect.fn("Instruction.find")(function* (dir: string) {
@@ -236,7 +322,7 @@ export const layer: Layer.Layer<
         }
 
         set.add(found)
-        const content = yield* read(found)
+        const content = yield* loadFile(found)
         if (content) {
           results.push({
             filepath: found,
@@ -270,6 +356,13 @@ export function loaded(messages: SessionV1.WithParts[]) {
   return extract(messages)
 }
 
-export const node = LayerNode.make(layer, [Config.node, FSUtil.node, Global.node, RuntimeFlags.node, httpClient])
+export const node = LayerNode.make(layer, [
+  Config.node,
+  FSUtil.node,
+  Global.node,
+  RuntimeFlags.node,
+  httpClient,
+  Database.node,
+])
 
 export * as Instruction from "./instruction"

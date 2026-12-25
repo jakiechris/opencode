@@ -3,7 +3,6 @@ export * as PgTenant from "./pg-tenant"
 import { Context, Effect } from "effect"
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$/
-const RESERVED = new Set(["app_id", "user_id"])
 
 export interface Tenant {
   app_id: string
@@ -53,7 +52,10 @@ export function parseHeader(raw: string | null | undefined): ParsedHeader {
   const record = decoded as Record<string, unknown>
   const app_id = requireId(record["app_id"], "app_id")
   const user_id = requireId(record["user_id"], "user_id")
-  const metadata = Object.fromEntries(Object.entries(record).filter(([key]) => !RESERVED.has(key)))
+  // Preserve every field from x-message-meta, including tenant identifiers, so
+  // session.metadata / plugin hook input.sessionMetadata contains the full
+  // request metadata. Tenant isolation still uses the validated separate fields.
+  const metadata = { ...record }
   return { tenant: { app_id, user_id }, metadata }
 }
 
@@ -61,11 +63,12 @@ export function serializeHeader(tenant: Tenant, metadata: Record<string, unknown
   return JSON.stringify({ ...metadata, app_id: tenant.app_id, user_id: tenant.user_id })
 }
 
-// Reserved tenant keys belong only in their dedicated columns / top-level
-// response fields. Never persist them inside session.metadata.
+// Keep a shallow copy so callers cannot mutate stored/reported metadata in
+// place. All metadata keys (including app_id / user_id from x-message-meta) are
+// preserved in session.metadata.
 export function sanitizeMetadata(metadata: Record<string, unknown> | undefined) {
   if (metadata === undefined) return undefined
-  return Object.fromEntries(Object.entries(metadata).filter(([key]) => !RESERVED.has(key)))
+  return { ...metadata }
 }
 
 function requireId(value: unknown, name: string) {
@@ -75,7 +78,7 @@ function requireId(value: unknown, name: string) {
   return value
 }
 
-const TENANT_EXEMPT_PATHS = new Set(["/global/health", "/global/config", "/global/dispose", "/global/warmup", "/global/upgrade"])
+const TENANT_EXEMPT_PATHS = new Set(["/global/health", "/global/config", "/global/dispose", "/global/upgrade"])
 const ADMIN_ONLY_PATHS = new Set(["/log"])
 const PUBLIC_UI_PATHS = new Set([
   "/site.webmanifest",

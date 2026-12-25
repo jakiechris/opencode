@@ -9,6 +9,7 @@ import { Hash } from "./util/hash"
 import { FSUtil } from "./fs-util"
 import { InstallationChannel, InstallationVersion } from "./installation/version"
 import { EventV2 } from "./event"
+import { PgTenant } from "./database/pg-tenant"
 import { LayerNode } from "./effect/layer-node"
 import { httpClient } from "./effect/layer-node-platform"
 
@@ -232,7 +233,13 @@ export const layer = Layer.effect(
           if (!force && (yield* fresh())) return
           yield* fetchAndWrite()
           yield* invalidate
-          yield* events.publish(Event.Refreshed, {})
+          yield* events.publish(Event.Refreshed, {}).pipe(
+            Effect.catchDefect((defect) => {
+              // Background refresh has no tenant context in PostgreSQL storage.
+              if (defect instanceof PgTenant.TenantMissingError) return Effect.void
+              return Effect.die(defect)
+            }),
+          )
         }),
       ).pipe(
         Effect.tapCause((cause) => Effect.logError("Failed to fetch models.dev", { cause: cause })),

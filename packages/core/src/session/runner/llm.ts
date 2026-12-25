@@ -368,7 +368,10 @@ export const layer = Layer.effect(
     }) {
       const hasSteer = yield* SessionInput.hasPending(database, input.sessionID, "steer")
       const hasQueue = hasSteer ? false : yield* SessionInput.hasPending(database, input.sessionID, "queue")
-      if (!input.force && !hasSteer && !hasQueue) return
+      if (!input.force && !hasSteer && !hasQueue) {
+        if (database.storage === "postgres") yield* failInterruptedTools(input.sessionID)
+        return
+      }
       yield* failInterruptedTools(input.sessionID)
       let promotion: SessionInput.Delivery | undefined = hasSteer ? "steer" : hasQueue ? "queue" : undefined
       let shouldRun = input.force || hasSteer || hasQueue

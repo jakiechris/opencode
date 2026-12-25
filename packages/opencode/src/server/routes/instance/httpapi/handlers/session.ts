@@ -1,4 +1,5 @@
 import { PgTenant } from "@opencode-ai/core/database/pg-tenant"
+import { Database } from "@opencode-ai/core/database/database"
 import { PermissionV1 } from "@opencode-ai/core/v1/permission"
 import { Agent } from "@/agent/agent"
 import { SessionV1 } from "@opencode-ai/core/v1/session"
@@ -46,6 +47,7 @@ import {
   UpdatePayload,
 } from "../groups/session"
 import { PermissionNotFoundError } from "../errors"
+import { Collector } from "../middleware/cache-audit"
 import { RequestMetaContext } from "../middleware/tenant"
 import { WorkspaceRoutingQuery } from "../middleware/workspace-routing"
 import * as SessionError from "./session-errors"
@@ -367,9 +369,8 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     // Read per-request parameters from the x-message-meta header and make them
     // sticky on the session. Keys are merged into the existing session
     // metadata (upsert semantics): a later request updates/extends the current
-    // set without deleting keys it doesn't mention. Skills' run commands
-    // receive the merged map as the MESSAGE_METADATA env var (see
-    // ShellTool.shellEnv).
+    // set without deleting keys it doesn't mention. Plugin tool hooks receive
+    // the merged map as input.sessionMetadata.
     const messageMeta = Effect.fn("SessionHttpApi.messageMeta")(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest
       const context = yield* Effect.serviceOption(RequestMetaContext)
@@ -389,9 +390,16 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       const info = yield* requireSession(sessionID)
       const current = info.metadata ?? {}
       const merged = PgTenant.sanitizeMetadata({ ...current, ...meta }) ?? {}
+      const tenant = yield* Effect.serviceOption(PgTenant.TenantContext)
+      const database = yield* Effect.serviceOption(Database.Service)
+      if (database._tag === "Some" && database.value.storage === "postgres") {
+        // PG mode is multi-Pod: persist first so any Pod executing this session
+        // reads the request metadata from the durable session row.
+        yield* session.setMetadata({ sessionID, metadata: merged })
+        return
+      }
       // Keep the value in process for this request so LLM.run does not need a
       // session row round trip; persist it in the background.
-      const tenant = yield* Effect.serviceOption(PgTenant.TenantContext)
       SessionRequestMeta.set(sessionID, merged, tenant._tag === "Some" ? tenant.value : undefined)
       yield* session
         .setMetadata({ sessionID, metadata: merged })
@@ -430,6 +438,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     }) {
       yield* requireSession(ctx.params.sessionID)
       yield* applyMessageMeta(ctx.params.sessionID)
+      const collector = yield* Collector
       yield* promptSvc.prompt({ ...ctx.payload, sessionID: ctx.params.sessionID }).pipe(
         Effect.catchCause((cause) =>
           Effect.gen(function* () {
@@ -440,6 +449,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
             })
           }),
         ),
+        Effect.ensuring(collector ? collector.log("message arrival") : Effect.void),
         Effect.forkIn(scope, { startImmediately: true }),
       )
       return HttpApiSchema.NoContent.make()

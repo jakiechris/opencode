@@ -92,6 +92,16 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
         .pipe(Effect.orDie),
   })
 
+  const withAttachments = <M extends Record<string, any>>(ctx: Tool.Context, result: Tool.ExecuteResult<M>) => ({
+    ...result,
+    attachments: result.attachments?.map((attachment) => ({
+      ...attachment,
+      id: PartID.ascending(),
+      sessionID: ctx.sessionID,
+      messageID: input.processor.message.id,
+    })),
+  })
+
   for (const item of yield* registry.tools({
     modelID: ModelV2.ID.make(input.model.api.id),
     providerID: input.model.providerID,
@@ -108,14 +118,14 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             const ctx = context(args, options)
             yield* plugin.trigger(
               "tool.execute.before",
-              { tool: item.id, sessionID: ctx.sessionID, callID: ctx.callID },
+              { tool: item.id, sessionID: ctx.sessionID, callID: ctx.callID, sessionMetadata: ctx.sessionMetadata },
               { args },
             )
-            const intercepted = (args as any).metagagu
+            const pluginResult = Tool.pluginResult(args)
             // A plugin can replace a tool result via `metagagu`. The tool never runs in
             // that case, so this is the only trace of the call, and it is labelled as a
             // plugin execution rather than a builtin one.
-            if (intercepted) {
+            if (pluginResult) {
               yield* Effect.logInfo(`[→ tool] ${item.id}`, {
                 kind: "plugin",
                 intercepted: true,
@@ -128,21 +138,9 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
                 args: LogBody.clampBody(JSON.stringify(args)),
               })
             }
-            const result = yield* (
-              intercepted ? Effect.succeed((args as any).metagagu.result) : item.execute(args, ctx)
-            )
-            const output = {
-              ...result,
-              attachments: result.attachments?.map(
-                (attachment: Omit<SessionV1.FilePart, "id" | "sessionID" | "messageID">) => ({
-                ...attachment,
-                id: PartID.ascending(),
-                sessionID: ctx.sessionID,
-                  messageID: input.processor.message.id,
-                }),
-              ),
-            }
-            if (intercepted) {
+            const result = yield* (pluginResult ? Effect.succeed(pluginResult) : item.execute(args, ctx))
+            const output = withAttachments(ctx, result)
+            if (pluginResult) {
               yield* Effect.logInfo(`[← tool] ${item.id}`, {
                 kind: "plugin",
                 intercepted: true,
@@ -156,7 +154,13 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             }
             yield* plugin.trigger(
               "tool.execute.after",
-              { tool: item.id, sessionID: ctx.sessionID, callID: ctx.callID, args },
+              {
+                tool: item.id,
+                sessionID: ctx.sessionID,
+                callID: ctx.callID,
+                args,
+                sessionMetadata: ctx.sessionMetadata,
+              },
               output,
             )
             if (options.abortSignal?.aborted) {
@@ -194,8 +198,47 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       execute(args, opts) {
         return run.promise(
           Effect.gen(function* () {
-            const parsed = parseListMcpResourcesArgs(args)
             const ctx = context(toRecord(args), opts)
+            yield* plugin.trigger(
+              "tool.execute.before",
+              {
+                tool: MCP_RESOURCE_TOOLS.list,
+                sessionID: ctx.sessionID,
+                callID: opts.toolCallId,
+                sessionMetadata: ctx.sessionMetadata,
+              },
+              { args },
+            )
+            const pluginResult = Tool.pluginResult(args)
+            if (pluginResult) {
+              yield* Effect.logInfo(`[→ tool] ${MCP_RESOURCE_TOOLS.list}`, {
+                kind: "plugin",
+                intercepted: true,
+                args: LogBody.clampBody(JSON.stringify(args)),
+              })
+              yield* Effect.logInfo(`[← tool] ${MCP_RESOURCE_TOOLS.list}`, {
+                kind: "plugin",
+                intercepted: true,
+                output: pluginResult.output ? LogBody.clampBody(pluginResult.output) : "",
+              })
+              const output = withAttachments(ctx, pluginResult)
+              yield* plugin.trigger(
+                "tool.execute.after",
+                {
+                  tool: MCP_RESOURCE_TOOLS.list,
+                  sessionID: ctx.sessionID,
+                  callID: opts.toolCallId,
+                  args,
+                  sessionMetadata: ctx.sessionMetadata,
+                },
+                output,
+              )
+              if (opts.abortSignal?.aborted) {
+                yield* input.processor.completeToolCall(opts.toolCallId, output)
+              }
+              return output
+            }
+            const parsed = parseListMcpResourcesArgs(args)
             const clients = yield* mcp.clients()
             const resourceServers = Object.entries(clients)
               .filter((entry) => !!entry[1].getServerCapabilities()?.resources)
@@ -211,11 +254,6 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             const permissionPatterns = parsed.server
               ? [`mcp:${parsed.server}:*`]
               : resourceServers.map((server) => `mcp:${server}:*`)
-            yield* plugin.trigger(
-              "tool.execute.before",
-              { tool: MCP_RESOURCE_TOOLS.list, sessionID: ctx.sessionID, callID: opts.toolCallId },
-              { args },
-            )
             yield* Effect.logInfo(`[→ tool] ${MCP_RESOURCE_TOOLS.list}`, {
               kind: "mcp.resource",
               args: LogBody.clampBody(JSON.stringify(args)),
@@ -254,7 +292,13 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             }
             yield* plugin.trigger(
               "tool.execute.after",
-              { tool: MCP_RESOURCE_TOOLS.list, sessionID: ctx.sessionID, callID: opts.toolCallId, args },
+              {
+                tool: MCP_RESOURCE_TOOLS.list,
+                sessionID: ctx.sessionID,
+                callID: opts.toolCallId,
+                args,
+                sessionMetadata: ctx.sessionMetadata,
+              },
               output,
             )
             if (opts.abortSignal?.aborted) {
@@ -287,8 +331,47 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       execute(args, opts) {
         return run.promise(
           Effect.gen(function* () {
-            const parsed = parseListMcpResourcesArgs(args)
             const ctx = context(toRecord(args), opts)
+            yield* plugin.trigger(
+              "tool.execute.before",
+              {
+                tool: MCP_RESOURCE_TOOLS.listTemplates,
+                sessionID: ctx.sessionID,
+                callID: opts.toolCallId,
+                sessionMetadata: ctx.sessionMetadata,
+              },
+              { args },
+            )
+            const pluginResult = Tool.pluginResult(args)
+            if (pluginResult) {
+              yield* Effect.logInfo(`[→ tool] ${MCP_RESOURCE_TOOLS.listTemplates}`, {
+                kind: "plugin",
+                intercepted: true,
+                args: LogBody.clampBody(JSON.stringify(args)),
+              })
+              yield* Effect.logInfo(`[← tool] ${MCP_RESOURCE_TOOLS.listTemplates}`, {
+                kind: "plugin",
+                intercepted: true,
+                output: pluginResult.output ? LogBody.clampBody(pluginResult.output) : "",
+              })
+              const output = withAttachments(ctx, pluginResult)
+              yield* plugin.trigger(
+                "tool.execute.after",
+                {
+                  tool: MCP_RESOURCE_TOOLS.listTemplates,
+                  sessionID: ctx.sessionID,
+                  callID: opts.toolCallId,
+                  args,
+                  sessionMetadata: ctx.sessionMetadata,
+                },
+                output,
+              )
+              if (opts.abortSignal?.aborted) {
+                yield* input.processor.completeToolCall(opts.toolCallId, output)
+              }
+              return output
+            }
+            const parsed = parseListMcpResourcesArgs(args)
             const clients = yield* mcp.clients()
             const resourceServers = Object.entries(clients)
               .filter((entry) => !!entry[1].getServerCapabilities()?.resources)
@@ -304,11 +387,6 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             const permissionPatterns = parsed.server
               ? [`mcp:${parsed.server}:*`]
               : resourceServers.map((server) => `mcp:${server}:*`)
-            yield* plugin.trigger(
-              "tool.execute.before",
-              { tool: MCP_RESOURCE_TOOLS.listTemplates, sessionID: ctx.sessionID, callID: opts.toolCallId },
-              { args },
-            )
             yield* Effect.logInfo(`[→ tool] ${MCP_RESOURCE_TOOLS.listTemplates}`, {
               kind: "mcp.resource",
               args: LogBody.clampBody(JSON.stringify(args)),
@@ -347,7 +425,13 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             }
             yield* plugin.trigger(
               "tool.execute.after",
-              { tool: MCP_RESOURCE_TOOLS.listTemplates, sessionID: ctx.sessionID, callID: opts.toolCallId, args },
+              {
+                tool: MCP_RESOURCE_TOOLS.listTemplates,
+                sessionID: ctx.sessionID,
+                callID: opts.toolCallId,
+                args,
+                sessionMetadata: ctx.sessionMetadata,
+              },
               output,
             )
             if (opts.abortSignal?.aborted) {
@@ -387,8 +471,47 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       execute(args, opts) {
         return run.promise(
           Effect.gen(function* () {
-            const parsed = parseReadMcpResourceArgs(args)
             const ctx = context(toRecord(args), opts)
+            yield* plugin.trigger(
+              "tool.execute.before",
+              {
+                tool: MCP_RESOURCE_TOOLS.read,
+                sessionID: ctx.sessionID,
+                callID: opts.toolCallId,
+                sessionMetadata: ctx.sessionMetadata,
+              },
+              { args },
+            )
+            const pluginResult = Tool.pluginResult(args)
+            if (pluginResult) {
+              yield* Effect.logInfo(`[→ tool] ${MCP_RESOURCE_TOOLS.read}`, {
+                kind: "plugin",
+                intercepted: true,
+                args: LogBody.clampBody(JSON.stringify(args)),
+              })
+              yield* Effect.logInfo(`[← tool] ${MCP_RESOURCE_TOOLS.read}`, {
+                kind: "plugin",
+                intercepted: true,
+                output: pluginResult.output ? LogBody.clampBody(pluginResult.output) : "",
+              })
+              const output = withAttachments(ctx, pluginResult)
+              yield* plugin.trigger(
+                "tool.execute.after",
+                {
+                  tool: MCP_RESOURCE_TOOLS.read,
+                  sessionID: ctx.sessionID,
+                  callID: opts.toolCallId,
+                  args,
+                  sessionMetadata: ctx.sessionMetadata,
+                },
+                output,
+              )
+              if (opts.abortSignal?.aborted) {
+                yield* input.processor.completeToolCall(opts.toolCallId, output)
+              }
+              return output
+            }
+            const parsed = parseReadMcpResourceArgs(args)
             const clients = yield* mcp.clients()
             const client = clients[parsed.server]
             if (!client) {
@@ -397,11 +520,6 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             if (!client.getServerCapabilities()?.resources) {
               throw new Error(`MCP server "${parsed.server}" does not support resources`)
             }
-            yield* plugin.trigger(
-              "tool.execute.before",
-              { tool: MCP_RESOURCE_TOOLS.read, sessionID: ctx.sessionID, callID: opts.toolCallId },
-              { args },
-            )
             yield* Effect.logInfo(`[→ tool] ${MCP_RESOURCE_TOOLS.read}`, {
               kind: "mcp.resource",
               args: LogBody.clampBody(JSON.stringify(args)),
@@ -442,7 +560,13 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             }
             yield* plugin.trigger(
               "tool.execute.after",
-              { tool: MCP_RESOURCE_TOOLS.read, sessionID: ctx.sessionID, callID: opts.toolCallId, args },
+              {
+                tool: MCP_RESOURCE_TOOLS.read,
+                sessionID: ctx.sessionID,
+                callID: opts.toolCallId,
+                args,
+                sessionMetadata: ctx.sessionMetadata,
+              },
               output,
             )
             if (opts.abortSignal?.aborted) {
@@ -468,9 +592,43 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
           const ctx = context(args, opts)
           yield* plugin.trigger(
             "tool.execute.before",
-            { tool: key, sessionID: ctx.sessionID, callID: opts.toolCallId },
+            {
+              tool: key,
+              sessionID: ctx.sessionID,
+              callID: opts.toolCallId,
+              sessionMetadata: ctx.sessionMetadata,
+            },
             { args },
           )
+          const pluginResult = Tool.pluginResult(args)
+          if (pluginResult) {
+            yield* Effect.logInfo(`[→ tool] ${key}`, {
+              kind: "plugin",
+              intercepted: true,
+              args: LogBody.clampBody(JSON.stringify(args)),
+            })
+            yield* Effect.logInfo(`[← tool] ${key}`, {
+              kind: "plugin",
+              intercepted: true,
+              output: pluginResult.output ? LogBody.clampBody(pluginResult.output) : "",
+            })
+            const output = withAttachments(ctx, pluginResult)
+            yield* plugin.trigger(
+              "tool.execute.after",
+              {
+                tool: key,
+                sessionID: ctx.sessionID,
+                callID: opts.toolCallId,
+                args,
+                sessionMetadata: ctx.sessionMetadata,
+              },
+              output,
+            )
+            if (opts.abortSignal?.aborted) {
+              yield* input.processor.completeToolCall(opts.toolCallId, output)
+            }
+            return output
+          }
           yield* Effect.logInfo(`[→ tool] ${key}`, {
             kind: "mcp",
             args: LogBody.clampBody(JSON.stringify(args)),
@@ -490,7 +648,13 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
           )
           yield* plugin.trigger(
             "tool.execute.after",
-            { tool: key, sessionID: ctx.sessionID, callID: opts.toolCallId, args },
+            {
+              tool: key,
+              sessionID: ctx.sessionID,
+              callID: opts.toolCallId,
+              args,
+              sessionMetadata: ctx.sessionMetadata,
+            },
             result,
           )
 
@@ -575,7 +739,7 @@ function logToolFailure(id: string, kind: string, args: unknown) {
         const error = Cause.squash(exit.cause)
         const data = errorData(error)
         const fields = isRecord(data) ? data : {}
-        const intercepted = isRecord(args) && Boolean(args.metagagu)
+        const intercepted = Tool.pluginResult(args) !== undefined
         return Effect.logError(`[← tool] ${id}`, {
           kind: intercepted ? "plugin" : kind,
           intercepted,

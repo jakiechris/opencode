@@ -26,7 +26,12 @@ export const EventHandler = HttpApiBuilder.group(Api, "server.event", (handlers)
           type: "server.connected",
           data: {},
         }
-        const visible = events.all().pipe(
+        // The response body stream is consumed after the handler returns, so carry
+        // the request tenant explicitly instead of relying on ambient context.
+        const all = tenant
+          ? events.all().pipe(Stream.provideService(PgTenant.TenantContext, tenant))
+          : events.all()
+        const visible = all.pipe(
           Stream.filter((event) => PgTenant.matches(tenant, event.tenant)),
         )
         return HttpServerResponse.stream(

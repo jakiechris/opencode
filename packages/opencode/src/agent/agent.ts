@@ -32,6 +32,11 @@ import { PgTenant } from "@opencode-ai/core/database/pg-tenant"
 import { Reference } from "@opencode-ai/core/reference"
 import { Location } from "@opencode-ai/core/location"
 import { PluginV2 } from "@opencode-ai/core/plugin"
+import { Database } from "@opencode-ai/core/database/database"
+import { PgSharedCache } from "@opencode-ai/core/database/pg-shared-cache"
+import { instanceID } from "@opencode-ai/core/runtime-id"
+import type { InstanceContext } from "@/project/instance-context"
+import { ConfigV1 } from "@opencode-ai/core/v1/config/config"
 
 export const Info = Schema.Struct({
   name: Schema.String,
@@ -96,23 +101,31 @@ export const layer = Layer.effect(
     const provider = yield* Provider.Service
     const locations = yield* LocationServiceMap
 
-    const state = yield* InstanceState.make<State>(
-      Effect.fn("Agent.state")(function* (ctx) {
-        const cfg = yield* config.get()
-        const skillDirs = yield* skill.dirs()
-        const locationTenant = Option.getOrUndefined(yield* Effect.serviceOption(PgTenant.TenantContext))
-        const referenceDirs = Object.keys(cfg.references ?? cfg.reference ?? {}).length
-          ? yield* Effect.gen(function* () {
-              yield* (yield* PluginV2.Service).wait(PluginV2.ID.make("core/config-reference"))
-              return (yield* (yield* Reference.Service).list()).map((reference) => reference.path)
-            }).pipe(
-              Effect.provide(
-                locations.get(
-                  locationKey(Location.Ref.make({ directory: AbsolutePath.make(ctx.directory) }), locationTenant),
-                ),
+    const database = Option.getOrUndefined(yield* Effect.serviceOption(Database.Service))
+    const currentTenant = Effect.serviceOption(PgTenant.TenantContext)
+
+    const loadReferenceDirs = Effect.fnUntraced(function* (ctx: InstanceContext, cfg: ConfigV1.Info) {
+      const locationTenant = Option.getOrUndefined(yield* Effect.serviceOption(PgTenant.TenantContext))
+      return Object.keys(cfg.references ?? cfg.reference ?? {}).length
+        ? yield* Effect.gen(function* () {
+            yield* (yield* PluginV2.Service).wait(PluginV2.ID.make("core/config-reference"))
+            return (yield* (yield* Reference.Service).list()).map((reference) => reference.path)
+          }).pipe(
+            Effect.provide(
+              locations.get(
+                locationKey(Location.Ref.make({ directory: AbsolutePath.make(ctx.directory) }), locationTenant),
               ),
-            )
-          : []
+            ),
+          )
+        : []
+    })
+
+    const buildAgents = Effect.fnUntraced(function* (
+      ctx: InstanceContext,
+      cfg: ConfigV1.Info,
+      skillDirs: string[],
+      referenceDirs: string[],
+    ) {
         const whitelistedDirs = [
           Truncate.GLOB,
           path.join(Global.Path.tmp, "*"),
@@ -316,6 +329,10 @@ export const layer = Layer.effect(
           )
         }
 
+      return agents
+    })
+
+    const makeState = (agents: Record<string, Info>): State => {
         const get = Effect.fnUntraced(function* (agent: string) {
           return agents[agent]
         })
@@ -356,21 +373,65 @@ export const layer = Layer.effect(
           defaultInfo,
           defaultAgent,
         } satisfies State
+    }
+
+    const state = yield* InstanceState.make<State>(
+      Effect.fn("Agent.state")(function* (ctx) {
+        const cfg = yield* config.get()
+        const skillDirs = yield* skill.dirs()
+        const referenceDirs = yield* loadReferenceDirs(ctx, cfg)
+        return makeState(yield* buildAgents(ctx, cfg, skillDirs, referenceDirs))
       }),
     )
 
+    const loadState = Effect.fnUntraced(function* () {
+      const tenant = yield* currentTenant
+      if (!database || database.storage !== "postgres" || Option.isNone(tenant)) {
+        return yield* InstanceState.get(state)
+      }
+      const ctx = yield* InstanceState.context
+      const cfg = yield* config.get()
+      const skillDirs = yield* skill.dirs()
+      const referenceDirs = yield* loadReferenceDirs(ctx, cfg)
+      const key = JSON.stringify([path.resolve(ctx.directory), path.resolve(ctx.worktree)])
+      const diskFingerprint = PgSharedCache.fingerprint({
+        schema: 1,
+        directory: path.resolve(ctx.directory),
+        worktree: path.resolve(ctx.worktree),
+        config: cfg,
+        skillDirs,
+        referenceDirs,
+      })
+      const expected = yield* PgSharedCache.effectiveFingerprint(database, key, diskFingerprint)
+      const agents = yield* PgSharedCache.getOrCompute<Record<string, Info>, never, never>(
+        database,
+        {
+          namespace: "agent.derived",
+          cacheKey: key,
+          scopeKey: key,
+          fingerprint: expected,
+          owner: instanceID(),
+        },
+        Effect.gen(function* () {
+          const built = yield* buildAgents(ctx, cfg, skillDirs, referenceDirs)
+          return built
+        }),
+      )
+      return makeState(agents)
+    })
+
     return Service.of({
       get: Effect.fn("Agent.get")(function* (agent: string) {
-        return yield* InstanceState.useEffect(state, (s) => s.get(agent))
+        return yield* (yield* loadState()).get(agent)
       }),
       list: Effect.fn("Agent.list")(function* () {
-        return yield* InstanceState.useEffect(state, (s) => s.list())
+        return yield* (yield* loadState()).list()
       }),
       defaultInfo: Effect.fn("Agent.defaultInfo")(function* () {
-        return yield* InstanceState.useEffect(state, (s) => s.defaultInfo())
+        return yield* (yield* loadState()).defaultInfo()
       }),
       defaultAgent: Effect.fn("Agent.defaultAgent")(function* () {
-        return yield* InstanceState.useEffect(state, (s) => s.defaultAgent())
+        return yield* (yield* loadState()).defaultAgent()
       }),
       generate: Effect.fn("Agent.generate")(function* (input: {
         description: string
@@ -386,7 +447,7 @@ export const layer = Layer.effect(
 
         const system = [PROMPT_GENERATE]
         yield* plugin.trigger("experimental.chat.system.transform", { model: resolved }, { system })
-        const existing = yield* InstanceState.useEffect(state, (s) => s.list())
+        const existing = yield* (yield* loadState()).list()
 
         // TODO: clean this up so provider specific logic doesnt bleed over
         const authInfo = yield* auth.get(model.providerID).pipe(Effect.orDie)
@@ -463,6 +524,7 @@ export const node = LayerNode.make(layer, [
   Skill.node,
   Provider.node,
   locationServiceMapNode,
+  Database.node,
 ])
 
 export * as Agent from "./agent"
