@@ -4,7 +4,6 @@ import type {
   Path,
   PermissionRequest,
   Project,
-  ProviderAuthResponse,
   QuestionRequest,
   Session,
 } from "@opencode-ai/sdk/v2/client"
@@ -27,7 +26,6 @@ type GlobalStore = {
   path: Path
   project: Project[]
   provider: NormalizedProviderListResponse
-  provider_auth: ProviderAuthResponse
   config: Config
   reload: undefined | "pending" | "complete"
 }

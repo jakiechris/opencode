@@ -35,11 +35,6 @@ const namedError = <Name extends string, Fields extends Schema.Struct.Fields>(na
 
 export const OutputLengthError = namedError("MessageOutputLengthError", {})
 
-export const AuthError = namedError("ProviderAuthError", {
-  providerID: Schema.String,
-  message: Schema.String,
-})
-
 export const AbortedError = namedError("MessageAbortedError", { message: Schema.String })
 export const StructuredOutputError = namedError("StructuredOutputError", {
   message: Schema.String,
@@ -383,7 +378,6 @@ export type Part =
   | CompactionPart
 
 const AssistantErrorSchema = Schema.Union([
-  AuthError.EffectSchema,
   namedError("UnknownError", { message: Schema.String, ref: Schema.optional(Schema.String) }).EffectSchema,
   OutputLengthError.EffectSchema,
   AbortedError.EffectSchema,
@@ -523,10 +517,6 @@ const SessionTokens = Schema.Struct({
   }),
 })
 
-const SessionShare = Schema.Struct({
-  url: Schema.String,
-})
-
 const SessionRevert = Schema.Struct({
   messageID: MessageID,
   partID: optionalOmitUndefined(PartID),
@@ -560,7 +550,6 @@ export const SessionInfo = Schema.Struct({
   summary: optionalOmitUndefined(SessionSummary),
   cost: optionalOmitUndefined(Schema.Finite),
   tokens: optionalOmitUndefined(SessionTokens),
-  share: optionalOmitUndefined(SessionShare),
   title: Schema.String,
   agent: optionalOmitUndefined(Schema.String),
   model: optionalOmitUndefined(SessionModel),

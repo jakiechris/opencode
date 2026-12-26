@@ -308,8 +308,6 @@ const { providers, default: defaults } = await client.config.providers()
 | `session.update({ path, body })`                           | Atualizar propriedades da sessão   | Retorna <a href={typesUrl}><code>Session</code></a>                                                                                                                                                                            |
 | `session.init({ path, body })`                             | Analisar app e criar `AGENTS.md`   | Retorna `boolean`                                                                                                                                                                                                              |
 | `session.abort({ path })`                                  | Abortar uma sessão em execução     | Retorna `boolean`                                                                                                                                                                                                              |
-| `session.share({ path })`                                  | Compartilhar sessão                | Retorna <a href={typesUrl}><code>Session</code></a>                                                                                                                                                                            |
-| `session.unshare({ path })`                                | Descompartilhar sessão             | Retorna <a href={typesUrl}><code>Session</code></a>                                                                                                                                                                            |
 | `session.summarize({ path, body })`                        | Resumir sessão                     | Retorna `boolean`                                                                                                                                                                                                              |
 | `session.messages({ path })`                               | Listar mensagens em uma sessão     | Retorna `{ info: `<a href={typesUrl}><code>Message</code></a>`, parts: `<a href={typesUrl}><code>Part[]</code></a>`}[]`                                                                                                        |
 | `session.message({ path })`                                | Obter detalhes da mensagem         | Retorna `{ info: `<a href={typesUrl}><code>Message</code></a>`, parts: `<a href={typesUrl}><code>Part[]</code></a>`}`                                                                                                          |
@@ -420,25 +418,6 @@ await client.tui.appendPrompt({
 
 await client.tui.showToast({
   body: { message: "Task completed", variant: "success" },
-})
-```
-
----
-
-### Autenticação
-
-| Método              | Descrição                           | Resposta  |
-| ------------------- | ----------------------------------- | --------- |
-| `auth.set({ ... })` | Definir credenciais de autenticação | `boolean` |
-
----
-
-#### Exemplos
-
-```javascript
-await client.auth.set({
-  path: { id: "anthropic" },
-  body: { type: "api", key: "your-api-key" },
 })
 ```
 

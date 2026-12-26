@@ -28,16 +28,6 @@ function event(payload: Event, input: { directory: string; project?: string; wor
   }
 }
 
-function vcs(branch: string): Event {
-  return {
-    id: `evt_vcs_${branch}`,
-    type: "vcs.branch.updated",
-    properties: {
-      branch,
-    },
-  }
-}
-
 function update(version: string): Event {
   return {
     id: `evt_update_${version}`,
@@ -105,11 +95,11 @@ describe("useEvent", () => {
     const { app, emit, seen, workspaces } = await mount()
 
     try {
-      emit(event(vcs("main"), { directory: "/tmp/other", project: projectID, workspace: "ws_a" }))
+      emit(event(update("1.0.0"), { directory: "/tmp/other", project: projectID, workspace: "ws_a" }))
 
       await wait(() => seen.length === 1)
 
-      expect(seen).toEqual([vcs("main")])
+      expect(seen).toEqual([update("1.0.0")])
       expect(workspaces).toEqual(["ws_a"])
     } finally {
       app.renderer.destroy()
@@ -121,11 +111,11 @@ describe("useEvent", () => {
 
     try {
       project.workspace.set("ws_a")
-      emit(event(vcs("ws"), { directory: "/tmp/other", project: projectID, workspace: "ws_b" }))
+      emit(event(update("2.0.0"), { directory: "/tmp/other", project: projectID, workspace: "ws_b" }))
 
       await wait(() => seen.length === 1)
 
-      expect(seen).toEqual([vcs("ws")])
+      expect(seen).toEqual([update("2.0.0")])
     } finally {
       app.renderer.destroy()
     }

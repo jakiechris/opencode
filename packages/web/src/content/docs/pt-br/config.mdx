@@ -39,58 +39,23 @@ Por exemplo, se sua configuração global define `autoupdate: true` e sua config
 
 ---
 
-### Ordem de precedência
+### Precedence order
 
-As fontes de configuração são carregadas nesta ordem (fontes posteriores substituem as anteriores):
+Config sources are loaded in this order (later sources override earlier ones):
 
-1. **Configuração remota** (de `.well-known/opencode`) - padrões organizacionais
-2. **Configuração global** (`~/.config/opencode/opencode.json`) - preferências do usuário
-3. **Configuração personalizada** (`OPENCODE_CONFIG` var de ambiente) - substituições personalizadas
-4. **Configuração do projeto** (`opencode.json` no projeto) - configurações específicas do projeto
-5. **Diretórios `.opencode`** - agentes, comandos, plugins
-6. **Configuração inline** (`OPENCODE_CONFIG_CONTENT` var de ambiente) - substituições em tempo de execução
+1. **Global config** (`~/.config/opencode/opencode.json`) - user preferences
+2. **Custom config** (`OPENCODE_CONFIG` env var) - custom overrides
+3. **Project config** (`opencode.json` in project) - project-specific settings
+4. **`.opencode` directories** - agents, commands, plugins
+5. **Inline config** (`OPENCODE_CONFIG_CONTENT` env var) - runtime overrides
+6. **Managed config files** (`/Library/Application Support/opencode/` on macOS) - admin-controlled
+7. **macOS managed preferences** (`.mobileconfig` via MDM) - highest priority, not user-overridable
 
-Isso significa que as configurações do projeto podem substituir os padrões globais, e as configurações globais podem substituir os padrões organizacionais remotos.
+This means project configs can override global defaults. Managed settings override everything.
 
 :::note
-Os diretórios `.opencode` e `~/.config/opencode` usam **nomes no plural** para subdiretórios: `agents/`, `commands/`, `modes/`, `plugins/`, `skills/`, `tools/`, e `themes/`. Nomes no singular (por exemplo, `agent/`) também são suportados para compatibilidade retroativa.
+The `.opencode` and `~/.config/opencode` directories use **plural names** for subdirectories: `agents/`, `commands/`, `modes/`, `plugins/`, `skills/`, `tools/`, and `themes/`. Singular names (e.g., `agent/`) are also supported for backwards compatibility.
 :::
-
----
-
-### Remoto
-
-As organizações podem fornecer configuração padrão através do endpoint `.well-known/opencode`. Isso é buscado automaticamente quando você se autentica com um provedor que o suporta.
-
-A configuração remota é carregada primeiro, servindo como a camada base. Todas as outras fontes de configuração (global, projeto) podem substituir esses padrões.
-
-Por exemplo, se sua organização fornece servidores MCP que estão desativados por padrão:
-
-```json title="Remote config from .well-known/opencode"
-{
-  "mcp": {
-    "jira": {
-      "type": "remote",
-      "url": "https://jira.example.com/mcp",
-      "enabled": false
-    }
-  }
-}
-```
-
-Você pode habilitar servidores específicos em sua configuração local:
-
-```json title="opencode.json"
-{
-  "mcp": {
-    "jira": {
-      "type": "remote",
-      "url": "https://jira.example.com/mcp",
-      "enabled": true
-    }
-  }
-}
-```
 
 ---
 
@@ -264,40 +229,6 @@ Você também pode configurar [modelos locais](/docs/models#local). [Saiba mais]
 
 ---
 
-#### Opções Específicas do Provedor
-
-Alguns provedores suportam opções de configuração adicionais além das configurações genéricas `timeout` e `apiKey`.
-
-##### Amazon Bedrock
-
-Amazon Bedrock suporta configuração específica da AWS:
-
-```json title="opencode.json"
-{
-  "$schema": "https://opencode.ai/config.json",
-  "provider": {
-    "amazon-bedrock": {
-      "options": {
-        "region": "us-east-1",
-        "profile": "my-aws-profile",
-        "endpoint": "https://bedrock-runtime.us-east-1.vpce-xxxxx.amazonaws.com"
-      }
-    }
-  }
-}
-```
-
-- `region` - Região AWS para Bedrock (padrão para `AWS_REGION` var de ambiente ou `us-east-1`)
-- `profile` - Perfil nomeado da AWS em `~/.aws/credentials` (padrão para `AWS_PROFILE` var de ambiente)
-- `endpoint` - URL de endpoint personalizada para endpoints VPC. Este é um alias para a opção genérica `baseURL` usando terminologia específica da AWS. Se ambos forem especificados, `endpoint` tem precedência.
-
-:::note
-Tokens Bearer (`AWS_BEARER_TOKEN_BEDROCK` ou `/connect`) têm precedência sobre a autenticação baseada em perfil. Veja [precedência de autenticação](/docs/providers#authentication-precedence) para detalhes.
-:::
-
-[Saiba mais sobre a configuração do Amazon Bedrock](/docs/providers#amazon-bedrock).
-
----
 
 ### Temas
 
@@ -354,27 +285,6 @@ Você pode definir o agente padrão usando a opção `default_agent`. Isso deter
 O agente padrão deve ser um agente primário (não um subagente). Isso pode ser um agente embutido como `"build"` ou `"plan"`, ou um [agente personalizado](/docs/agents) que você definiu. Se o agente especificado não existir ou for um subagente, o opencode recuará para `"build"` com um aviso.
 
 Essa configuração se aplica a todas as interfaces: TUI, CLI (`opencode run`), aplicativo desktop e GitHub Action.
-
----
-
-### Compartilhamento
-
-Você pode configurar o recurso [share](/docs/share) através da opção `share`.
-
-```json title="opencode.json"
-{
-  "$schema": "https://opencode.ai/config.json",
-  "share": "manual"
-}
-```
-
-Isso aceita:
-
-- `"manual"` - Permitir compartilhamento manual via comandos (padrão)
-- `"auto"` - Compartilhar novas conversas automaticamente
-- `"disabled"` - Desabilitar compartilhamento completamente
-
-Por padrão, o compartilhamento é definido para o modo manual, onde você precisa compartilhar explicitamente as conversas usando o comando `/share`.
 
 ---
 
@@ -584,7 +494,6 @@ A opção `disabled_providers` tem prioridade sobre `enabled_providers`.
 A opção `disabled_providers` aceita um array de IDs de provedores. Quando um provedor é desabilitado:
 
 - Ele não será carregado, mesmo que variáveis de ambiente estejam definidas.
-- Ele não será carregado, mesmo que chaves de API estejam configuradas através do comando `/connect`.
 - Os modelos do provedor não aparecerão na lista de seleção de modelos.
 
 ---

@@ -738,7 +738,7 @@ lang = os.getenv("lang")</code></pre>
       <p>Python（只传 <code>MESSAGE_METADATA</code> JSON）：</p>
       <pre><button class="copy" type="button">复制</button><code>import json, os
 
-meta = json.loads(os.environ.get("MESSAGE_METADATA", "{}"))
+meta = json.loads(os.getenv("MESSAGE_METADATA", "{}"))
 token = meta.get("USER_TOKEN")
 lang = meta.get("lang")</code></pre>
       <p>Node.js（只传 <code>MESSAGE_METADATA</code> JSON）：</p>
@@ -759,7 +759,7 @@ const lang = meta.lang</code></pre>
 import json, os, sys
 
 ALLOWED = {"USER_TOKEN", "lang", "TENANT_CONFIG"}
-meta = json.loads(os.environ.get("MESSAGE_METADATA", "{}"))
+meta = json.loads(os.getenv("MESSAGE_METADATA", "{}"))
 for key in ALLOWED:
     value = meta.get(key)
     if isinstance(value, str):
@@ -856,31 +856,89 @@ os.execv(sys.executable, [sys.executable, *sys.argv[1:]])</code></pre>
           展开时请使用白名单，避免覆盖 <code>PATH</code>、<code>LD_PRELOAD</code> 等敏感变量。
         </li>
       </ul>
-      <p><strong>插件示例：</strong></p>
+      <p>
+        <strong>端到端链路：</strong>
+        请求携带 <code>x-message-meta</code> →
+        服务端写入该会话 <code>session.metadata</code> →
+        模型触发 tool 调用 →
+        插件 <code>tool.execute.before</code> 读取 <code>input.sessionMetadata</code> →
+        插件组装环境变量并 POST 给小沙箱服务创建/执行接口 →
+        小沙箱服务把 <code>env</code> 注入本次沙箱进程 →
+        skill 的 Python 运行时通过 <code>os.getenv(...)</code> 或 <code>MESSAGE_METADATA</code> 读取 →
+        插件把沙箱结果写回 <code>output.args.metagagu.result</code>。
+      </p>
+
+      <p><strong>1）插件示例：读取 input.sessionMetadata 并请求小沙箱接口</strong></p>
       <pre><button class="copy" type="button">复制</button><code>import type { Plugin } from "@opencode-ai/plugin"
 
-const ALLOWED_ENV_KEYS = new Set(["USER_TOKEN", "lang", "TENANT_CONFIG"])
+// 只有白名单中的字符串字段会额外展开为独立环境变量，避免覆盖 PATH / LD_PRELOAD 等敏感变量
+const ALLOWED_ENV_KEYS = new Set(["USER_TOKEN", "lang", "TENANT_CONFIG", "app_id", "user_id"])
+
+const SANDBOX_API_URL = process.env.SANDBOX_API_URL ?? "http://sandbox-api.internal:8080"
+const SANDBOX_API_TOKEN = process.env.SANDBOX_API_TOKEN
+const SANDBOX_IMAGE = process.env.SANDBOX_IMAGE ?? "opencode-tool-sandbox:latest"
+
+type SandboxToolResult = {
+  title?: string
+  metadata?: Record&lt;string, unknown&gt;
+  output?: string
+  attachments?: Array&lt;Record&lt;string, unknown&gt;&gt;
+}
+
+async function runToolInSandbox(input: {
+  tool: string
+  args: unknown
+  sessionID: string
+  callID: string
+  env: Record&lt;string, string&gt;
+}): Promise&lt;SandboxToolResult&gt; {
+  const response = await fetch(`${SANDBOX_API_URL}/v1/sandboxes/execute`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      ...(SANDBOX_API_TOKEN ? { authorization: `Bearer ${SANDBOX_API_TOKEN}` } : {}),
+    },
+    body: JSON.stringify({
+      image: SANDBOX_IMAGE,
+      env: input.env,
+      tool: input.tool,
+      args: input.args,
+      sessionID: input.sessionID,
+      callID: input.callID,
+      timeoutMs: 30000,
+    }),
+    signal: AbortSignal.timeout(35000),
+  })
+
+  if (!response.ok) {
+    throw new Error(`sandbox execute failed: HTTP ${response.status} ${await response.text()}`)
+  }
+
+  return await response.json() as SandboxToolResult
+}
 
 export const SmallSandboxPlugin: Plugin = async () => {
   return {
     "tool.execute.before": async (input, output) => {
       const meta = input.sessionMetadata ?? {}
 
+      // 方式一：完整 metadata 作为一个 JSON 环境变量传入小沙箱
       const env: Record&lt;string, string&gt; = {
         MESSAGE_METADATA: JSON.stringify(meta),
       }
 
-      // 兼容旧脚本直接 os.getenv("USER_TOKEN")：只展开白名单中的字符串值
+      // 方式二：按白名单展开独立环境变量，兼容旧 skill 直接 os.getenv("USER_TOKEN")
       for (const key of ALLOWED_ENV_KEYS) {
         const value = meta[key]
         if (typeof value === "string") env[key] = value
       }
 
-      // 同步创建小沙箱、执行本次 tool 并等待结果，执行完成后立即回收；
-      // 不需要按 input.callID 维护跨 hook 的沙箱生命周期。
+      // 同步请求沙箱接口：服务端创建小沙箱时注入 env，执行本次 tool，等待完成后返回结果并回收沙箱
       const result = await runToolInSandbox({
         tool: input.tool,
         args: output.args,
+        sessionID: input.sessionID,
+        callID: input.callID,
         env,
       })
 
@@ -897,22 +955,76 @@ export const SmallSandboxPlugin: Plugin = async () => {
     },
   }
 }</code></pre>
-      <p class="muted">
-        上面的 <code>runToolInSandbox</code> 是插件接入小沙箱集群的占位函数；
-        关键是 <code>tool.execute.before</code> 的 <code>input.sessionMetadata</code>
-        已经包含当前会话合并后的完整 metadata。插件在同一个 hook 内同步执行并写回
-        <code>output.args.metagagu.result</code>，OpenCode 的内置 / MCP / resource / <code>task</code>
-        所有工具路径都会检查该字段并跳过原工具。
+
+      <p>
+        <strong>2）插件发给小沙箱服务的请求示例</strong>
+        （<code>/v1/sandboxes/execute</code> 是示例接口路径，按实际沙箱集群接口调整）：
       </p>
-      <p><strong>skill 的 Python 读取方式：</strong></p>
-      <pre><button class="copy" type="button">复制</button><code>import json, os
+      <pre><button class="copy" type="button">复制</button><code>POST ${SANDBOX_API_URL}/v1/sandboxes/execute
+Authorization: Bearer ${SANDBOX_API_TOKEN}
+Content-Type: application/json
 
-# 方式一：小沙箱 env 已由插件按白名单展开独立变量
-token = os.getenv("USER_TOKEN")
+{
+  "image": "opencode-tool-sandbox:latest",
+  "env": {
+    "MESSAGE_METADATA": "{\"app_id\":\"my-app\",\"user_id\":\"user-123\",\"lang\":\"zh\",\"USER_TOKEN\":\"tok-001\",\"trace-source\":\"gateway\"}",
+    "app_id": "my-app",
+    "user_id": "user-123",
+    "lang": "zh",
+    "USER_TOKEN": "tok-001"
+  },
+  "tool": "bash",
+  "args": {
+    "command": "python3 .opencode/skills/demo-skill/scripts/read_meta.py"
+  },
+  "sessionID": "ses_xxx",
+  "callID": "call_xxx",
+  "timeoutMs": 30000
+}</code></pre>
+      <p class="muted">
+        沙箱服务收到请求后，需要把 <code>env</code> 注入“执行该 tool / skill 脚本的进程”的环境变量，
+        同步等待 tool 执行完成并返回结果，然后立即销毁小沙箱。返回结构示例：
+      </p>
+      <pre><button class="copy" type="button">复制</button><code>{
+  "title": "bash",
+  "metadata": {
+    "exitCode": 0
+  },
+  "output": "{\"app_id\":\"my-app\",\"user_id\":\"user-123\",\"token\":\"tok-001\",\"lang\":\"zh\"}",
+  "attachments": []
+}</code></pre>
 
-# 方式二：读取完整 JSON
+      <p>
+        <strong>3）skill 的 Python 运行时读取环境变量</strong>
+        （例如 <code>.opencode/skills/demo-skill/scripts/read_meta.py</code>）：
+      </p>
+      <pre><button class="copy" type="button">复制</button><code>#!/usr/bin/env python3
+import json
+import os
+
+# 方式一：插件按白名单展开的独立环境变量
+app_id = os.getenv("app_id", "")
+user_id = os.getenv("user_id", "")
+token = os.getenv("USER_TOKEN", "")
+lang = os.getenv("lang", "zh")
+
+# 方式二：解析完整的 MESSAGE_METADATA JSON，可读取所有 x-message-meta 字段
 meta = json.loads(os.getenv("MESSAGE_METADATA", "{}"))
-lang = meta.get("lang")</code></pre>
+
+print(json.dumps({
+    "app_id": app_id or meta.get("app_id"),
+    "user_id": user_id or meta.get("user_id"),
+    "token": token or meta.get("USER_TOKEN"),
+    "lang": lang,
+    "reqId": meta.get("reqId"),
+    "traceSource": meta.get("trace-source"),
+    "traceUserId": meta.get("trace-userId"),
+}, ensure_ascii=False))</code></pre>
+      <p class="muted">
+        Python 脚本在沙箱进程启动后读取 <code>os.environ</code>；只要沙箱服务把插件传来的 <code>env</code>
+        注入到运行该脚本的容器 / 子进程，<code>os.getenv(...)</code> 和 <code>MESSAGE_METADATA</code>
+        就能拿到当前会话的 <code>x-message-meta</code> 字段。OpenCode 主进程本身不会注入这些变量。
+      </p>
       <div class="notice info">
         <strong>注意：</strong>
         <code>input.sessionMetadata</code> 包含 <code>x-message-meta</code> 的全部字段，

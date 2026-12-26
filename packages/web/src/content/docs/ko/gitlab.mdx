@@ -27,20 +27,31 @@ OpenCode는 일반 GitLab 파이프라인에서 작동합니다. [CI component](
 
 ### Setup
 
-1. OpenCode 인증 JSON을 **Settings** > **CI/CD** > **Variables** 아래의 File 타입 CI 환경 변수로 저장하세요. 반드시 "Masked and hidden"으로 표시하세요.
-2. 아래 내용을 `.gitlab-ci.yml` 파일에 추가하세요.
+1. Add a provider configuration file to the repository, for example `opencode-config/opencode.json`, and provide API keys through masked CI/CD variables.
+
+   ```json title="opencode-config/opencode.json"
+   {
+     "provider": {
+       "anthropic": {
+         "npm": "@ai-sdk/anthropic",
+         "options": { "apiKey": "{env:ANTHROPIC_API_KEY}" }
+       }
+     }
+   }
+   ```
+
+2. Add the following to your `.gitlab-ci.yml` file.
 
    ```yaml title=".gitlab-ci.yml"
    include:
      - component: $CI_SERVER_FQDN/nagyv/gitlab-opencode/opencode@2
        inputs:
          config_dir: ${CI_PROJECT_DIR}/opencode-config
-         auth_json: $OPENCODE_AUTH_JSON # The variable name for your OpenCode authentication JSON
          command: optional-custom-command
          message: "Your prompt here"
    ```
 
-더 많은 입력값과 사용 사례는 이 component의 [docs](https://gitlab.com/explore/catalog/nagyv/gitlab-opencode)에서 확인하세요.
+For more inputs and use cases [check out the docs](https://gitlab.com/explore/catalog/nagyv/gitlab-opencode) for this component.
 
 ---
 
@@ -91,14 +102,18 @@ OpenCode는 GitLab CI/CD 파이프라인에서 실행되며, 설정에 필요한
       - apt-get install --yes glab
       - echo "Configuring glab"
       - echo $GITLAB_HOST
-      - echo "Creating OpenCode auth configuration"
-      - mkdir --parents ~/.local/share/opencode
+      - echo "Creating OpenCode provider configuration"
+      - mkdir --parents ~/.config/opencode
       - |
-        cat > ~/.local/share/opencode/auth.json << EOF
+        cat > ~/.config/opencode/opencode.json <<EOF
         {
-          "anthropic": {
-            "type": "api",
-            "key": "$ANTHROPIC_API_KEY"
+          "provider": {
+            "anthropic": {
+              "npm": "@ai-sdk/anthropic",
+              "options": {
+                "apiKey": "$ANTHROPIC_API_KEY"
+              }
+            }
           }
         }
         EOF

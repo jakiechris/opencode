@@ -99,7 +99,6 @@ type Opts = {
     config?: HostPluginApi["state"]["config"]
     provider?: HostPluginApi["state"]["provider"]
     path?: HostPluginApi["state"]["path"]
-    vcs?: HostPluginApi["state"]["vcs"]
     session?: Partial<HostPluginApi["state"]["session"]>
     part?: HostPluginApi["state"]["part"]
     mcp?: HostPluginApi["state"]["mcp"]
@@ -307,9 +306,6 @@ export function createTuiPluginApi(opts: Opts = {}): HostPluginApi {
       },
       get path() {
         return opts.state?.path ?? { home: "", state: "", config: "", worktree: "", directory: "" }
-      },
-      get vcs() {
-        return opts.state?.vcs
       },
       session: {
         count: opts.state?.session?.count ?? (() => 0),

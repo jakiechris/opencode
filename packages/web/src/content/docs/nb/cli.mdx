@@ -111,54 +111,6 @@ opencode agent list
 
 ---
 
-### auth
-
-Kommando for administrasjon av påloggingsinformasjon og innlogging for leverandører.
-
-```bash
-opencode auth [command]
-```
-
----
-
-#### login
-
-OpenCode drives av leverandørlisten på [Models.dev](https://models.dev), så du kan bruke `opencode auth login` til å konfigurere API-nøkler for enhver leverandør du vil bruke. Dette er lagret i `~/.local/share/opencode/auth.json`.
-
-```bash
-opencode auth login
-```
-
-Når OpenCode starter opp, laster den leverandørene fra filen med påloggingsinformasjon. Og hvis det er noen nøkler definert i miljøene dine eller en `.env`-fil i prosjektet ditt.
-
----
-
-#### list
-
-Viser alle de autentiserte leverandørene som er lagret i filen med påloggingsinformasjon.
-
-```bash
-opencode auth list
-```
-
-Eller bruk kortversjonen.
-
-```bash
-opencode auth ls
-```
-
----
-
-#### logout
-
-Logger deg ut av en leverandør ved å fjerne den fra filen med påloggingsinformasjon.
-
-```bash
-opencode auth logout
-```
-
----
-
 ### github
 
 Administrer GitHub-agenten for depotautomatisering.
@@ -345,7 +297,6 @@ opencode run --attach http://localhost:4096 "Explain async/await in JavaScript"
 | <nobr><code>{"--continue"}</code></nobr> | `-c` | Fortsett siste økt                                                                                 |
 | <nobr><code>{"--session"}</code></nobr>  | `-s` | Økt ID for å fortsette                                                                             |
 | <nobr><code>{"--fork"}</code></nobr>     |      | Forgren økten ved fortsettelse (bruk med `--continue` eller `--session`)                           |
-| <nobr><code>{"--share"}</code></nobr>    |      | Del økten                                                                                          |
 | <nobr><code>{"--model"}</code></nobr>    | `-m` | Modell å bruke i form av leverandør/modell                                                         |
 | <nobr><code>{"--agent"}</code></nobr>    |      | Agent å bruke                                                                                      |
 | <nobr><code>{"--file"}</code></nobr>     | `-f` | Fil(er) som skal legges ved meldingen                                                              |
@@ -442,17 +393,16 @@ Hvis du ikke gir en økt ID, blir du bedt om å velge fra tilgjengelige økter.
 
 ### import
 
-Importer øktdata fra en JSON-fil eller en OpenCode share-URL.
+Import session data from a JSON file.
 
 ```bash
 opencode import <file>
 ```
 
-Du kan importere fra en lokal fil eller en OpenCode share-URL.
+You can import from a local session export JSON file.
 
 ```bash
 opencode import session.json
-opencode import https://opncd.ai/s/abc123
 ```
 
 ---
@@ -564,7 +514,6 @@ OpenCode kan konfigureres ved hjelp av miljøvariabler.
 
 | Variabel                              | Type   | Beskrivelse                                                           |
 | ------------------------------------- | ------ | --------------------------------------------------------------------- |
-| `OPENCODE_AUTO_SHARE`                 | boolsk | Del økter automatisk                                                  |
 | `OPENCODE_GIT_BASH_PATH`              | streng | Bane til Git Bash-kjørbar på Windows                                  |
 | `OPENCODE_CONFIG`                     | streng | Bane til konfigurasjonsfil                                            |
 | `OPENCODE_TUI_CONFIG`                 | streng | Bane til TUI-konfigurasjonsfil                                        |

@@ -38,58 +38,23 @@ description: استخدام ملف إعدادات OpenCode بصيغة JSON.
 
 ---
 
-### ترتيب الأولوية
+### Precedence order
 
-تُحمَّل مصادر الإعدادات بهذا الترتيب (المصادر اللاحقة تتجاوز السابقة):
+Config sources are loaded in this order (later sources override earlier ones):
 
-1. **الإعدادات البعيدة** (من `.well-known/opencode`) - الإعدادات الافتراضية على مستوى المؤسسة
-2. **الإعدادات العامة** (`~/.config/opencode/opencode.json`) - تفضيلات المستخدم
-3. **إعدادات مخصصة** (`OPENCODE_CONFIG` env var) - تجاوزات مخصصة
-4. **إعدادات المشروع** (`opencode.json` داخل المشروع) - إعدادات خاصة بالمشروع
-5. **أدلة `.opencode`** - الوكلاء، الأوامر، الإضافات
-6. **إعدادات ضمنية** (`OPENCODE_CONFIG_CONTENT` env var) - تجاوزات وقت التشغيل
+1. **Global config** (`~/.config/opencode/opencode.json`) - user preferences
+2. **Custom config** (`OPENCODE_CONFIG` env var) - custom overrides
+3. **Project config** (`opencode.json` in project) - project-specific settings
+4. **`.opencode` directories** - agents, commands, plugins
+5. **Inline config** (`OPENCODE_CONFIG_CONTENT` env var) - runtime overrides
+6. **Managed config files** (`/Library/Application Support/opencode/` on macOS) - admin-controlled
+7. **macOS managed preferences** (`.mobileconfig` via MDM) - highest priority, not user-overridable
 
-هذا يعني أن إعدادات المشروع يمكنها تجاوز الإعدادات العامة، وأن الإعدادات العامة يمكنها تجاوز الإعدادات الافتراضية البعيدة على مستوى المؤسسة.
+This means project configs can override global defaults. Managed settings override everything.
 
 :::note
-يستخدم الدليلان `.opencode` و`~/.config/opencode` **أسماء جمع** للأدلة الفرعية: `agents/` و`commands/` و`modes/` و`plugins/` و`skills/` و`tools/` و`themes/`. كما تُدعَم أسماء المفرد (مثل `agent/`) للتوافق مع الإصدارات السابقة.
+The `.opencode` and `~/.config/opencode` directories use **plural names** for subdirectories: `agents/`, `commands/`, `modes/`, `plugins/`, `skills/`, `tools/`, and `themes/`. Singular names (e.g., `agent/`) are also supported for backwards compatibility.
 :::
-
----
-
-### عن بُعد
-
-يمكن للمؤسسات توفير إعدادات افتراضية عبر نقطة النهاية `.well-known/opencode`. يتم جلب ذلك تلقائيًا عندما تقوم بالمصادقة مع مزوّد يدعم هذه الميزة.
-
-تُحمَّل الإعدادات البعيدة أولًا لتكون طبقة الأساس. ويمكن لجميع مصادر الإعدادات الأخرى (العامة، وإعدادات المشروع) تجاوز هذه القيم الافتراضية.
-
-على سبيل المثال، إذا كانت مؤسستك توفر خوادم MCP معطّلة افتراضيًا:
-
-```json title="Remote config from .well-known/opencode"
-{
-  "mcp": {
-    "jira": {
-      "type": "remote",
-      "url": "https://jira.example.com/mcp",
-      "enabled": false
-    }
-  }
-}
-```
-
-يمكنك تفعيل خوادم محددة في إعداداتك المحلية:
-
-```json title="opencode.json"
-{
-  "mcp": {
-    "jira": {
-      "type": "remote",
-      "url": "https://jira.example.com/mcp",
-      "enabled": true
-    }
-  }
-}
-```
 
 ---
 
@@ -97,13 +62,11 @@ description: استخدام ملف إعدادات OpenCode بصيغة JSON.
 
 ضع إعدادات OpenCode العامة في `~/.config/opencode/opencode.json`. استخدم الإعدادات العامة للتفضيلات على مستوى المستخدم مثل السمات، والمزوّدين، أو اختصارات المفاتيح.
 
-تتجاوز الإعدادات العامة القيم الافتراضية البعيدة الخاصة بالمؤسسة.
 
 ---
 
 ### لكل مشروع
 
-أضف `opencode.json` في جذر مشروعك. تمتلك إعدادات المشروع أعلى أولوية بين ملفات الإعدادات القياسية، إذ تتجاوز الإعدادات العامة والبعيدة معًا.
 
 :::tip
 ضع إعدادات المشروع الخاصة في جذر مشروعك.
@@ -263,40 +226,6 @@ opencode run "Hello world"
 
 ---
 
-#### خيارات خاصة بالمزوّد
-
-يدعم بعض المزوّدين خيارات إعداد إضافية تتجاوز الإعدادات العامة مثل `timeout` و`apiKey`.
-
-##### Amazon Bedrock
-
-يدعم Amazon Bedrock إعدادات خاصة بـ AWS:
-
-```json title="opencode.json"
-{
-  "$schema": "https://opencode.ai/config.json",
-  "provider": {
-    "amazon-bedrock": {
-      "options": {
-        "region": "us-east-1",
-        "profile": "my-aws-profile",
-        "endpoint": "https://bedrock-runtime.us-east-1.vpce-xxxxx.amazonaws.com"
-      }
-    }
-  }
-}
-```
-
-- `region` - منطقة AWS لـ Bedrock (الافتراضي: متغير البيئة `AWS_REGION` أو `us-east-1`)
-- `profile` - ملف تعريف AWS المُسمّى من `~/.aws/credentials` (الافتراضي: متغير البيئة `AWS_PROFILE`)
-- `endpoint` - عنوان URL لنقطة نهاية مخصصة لنقاط نهاية VPC. هذا اسم بديل للخيار العام `baseURL` باستخدام مصطلحات AWS. إذا تم تحديدهما معًا، تكون أولوية `endpoint` أعلى.
-
-:::note
-لرموز Bearer (`AWS_BEARER_TOKEN_BEDROCK` أو `/connect`) أولوية أعلى من المصادقة القائمة على ملف التعريف. راجع [أولوية المصادقة](/docs/providers#authentication-precedence) للتفاصيل.
-:::
-
-[تعرف على المزيد حول إعداد Amazon Bedrock](/docs/providers#amazon-bedrock).
-
----
 
 ### السمات
 
@@ -353,27 +282,6 @@ opencode run "Hello world"
 يجب أن يكون الوكيل الافتراضي وكيلًا أساسيًا (وليس وكيلًا فرعيًا). يمكن أن يكون وكيلًا مدمجًا مثل `"build"` أو `"plan"`، أو [وكيلًا مخصصًا](/docs/agents) قمت بتعريفه. إذا لم يكن الوكيل المحدد موجودًا أو كان وكيلًا فرعيًا، فسيعود OpenCode إلى `"build"` مع تحذير.
 
 ينطبق هذا الإعداد على جميع الواجهات: TUI وCLI (`opencode run`) وتطبيق سطح المكتب وGitHub Action.
-
----
-
-### المشاركة
-
-يمكنك ضبط ميزة [share](/docs/share) عبر الخيار `share`.
-
-```json title="opencode.json"
-{
-  "$schema": "https://opencode.ai/config.json",
-  "share": "manual"
-}
-```
-
-يقبل هذا الإعداد القيم التالية:
-
-- `"manual"` - السماح بالمشاركة اليدوية عبر الأوامر (الافتراضي)
-- `"auto"` - مشاركة المحادثات الجديدة تلقائيًا
-- `"disabled"` - تعطيل المشاركة بالكامل
-
-افتراضيًا تكون المشاركة في الوضع اليدوي، حيث تحتاج إلى مشاركة المحادثات صراحةً باستخدام الأمر `/share`.
 
 ---
 
@@ -583,7 +491,6 @@ opencode run "Hello world"
 يقبل الخيار `disabled_providers` مصفوفة من معرفات المزوّدين. عند تعطيل مزوّد:
 
 - لن يتم تحميله حتى لو كانت متغيرات البيئة مضبوطة.
-- لن يتم تحميله حتى لو كانت مفاتيح API مضبوطة عبر الأمر `/connect`.
 - لن تظهر نماذج هذا المزوّد في قائمة اختيار النموذج.
 
 ---

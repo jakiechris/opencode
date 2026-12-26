@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test"
-import { RequestError } from "@agentclientprotocol/sdk"
 import * as ACPError from "../../src/acp/error"
 
 describe("acp.error", () => {
@@ -24,15 +23,6 @@ describe("acp.error", () => {
       code: -32602,
       data: { modelId: "gpt-missing" },
     })
-  })
-
-  test("maps auth required to the SDK auth error", () => {
-    const requestError = ACPError.toRequestError(new ACPError.AuthRequiredError({ providerId: "anthropic" }))
-
-    expect(requestError).toBeInstanceOf(RequestError)
-    expect(requestError.code).toBe(-32000)
-    expect(requestError.message).toBe("Authentication required: provider authentication required")
-    expect(requestError.data).toEqual({ providerId: "anthropic" })
   })
 
   test("maps unsupported operations to method not found", () => {

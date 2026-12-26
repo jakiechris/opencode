@@ -38,58 +38,23 @@ Yapılandırma dosyaları değiştirilmez, birleştirilir. Aşağıdaki yapılan
 
 ---
 
-### Öncelik sırası
+### Precedence order
 
-Yapılandırma kaynakları bu sırayla yüklenir (sonraki kaynaklar öncekileri geçersiz kılar):
+Config sources are loaded in this order (later sources override earlier ones):
 
-1. **Uzak yapılandırma** (`.well-known/opencode`'dan) - kurumsal varsayılanlar
-2. **Genel yapılandırma** (`~/.config/opencode/opencode.json`) - kullanıcı tercihleri
-3. **Özel yapılandırma** (`OPENCODE_CONFIG` env var) - özel geçersiz kılmalar
-4. **Proje yapılandırması** (projedeki `opencode.json`) - projeye özgü ayarlar
-5. **`.opencode` dizinleri** - agent'lar, komutlar, eklentiler
-6. **Satır içi yapılandırma** (`OPENCODE_CONFIG_CONTENT` env var) - çalışma zamanı geçersiz kılmaları
+1. **Global config** (`~/.config/opencode/opencode.json`) - user preferences
+2. **Custom config** (`OPENCODE_CONFIG` env var) - custom overrides
+3. **Project config** (`opencode.json` in project) - project-specific settings
+4. **`.opencode` directories** - agents, commands, plugins
+5. **Inline config** (`OPENCODE_CONFIG_CONTENT` env var) - runtime overrides
+6. **Managed config files** (`/Library/Application Support/opencode/` on macOS) - admin-controlled
+7. **macOS managed preferences** (`.mobileconfig` via MDM) - highest priority, not user-overridable
 
-Bu, proje yapılandırmalarının genel varsayılanları geçersiz kılabileceği ve genel yapılandırmaların uzak organizasyonel varsayılanları geçersiz kılabileceği anlamına gelir.
+This means project configs can override global defaults. Managed settings override everything.
 
 :::note
-`.opencode` ve `~/.config/opencode` dizinleri alt dizinler için **çoğul adlar** kullanır: `agents/`, `commands/`, `modes/`, `plugins/`, `skills/`, `tools/` ve `themes/`. Tekil adlar (örneğin, `agent/`) da geriye dönük uyumluluk açısından desteklenir.
+The `.opencode` and `~/.config/opencode` directories use **plural names** for subdirectories: `agents/`, `commands/`, `modes/`, `plugins/`, `skills/`, `tools/`, and `themes/`. Singular names (e.g., `agent/`) are also supported for backwards compatibility.
 :::
-
----
-
-### Uzak
-
-Kuruluşlar, `.well-known/opencode` uç noktası aracılığıyla varsayılan yapılandırmayı sağlayabilir. Bu, onu destekleyen bir sağlayıcıyla kimlik doğrulaması yaptığınızda otomatik olarak alınır.
-
-Uzak yapılandırma ilk olarak yüklenir ve temel katman görevi görür. Diğer tüm yapılandırma kaynakları (genel, proje) bu varsayılanları geçersiz kılabilir.
-
-Örneğin, kuruluşunuz varsayılan olarak devre dışı bırakılan MCP sunucuları sağlıyorsa:
-
-```json title="Remote config from .well-known/opencode"
-{
-  "mcp": {
-    "jira": {
-      "type": "remote",
-      "url": "https://jira.example.com/mcp",
-      "enabled": false
-    }
-  }
-}
-```
-
-Yerel yapılandırmanızda belirli sunucuları etkinleştirebilirsiniz:
-
-```json title="opencode.json"
-{
-  "mcp": {
-    "jira": {
-      "type": "remote",
-      "url": "https://jira.example.com/mcp",
-      "enabled": true
-    }
-  }
-}
-```
 
 ---
 
@@ -97,13 +62,11 @@ Yerel yapılandırmanızda belirli sunucuları etkinleştirebilirsiniz:
 
 Global opencode yapılandırmanızı `~/.config/opencode/opencode.json` içine yerleştirin. Temalar, sağlayıcılar veya tuş atamaları gibi kullanıcı çapındaki tercihler için genel yapılandırmayı kullanın.
 
-Genel yapılandırma, uzak kurumsal varsayılanları geçersiz kılar.
 
 ---
 
 ### Proje başına
 
-Proje kökünüze `opencode.json` ekleyin. Proje yapılandırması, standart yapılandırma dosyaları arasında en yüksek önceliğe sahiptir; hem genel hem de uzak yapılandırmaları geçersiz kılar.
 
 :::tip
 Projeye özel yapılandırmayı projenizin köküne yerleştirin.
@@ -264,40 +227,6 @@ Ayrıca [local models](/docs/models#local) ayarlayabilirsiniz. [Daha fazla bilgi
 
 ---
 
-#### Sağlayıcıya Özel Seçenekler
-
-Bazı sağlayıcılar genel `timeout` ve `apiKey` ayarlarının ötesinde ek yapılandırma seçeneklerini destekler.
-
-##### Amazon Bedrock
-
-Amazon Bedrock, AWS'a özgü yapılandırmayı destekler:
-
-```json title="opencode.json"
-{
-  "$schema": "https://opencode.ai/config.json",
-  "provider": {
-    "amazon-bedrock": {
-      "options": {
-        "region": "us-east-1",
-        "profile": "my-aws-profile",
-        "endpoint": "https://bedrock-runtime.us-east-1.vpce-xxxxx.amazonaws.com"
-      }
-    }
-  }
-}
-```
-
-- `region` - Bedrock için AWS bölgesi (varsayılanı `AWS_REGION` env var veya `us-east-1`'dir)
-- `profile` - `~/.aws/credentials`'den AWS adlı profil (varsayılanı `AWS_PROFILE` env var'dır)
-- `endpoint` - VPC uç noktaları için özel uç nokta URL. Bu, AWS'e özgü terminolojiyi kullanan genel `baseURL` seçeneğinin takma adıdır. Her ikisi de belirtilirse `endpoint` öncelikli olur.
-
-:::note
-Taşıyıcı belirteçleri (`AWS_BEARER_TOKEN_BEDROCK` veya `/connect`) profil tabanlı kimlik doğrulamaya göre önceliklidir. Ayrıntılar için [authentication precedence](/docs/providers#authentication-precedence)'ye bakın.
-:::
-
-[Amazon Bedrock yapılandırması hakkında daha fazla bilgi](/docs/providers#amazon-bedrock).
-
----
 
 ### Temalar
 
@@ -355,27 +284,6 @@ Agent'ları `~/.config/opencode/agents/` veya `.opencode/agents/` içindeki Mark
 Varsayılan agent, birincil agent olmalıdır (alt agent değil). Bu, `"build"` veya `"plan"` gibi yerleşik bir agent ya da tanımladığınız bir [özel agent](/docs/agents) olabilir. Belirtilen agent mevcut değilse veya bir alt agent ise, opencode bir uyarıyla birlikte `"build"`'ye geri döner.
 
 Bu ayar tüm arayüzler için geçerlidir: TUI, CLI (`opencode run`), masaüstü uygulaması ve GitHub Action.
-
----
-
-### Paylaşma
-
-[share](/docs/share) özelliğini `share` seçeneği aracılığıyla yapılandırabilirsiniz.
-
-```json title="opencode.json"
-{
-  "$schema": "https://opencode.ai/config.json",
-  "share": "manual"
-}
-```
-
-Bu şunları gerektirir:
-
-- `"manual"` - Komutlar aracılığıyla manuel paylaşıma izin ver (varsayılan)
-- `"auto"` - Yeni konuşmaları otomatik olarak paylaş
-- `"disabled"` - Paylaşımı tamamen devre dışı bırak
-
-Varsayılan olarak paylaşım, `/share` komutunu kullanarak konuşmaları açıkça paylaşmanız gereken manuel moda ayarlanmıştır.
 
 ---
 
@@ -585,7 +493,6 @@ Bu, talimat dosyalarına giden bir dizi yolu ve glob desenini alır. [Kurallar h
 `disabled_providers` seçeneği bir dizi sağlayıcı kimliğini kabul eder. Bir sağlayıcı devre dışı bırakıldığında:
 
 - Ortam değişkenleri ayarlanmış olsa bile yüklenmez.
-- API anahtarları `/connect` komutu aracılığıyla yapılandırılsa bile yüklenmeyecektir.
 - Sağlayıcının modelleri, model seçim listesinde görünmez.
 
 ---

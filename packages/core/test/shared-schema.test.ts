@@ -14,10 +14,7 @@ import { SessionInput } from "@opencode-ai/schema/session-input"
 import { SessionMessage } from "@opencode-ai/schema/session-message"
 import { Workspace } from "@opencode-ai/schema/workspace"
 import { Command } from "@opencode-ai/schema/command"
-import { Connection } from "@opencode-ai/schema/connection"
-import { Credential } from "@opencode-ai/schema/credential"
 import { FileSystem } from "@opencode-ai/schema/filesystem"
-import { Integration } from "@opencode-ai/schema/integration"
 import { LLM } from "@opencode-ai/schema/llm"
 import { Permission } from "@opencode-ai/schema/permission"
 import { Reference } from "@opencode-ai/schema/reference"
@@ -28,10 +25,7 @@ import { ProviderV2 } from "@opencode-ai/core/provider"
 test("Core reuses the canonical shared schemas", async () => {
   const [
     coreCommand,
-    coreConnection,
-    coreCredential,
     coreFileSystem,
-    coreIntegration,
     coreLocation,
     coreLLM,
     corePermission,
@@ -45,10 +39,7 @@ test("Core reuses the canonical shared schemas", async () => {
     coreWorkspace,
   ] = await Promise.all([
     import("@opencode-ai/core/command"),
-    import("@opencode-ai/core/integration/connection"),
-    import("@opencode-ai/core/credential"),
     import("@opencode-ai/core/filesystem"),
-    import("@opencode-ai/core/integration"),
     import("@opencode-ai/core/location"),
     import("@opencode-ai/llm"),
     import("@opencode-ai/core/permission"),
@@ -67,28 +58,9 @@ test("Core reuses the canonical shared schemas", async () => {
     [AgentV2.Color, Agent.Color],
     [AgentV2.Info, Agent.Info],
     [coreCommand.Info, Command.Info],
-    [coreConnection.CredentialInfo, Connection.CredentialInfo],
-    [coreConnection.EnvInfo, Connection.EnvInfo],
-    [coreConnection.Info, Connection.Info],
-    [coreCredential.ID, Credential.ID],
-    [coreCredential.OAuth, Credential.OAuth],
-    [coreCredential.Key, Credential.Key],
-    [coreCredential.Value, Credential.Value],
     [coreFileSystem.Entry, FileSystem.Entry],
     [coreFileSystem.Submatch, FileSystem.Submatch],
     [coreFileSystem.Match, FileSystem.Match],
-    [coreIntegration.ID, Integration.ID],
-    [coreIntegration.MethodID, Integration.MethodID],
-    [coreIntegration.When, Integration.When],
-    [coreIntegration.TextPrompt, Integration.TextPrompt],
-    [coreIntegration.SelectPrompt, Integration.SelectPrompt],
-    [coreIntegration.Prompt, Integration.Prompt],
-    [coreIntegration.OAuthMethod, Integration.OAuthMethod],
-    [coreIntegration.KeyMethod, Integration.KeyMethod],
-    [coreIntegration.EnvMethod, Integration.EnvMethod],
-    [coreIntegration.Method, Integration.Method],
-    [coreIntegration.Inputs, Integration.Inputs],
-    [coreIntegration.Ref, Integration.Ref],
     [coreLocation.Ref, Location.Ref],
     [coreLLM.ProviderMetadata, LLM.ProviderMetadata],
     [coreLLM.ToolTextContent, LLM.ToolTextContent],

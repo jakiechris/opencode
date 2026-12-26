@@ -25,10 +25,6 @@ export class InvalidModeError extends Schema.TaggedErrorClass<InvalidModeError>(
   mode: Schema.String,
 }) {}
 
-export class AuthRequiredError extends Schema.TaggedErrorClass<AuthRequiredError>()("ACPAuthRequiredError", {
-  providerId: Schema.optional(Schema.String),
-}) {}
-
 export class UnknownAuthMethodError extends Schema.TaggedErrorClass<UnknownAuthMethodError>()(
   "ACPUnknownAuthMethodError",
   {
@@ -54,7 +50,6 @@ export type Error =
   | InvalidModelError
   | InvalidEffortError
   | InvalidModeError
-  | AuthRequiredError
   | UnknownAuthMethodError
   | UnsupportedOperationError
   | ServiceFailureError
@@ -74,8 +69,6 @@ export function toRequestError(error: Error) {
       return RequestError.invalidParams({ effort: error.effort }, `effort not found: ${error.effort}`)
     case "ACPInvalidModeError":
       return RequestError.invalidParams({ mode: error.mode }, `mode not found: ${error.mode}`)
-    case "ACPAuthRequiredError":
-      return RequestError.authRequired({ providerId: error.providerId }, "provider authentication required")
     case "ACPUnknownAuthMethodError":
       return RequestError.invalidParams({ methodId: error.methodId }, `unknown auth method: ${error.methodId}`)
     case "ACPUnsupportedOperationError":

@@ -882,7 +882,7 @@ export const layer = Layer.effect(
                   if (start === end) {
                     offset = Math.max(start, 1)
                   }
-                  if (end) limit = end - (offset - 1)
+                  if (end) limit = end - ((offset ?? 1) - 1)
                 }
                 const args = { filePath: filepath, offset, limit }
                 const pieces: Draft<SessionV1.Part>[] = [
@@ -1274,7 +1274,8 @@ export const layer = Layer.effect(
           }
           const maxSteps = agent.steps ?? Infinity
           const isLastStep = step >= maxSteps
-          msgs = yield* SessionReminders.apply({ messages: msgs, agent, session }).pipe(
+          const skillGuidance = yield* sys.skills(agent, session.promptProfile)
+          msgs = yield* SessionReminders.apply({ messages: msgs, agent, session, skills: skillGuidance }).pipe(
             Effect.provideService(RuntimeFlags.Service, flags),
             Effect.provideService(FSUtil.Service, fsys),
             Effect.provideService(Session.Service, sessions),
@@ -1354,7 +1355,7 @@ export const layer = Layer.effect(
             // serializing the cold-turn cost.
             const [skills, env, instructions, mcpInstructions, modelMsgs] = yield* Effect.all(
               [
-                sys.skills(agent, session.promptProfile),
+                Effect.succeed(skillGuidance),
                 sys.environment(model, session.promptProfile),
                 instruction.system(session.promptProfile).pipe(Effect.orDie),
                 sys.mcp(agent, session.permission, session.promptProfile),

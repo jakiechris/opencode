@@ -5,7 +5,6 @@ description: ابدأ باستخدام OpenCode.
 
 import { Tabs, TabItem } from "@astrojs/starlight/components"
 import config from "../../../../config.mjs"
-export const console = config.console
 
 [**OpenCode**](/) هو وكيل ترميز بالذكاء الاصطناعي مفتوح المصدر. يتوفر كواجهة terminal، وتطبيق لسطح المكتب، أو إضافة لبيئة تطوير متكاملة (IDE).
 
@@ -130,31 +129,33 @@ curl -fsSL https://opencode.ai/install | bash
 
 ---
 
-## الإعداد
+## Configure
 
-مع OpenCode يمكنك استخدام أي مزود LLM عبر إعداد مفاتيح API الخاصة به.
+OpenCode uses only the providers declared in your `opencode.json` configuration.
 
-إذا كنت جديدا على استخدام مزوّدي LLM، فنوصي باستخدام [OpenCode Zen](/docs/zen).
-إنها قائمة منتقاة من النماذج تم اختبارها والتحقق منها بواسطة فريق OpenCode.
+```json title="opencode.json"
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "myprovider": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "My Provider",
+      "options": {
+        "baseURL": "https://api.myprovider.com/v1",
+        "apiKey": "{env:MY_PROVIDER_API_KEY}"
+      },
+      "models": {
+        "my-model": {
+          "name": "My Model",
+          "limit": { "context": 200000, "output": 65536 }
+        }
+      }
+    }
+  }
+}
+```
 
-1. شغّل الأمر `/connect` في واجهة TUI، واختر opencode، ثم انتقل إلى [opencode.ai/auth](https://opencode.ai/auth).
-
-   ```txt
-   /connect
-   ```
-
-2. سجّل الدخول، وأضف تفاصيل الدفع، ثم انسخ مفتاح API.
-
-3. الصق مفتاح API.
-
-   ```txt
-   ┌ API key
-   │
-   │
-   └ enter
-   ```
-
-بدلا من ذلك يمكنك اختيار أحد المزوّدين الآخرين. [اعرف المزيد](/docs/providers#directory).
+Set the model in your config or select it with `/models`. [Learn more](/docs/providers).
 
 ---
 
@@ -316,24 +317,6 @@ Can you refactor the function in @packages/functions/src/api/index.ts?
 ```bash frame="none"
 /redo
 ```
-
----
-
-## المشاركة
-
-يمكن [مشاركة المحادثات](/docs/share) التي تجريها مع OpenCode مع فريقك.
-
-```bash frame="none"
-/share
-```
-
-سيقوم هذا بإنشاء رابط للمحادثة الحالية ونسخه إلى الحافظة.
-
-:::note
-لا تتم مشاركة المحادثات افتراضيا.
-:::
-
-إليك [مثالا لمحادثة](https://opencode.ai/s/4XP1fce5) مع OpenCode.
 
 ---
 

@@ -25,22 +25,33 @@ Her bruger vi en community-skabt CI/CD-komponent til OpenCode — [nagyv/gitlab-
 
 ---
 
-### Opsætning
+### Setup
 
-1. Gem din OpenCode-autentificering JSON som en filtype CI-miljøvariabel under **Indstillinger** > **CI/CD** > **Variabler**. Sørg for at markere dem som "Maskede og skjulte".
-2. Tilføj følgende til din `.gitlab-ci.yml` fil.
+1. Add a provider configuration file to the repository, for example `opencode-config/opencode.json`, and provide API keys through masked CI/CD variables.
+
+   ```json title="opencode-config/opencode.json"
+   {
+     "provider": {
+       "anthropic": {
+         "npm": "@ai-sdk/anthropic",
+         "options": { "apiKey": "{env:ANTHROPIC_API_KEY}" }
+       }
+     }
+   }
+   ```
+
+2. Add the following to your `.gitlab-ci.yml` file.
 
    ```yaml title=".gitlab-ci.yml"
    include:
      - component: $CI_SERVER_FQDN/nagyv/gitlab-opencode/opencode@2
        inputs:
          config_dir: ${CI_PROJECT_DIR}/opencode-config
-         auth_json: $OPENCODE_AUTH_JSON # The variable name for your OpenCode authentication JSON
          command: optional-custom-command
          message: "Your prompt here"
    ```
 
-For flere input og use cases [check out the docs](https://gitlab.com/explore/catalog/nagyv/gitlab-opencode) for denne komponent.
+For more inputs and use cases [check out the docs](https://gitlab.com/explore/catalog/nagyv/gitlab-opencode) for this component.
 
 ---
 
@@ -91,14 +102,18 @@ Tjek [**GitLab docs**](https://docs.gitlab.com/user/duo_agent_platform/agent_ass
       - apt-get install --yes glab
       - echo "Configuring glab"
       - echo $GITLAB_HOST
-      - echo "Creating OpenCode auth configuration"
-      - mkdir --parents ~/.local/share/opencode
+      - echo "Creating OpenCode provider configuration"
+      - mkdir --parents ~/.config/opencode
       - |
-        cat > ~/.local/share/opencode/auth.json << EOF
+        cat > ~/.config/opencode/opencode.json <<EOF
         {
-          "anthropic": {
-            "type": "api",
-            "key": "$ANTHROPIC_API_KEY"
+          "provider": {
+            "anthropic": {
+              "npm": "@ai-sdk/anthropic",
+              "options": {
+                "apiKey": "$ANTHROPIC_API_KEY"
+              }
+            }
           }
         }
         EOF

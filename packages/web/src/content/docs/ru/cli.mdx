@@ -111,54 +111,6 @@ opencode agent list
 
 ---
 
-### auth
-
-Команда для управления учетными данными и входом в систему для провайдеров.
-
-```bash
-opencode auth [command]
-```
-
----
-
-#### login
-
-opencode использует список провайдеров с [Models.dev](https://models.dev), поэтому вы можете использовать `opencode auth login` для настройки ключей API для любого поставщика, которого вы хотите использовать. Это хранится в `~/.local/share/opencode/auth.json`.
-
-```bash
-opencode auth login
-```
-
-Когда opencode запускается, он загружает поставщиков из файла учетных данных. И если в ваших средах определены какие-либо ключи или файл `.env` в вашем проекте.
-
----
-
-#### list
-
-Перечисляет всех проверенных поставщиков, которые хранятся в файле учетных данных.
-
-```bash
-opencode auth list
-```
-
-Или короткая версия.
-
-```bash
-opencode auth ls
-```
-
----
-
-#### logout
-
-Выключает вас из провайдера, удаляя его из файла учетных данных.
-
-```bash
-opencode auth logout
-```
-
----
-
 ### github
 
 Управляйте агентом GitHub для автоматизации репозитория.
@@ -345,7 +297,6 @@ opencode run --attach http://localhost:4096 "Explain async/await in JavaScript"
 | <nobr><code>{"--continue"}</code></nobr> | `-c`     | Продолжить последний сеанс                                                                       |
 | <nobr><code>{"--session"}</code></nobr>  | `-s`     | Идентификатор сеанса для продолжения                                                             |
 | <nobr><code>{"--fork"}</code></nobr>     |          | Разветвить сеанс при продолжении (используйте с `--continue` или `--session`)                    |
-| <nobr><code>{"--share"}</code></nobr>    |          | Поделиться сеансом                                                                               |
 | <nobr><code>{"--model"}</code></nobr>    | `-m`     | Модель для использования в виде поставщика/модели.                                               |
 | <nobr><code>{"--agent"}</code></nobr>    |          | Агент для использования                                                                          |
 | <nobr><code>{"--file"}</code></nobr>     | `-f`     | Файл(ы) для прикрепления к сообщению                                                             |
@@ -442,17 +393,16 @@ opencode export [sessionID]
 
 ### import
 
-Импортируйте данные сеанса из файла JSON или URL-адреса общего ресурса opencode.
+Import session data from a JSON file.
 
 ```bash
 opencode import <file>
 ```
 
-Вы можете импортировать из локального файла или URL-адреса общего ресурса opencode.
+You can import from a local session export JSON file.
 
 ```bash
 opencode import session.json
-opencode import https://opncd.ai/s/abc123
 ```
 
 ---
@@ -564,7 +514,6 @@ opencode можно настроить с помощью переменных с
 
 | Переменная                            | Тип                 | Описание                                                                         |
 | ------------------------------------- | ------------------- | -------------------------------------------------------------------------------- |
-| `OPENCODE_AUTO_SHARE`                 | логическое значение | Автоматически делиться сеансами                                                  |
 | `OPENCODE_GIT_BASH_PATH`              | строка              | Путь к исполняемому файлу Git Bash в Windows                                     |
 | `OPENCODE_CONFIG`                     | строка              | Путь к файлу конфигурации                                                        |
 | `OPENCODE_TUI_CONFIG`                 | строка              | Путь к файлу конфигурации TUI                                                    |

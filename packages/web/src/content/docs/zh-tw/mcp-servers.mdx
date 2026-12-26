@@ -44,27 +44,6 @@ MCP 伺服器會佔用您的上下文空間，所以請謹慎選擇啟用哪些�
 
 ---
 
-### 覆寫遠端預設值
-
-組織可以透過其 `.well-known/opencode` 端點提供預設的 MCP 伺服器。這些伺服器可能預設處於停用狀態，允許使用者按需啟用。
-
-要啟用組織遠端設定中的某個伺服器，請在本地設定中新增該伺服器並設定 `enabled: true`：
-
-```json title="opencode.json"
-{
-  "$schema": "https://opencode.ai/config.json",
-  "mcp": {
-    "jira": {
-      "type": "remote",
-      "url": "https://jira.example.com/mcp",
-      "enabled": true
-    }
-  }
-}
-```
-
-本地設定值會覆寫遠端預設值。詳情請參閱[設定優先順序](/docs/config#precedence-order)。
-
 ---
 
 ## 本地
@@ -237,8 +216,6 @@ opencode mcp list
 ```bash
 opencode mcp logout my-oauth-server
 ```
-
-`mcp auth` 指令會開啟瀏覽器進行授權。授權完成後，OpenCode 會將 Token 安全地儲存在 `~/.local/share/opencode/mcp-auth.json` 中。
 
 ---
 

@@ -4,7 +4,6 @@ import { Policy } from "./policy"
 import { Config } from "./config"
 import { PluginV2 } from "./plugin"
 import { Catalog } from "./catalog"
-import { Integration } from "./integration"
 import { CommandV2 } from "./command"
 import { AgentV2 } from "./agent"
 import { PluginInternal } from "./plugin/internal"
@@ -12,7 +11,6 @@ import { Project } from "./project"
 import { ProjectCopy } from "./project/copy"
 import { ProjectDirectories } from "./project/directories"
 import { EventV2 } from "./event"
-import { Credential } from "./credential"
 import { Npm } from "./npm"
 import { ModelsDev } from "./models-dev"
 import { FSUtil } from "./fs-util"
@@ -82,7 +80,6 @@ export class LocationServiceMap extends LayerMap.Service<LocationServiceMap>()("
       Reference.locationLayer,
       PluginV2.locationLayer,
       Catalog.locationLayer,
-      Integration.locationLayer,
       CommandV2.locationLayer,
       AgentV2.locationLayer,
       PluginInternal.locationLayer,
@@ -146,7 +143,6 @@ export class LocationServiceMap extends LayerMap.Service<LocationServiceMap>()("
   dependencies: [
     Project.defaultLayer,
     EventV2.defaultLayer,
-    Credential.defaultLayer,
     Npm.defaultLayer,
     ModelsDev.defaultLayer,
     FSUtil.defaultLayer,

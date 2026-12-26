@@ -5,9 +5,7 @@ import * as Socket from "effect/unstable/socket/Socket"
 import { FSUtil } from "@opencode-ai/core/fs-util"
 import * as Observability from "@opencode-ai/core/observability"
 import { Agent } from "@/agent/agent"
-import { Auth } from "@/auth"
 import { BackgroundJob } from "@/background/job"
-import { Account } from "@/account/account"
 import { Command } from "@/command"
 import { Config } from "@/config/config"
 import { Workspace } from "@/control-plane/workspace"
@@ -21,7 +19,6 @@ import { Plugin } from "@/plugin"
 import { PluginPtyEnvironment } from "@/plugin/pty-environment"
 import { InstanceStore } from "@/project/instance-store"
 import { Project } from "@/project/project"
-import { ProviderAuth } from "@/provider/auth"
 import { Provider } from "@/provider/provider"
 import { Question } from "@/question"
 import { SessionCompaction } from "@/session/compaction"
@@ -35,8 +32,6 @@ import { Session } from "@/session/session"
 import { SessionStatus } from "@/session/status"
 import { SessionSummary } from "@/session/summary"
 import { Todo } from "@/session/todo"
-import { SessionShare } from "@/share/session"
-import { ShareNext } from "@/share/share-next"
 import { Skill } from "@/skill"
 import { Discovery } from "@/skill/discovery"
 import { Storage } from "@/storage/storage"
@@ -202,8 +197,6 @@ const app = LayerNode.group([
   { ...Npm.node, name: "Npm" },
   { ...FSUtil.node, name: "FSUtil" },
   { ...Database.node, name: "Database" },
-  { ...Account.node, name: "Account" },
-  { ...Auth.node, name: "Auth" },
   { ...Config.node, name: "Config" },
   { ...Env.node, name: "Env" },
   { ...Ripgrep.node, name: "Ripgrep" },
@@ -211,7 +204,6 @@ const app = LayerNode.group([
   { ...Plugin.node, name: "Plugin" },
   { ...ModelsDev.node, name: "ModelsDev" },
   { ...Provider.node, name: "Provider" },
-  { ...ProviderAuth.node, name: "ProviderAuth" },
   { ...Agent.node, name: "Agent" },
   { ...Skill.node, name: "Skill" },
   { ...Discovery.node, name: "Discovery" },
@@ -240,8 +232,6 @@ const app = LayerNode.group([
   { ...Project.node, name: "Project" },
   { ...Workspace.node, name: "Workspace" },
   { ...Installation.node, name: "Installation" },
-  { ...ShareNext.node, name: "ShareNext" },
-  { ...SessionShare.node, name: "SessionShare" },
   { ...InstanceStore.node, name: "InstanceStore" },
   { ...httpClient, name: "httpClient" },
   { ...EventV2.node, name: "EventV2" },

@@ -9,7 +9,6 @@ import { showToast } from "@/utils/toast"
 import { type Accessor, batch, For } from "solid-js"
 import { createStore, produce } from "solid-js/store"
 import { Link } from "@/components/link"
-import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
 import { useLanguage } from "@/context/language"
 import { type FormState, headerRow, modelRow, validateCustomProvider } from "./dialog-custom-provider-form"
@@ -23,7 +22,6 @@ type Props = {
 export function DialogCustomProvider(props: Props) {
   const dialog = useDialog()
   const serverSync = useServerSync()
-  const serverSDK = useServerSDK()
   const language = useLanguage()
 
   const [form, setForm] = createStore<FormState>({
@@ -121,16 +119,6 @@ export function DialogCustomProvider(props: Props) {
     mutationFn: async (result: NonNullable<ReturnType<typeof validate>>) => {
       const disabledProviders = serverSync().data.config.disabled_providers ?? []
       const nextDisabled = disabledProviders.filter((id) => id !== result.providerID)
-
-      if (result.key) {
-        await serverSDK().client.auth.set({
-          providerID: result.providerID,
-          auth: {
-            type: "api",
-            key: result.key,
-          },
-        })
-      }
 
       await serverSync().updateConfig({
         provider: { [result.providerID]: result.config },

@@ -14,8 +14,6 @@ const {
 const isDocs = base === "" ? true : slug === base || slug.startsWith(`${base}/`)
 const t = Astro.locals.t as (key: string) => string
 const titleSuffix = t("app.head.titleSuffix")
-const shareSlug = base === "" ? "s" : `${base}/s`
-const isShare = slug === shareSlug || slug.startsWith(`${shareSlug}/`)
 const isHome = slug === "" || slug === base
 
 let encodedTitle = '';
@@ -48,7 +46,5 @@ if (isDocs) {
 
 <Default {...Astro.props}><slot /></Default>
 
-{ !isShare && (
-  <meta property="og:image" content={ogImage} />
-  <meta property="twitter:image" content={ogImage} />
-)}
+<meta property="og:image" content={ogImage} />
+<meta property="twitter:image" content={ogImage} />

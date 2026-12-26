@@ -137,9 +137,6 @@ El servidor opencode expone las siguientes API.
 | Método | Ruta                             | Descripción                                              | Respuesta                                                                            |
 | ------ | -------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------ |
 | `GET`  | `/provider`                      | Listar todos los proveedores                             | `{ all: `<a href={typesUrl}>Proveedor[]</a>`, default: {...}, connected: string[] }` |
-| `GET`  | `/provider/auth`                 | Obtener métodos de autenticación de proveedores          | `{ [providerID: string]: `<a href={typesUrl}>ProviderAuthMethod[]</a>` }`            |
-| `POST` | `/provider/{id}/oauth/authorize` | Autorizar a un proveedor usando OAuth                    | <a href={typesUrl}><code>ProviderAuthAuthorization</code></a>                        |
-| `POST` | `/provider/{id}/oauth/callback`  | Manejar la devolución de llamada OAuth para un proveedor | `boolean`                                                                            |
 
 ---
 
@@ -158,8 +155,6 @@ El servidor opencode expone las siguientes API.
 | `POST`   | `/session/:id/init`                      | Analizar aplicación y crear `AGENTS.md`                | cuerpo: `{ messageID, providerID, modelID }`, devuelve `boolean`                      |
 | `POST`   | `/session/:id/fork`                      | Bifurca una sesión existente en un mensaje             | cuerpo: `{ messageID? }`, devuelve <a href={typesUrl}><code>Session</code></a>        |
 | `POST`   | `/session/:id/abort`                     | Cancelar una sesión en ejecución                       | Devuelve `boolean`                                                                    |
-| `POST`   | `/session/:id/share`                     | Compartir una sesión                                   | Devuelve <a href={typesUrl}><code>Session</code></a>                                  |
-| `DELETE` | `/session/:id/share`                     | Dejar de compartir una sesión                          | Devuelve <a href={typesUrl}><code>Session</code></a>                                  |
 | `GET`    | `/session/:id/diff`                      | Obtenga la diferencia para esta sesión                 | consulta: `messageID?`, devuelve <a href={typesUrl}><code>FileDiff[]</code></a>       |
 | `POST`   | `/session/:id/summarize`                 | Resumir la sesión                                      | cuerpo: `{ providerID, modelID }`, devuelve `boolean`                                 |
 | `POST`   | `/session/:id/revert`                    | Revertir un mensaje                                    | cuerpo: `{ messageID, partID? }`, devuelve `boolean`                                  |
@@ -268,7 +263,6 @@ El servidor opencode expone las siguientes API.
 
 | Método | Ruta        | Descripción                                                                                     | Respuesta |
 | ------ | ----------- | ----------------------------------------------------------------------------------------------- | --------- |
-| `PUT`  | `/auth/:id` | Establecer credenciales de autenticación. El cuerpo debe coincidir con el esquema del proveedor | `boolean` |
 
 ---
 

@@ -29,7 +29,6 @@ OpenCode pohranjuje podatke o sesiji i druge podatke aplikacije na disku na:
 
 Ovaj direktorij sadrži:
 
-- `auth.json` - ​​Podaci o autentifikaciji kao što su API ključevi, OAuth tokeni
 - `log/` - ​​Dnevnici aplikacije
 - `project/` - ​​Podaci specifični za projekat kao što su podaci o sesiji i poruci
   - Ako je projekat unutar Git repo-a, on je pohranjen u `./<project-slug>/storage/`
@@ -203,50 +202,50 @@ Evo nekih uobičajenih problema i kako ih riješiti.
 
 ---
 
-### Problemi s autentifikacijom
+### Provider configuration issues
 
-1. Pokušajte ponovo autentifikovati sa naredbom `/connect` u TUI
-2. Provjerite da li su vaši API ključevi važeći
-3. Uvjerite se da vaša mreža dozvoljava veze s API-jem provajdera
+1. Verify the provider is declared in `opencode.json` and enabled
+2. Check that your API key is valid and supplied through the provider's `env` or `options.apiKey`
+3. Ensure your network allows connections to the provider's API
 
 ---
 
-### Model nije dostupan
+### Model not available
 
-1. Provjerite jeste li se autentifikovali kod provajdera
-2. Provjerite je li naziv modela u vašoj konfiguraciji tačan
-3. Neki modeli mogu zahtijevati poseban pristup ili pretplate
+1. Check that the provider is declared in `opencode.json` and its API key is configured
+2. Verify the model name in your config is correct
+3. Some models may require specific access or subscriptions
 
-Ako naiđete na `ProviderModelNotFoundError` najvjerovatnije niste u pravu
-referenciranje modela negdje.
-Modele treba referencirati ovako: `<providerId>/<modelId>`
+If you encounter `ProviderModelNotFoundError` you are most likely incorrectly
+referencing a model somewhere.
+Models should be referenced like so: `<providerId>/<modelId>`
 
-primjeri:
+Examples:
 
 - `openai/gpt-4.1`
 - `openrouter/google/gemini-2.5-flash`
-- `opencode/kimi-k2`
 
-Da saznate kojim modelima imate pristup, pokrenite `opencode models`
+To figure out what models you have access to, run `opencode models`
 
 ---
 
 ### ProviderInitError
 
-Ako naiđete na grešku ProviderInitError, vjerovatno imate nevažeću ili oštećenu konfiguraciju.
+If you encounter a ProviderInitError, you likely have an invalid or corrupted configuration.
 
-Da biste ovo riješili:
+To resolve this:
 
-1. Prvo provjerite da li je vaš provajder ispravno postavljen slijedeći [vodič za pružatelje](/docs/providers)
-2. Ako se problem nastavi, pokušajte obrisati pohranjenu konfiguraciju:
+1. First, verify your provider is set up correctly by following the [providers guide](/docs/providers)
+2. Check the provider's `npm`, `options.baseURL`, and API key configuration in `opencode.json`
+3. If the issue persists, clear the cached provider packages:
 
-```bash
-   rm -rf ~/.local/share/opencode
-```
+   ```bash
+   rm -rf ~/.cache/opencode
+   ```
 
-Na Windows-u pritisnite `WIN+R` i izbrišite: `%USERPROFILE%\.local\share\opencode`
+   On Windows, press `WIN+R` and delete: `%USERPROFILE%\.cache\opencode`
 
-3. Ponovo izvršite autentifikaciju kod svog provajdera koristeći naredbu `/connect` u TUI.
+4. Restart opencode.
 
 ---
 

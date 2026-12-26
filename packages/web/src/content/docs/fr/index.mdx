@@ -5,7 +5,6 @@ description: Commencez avec OpenCode.
 
 import { Tabs, TabItem } from "@astrojs/starlight/components"
 import config from "../../../../config.mjs"
-export const console = config.console
 
 [**OpenCode**](/) est un agent de codage d'IA open source. Il est disponible sous forme d'interface basée sur un terminal, d'application de bureau ou d'extension IDE.
 
@@ -130,31 +129,33 @@ Vous pouvez également récupérer le binaire dans les [Releases](https://github
 
 ---
 
-## Configuration
+## Configure
 
-Avec OpenCode, vous pouvez utiliser n'importe quel fournisseur de LLM en configurant ses clés API.
+OpenCode uses only the providers declared in your `opencode.json` configuration.
 
-Si vous débutez avec les fournisseurs de LLM, nous vous recommandons d'utiliser [OpenCode Zen](/docs/zen).
-C'est une liste curée de modèles qui ont été testés et vérifiés par l'équipe OpenCode.
+```json title="opencode.json"
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "myprovider": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "My Provider",
+      "options": {
+        "baseURL": "https://api.myprovider.com/v1",
+        "apiKey": "{env:MY_PROVIDER_API_KEY}"
+      },
+      "models": {
+        "my-model": {
+          "name": "My Model",
+          "limit": { "context": 200000, "output": 65536 }
+        }
+      }
+    }
+  }
+}
+```
 
-1. Exécutez la commande `/connect` dans le TUI, sélectionnez opencode et allez sur [opencode.ai/auth](https://opencode.ai/auth).
-
-   ```txt
-   /connect
-   ```
-
-2. Connectez-vous, ajoutez vos informations de facturation et copiez votre clé API.
-
-3. Collez votre clé API.
-
-   ```txt
-   ┌ API key
-   │
-   │
-   └ enter
-   ```
-
-Vous pouvez également sélectionner l'un des autres fournisseurs. [En savoir plus](/docs/providers#directory).
+Set the model in your config or select it with `/models`. [Learn more](/docs/providers).
 
 ---
 
@@ -316,24 +317,6 @@ Ou vous **pouvez refaire** les modifications à l'aide de la commande `/redo`.
 ```bash frame="none"
 /redo
 ```
-
----
-
-## Partager
-
-Les conversations que vous avez avec OpenCode peuvent être [partagées avec votre équipe](/docs/share).
-
-```bash frame="none"
-/share
-```
-
-Cela créera un lien vers la conversation en cours et le copiera dans votre presse-papiers.
-
-:::note
-Les conversations ne sont pas partagées par défaut.
-:::
-
-Voici un [exemple de conversation](https://opencode.ai/s/4XP1fce5) avec OpenCode.
 
 ---
 

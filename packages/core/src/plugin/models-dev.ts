@@ -1,5 +1,6 @@
 import { define } from "./internal"
 import { Effect, Option, Stream } from "effect"
+import { Config } from "../config"
 import { EventV2 } from "../event"
 import { ModelV2 } from "../model"
 import { ModelsDev } from "../models-dev"
@@ -50,44 +51,37 @@ export const ModelsDevPlugin = define({
   id: "models-dev",
   effect: Effect.fn(function* (ctx) {
     const modelsDev = yield* ModelsDev.Service
+    const config = yield* Config.Service
     const events = yield* EventV2.Service
     const tenant = Option.getOrUndefined(yield* Effect.serviceOption(PgTenant.TenantContext))
-    yield* ctx.integration.transform(
-      Effect.fn(function* (integrations) {
-        const data = yield* modelsDev.get()
-        for (const item of Object.values(data)) {
-          if (item.env.length === 0) continue
-          const integrationID = item.id
-          integrations.update(integrationID, (integration) => (integration.name = item.name))
-          integrations.method.update({
-            integrationID,
-            method: { type: "key" },
-          })
-          integrations.method.update({
-            integrationID,
-            method: { type: "env", names: [...item.env] },
-          })
-        }
-      }),
-    )
     yield* ctx.catalog.transform(
       Effect.fn(function* (catalog) {
+        const entries = yield* config.entries()
+        const configured = new Set(
+          entries
+            .filter((entry): entry is Config.Document => entry.type === "document")
+            .flatMap((entry) => Object.keys(entry.info.providers ?? {})),
+        )
+        if (configured.size === 0) return
         const data = yield* modelsDev.get()
         for (const item of Object.values(data)) {
+          if (!configured.has(item.id)) continue
           const providerID = ProviderV2.ID.make(item.id)
           catalog.provider.update(providerID, (provider) => {
             provider.name = item.name
-            provider.api = item.npm
-              ? {
-                  type: "aisdk",
-                  package: item.npm,
-                  url: item.api,
-                }
-              : {
-                  type: "native",
-                  url: item.api,
-                  settings: {},
-                }
+            if (provider.api.type === "native" && !provider.api.url && Object.keys(provider.api.settings).length === 0) {
+              provider.api = item.npm
+                ? {
+                    type: "aisdk",
+                    package: item.npm,
+                    url: item.api,
+                  }
+                : {
+                    type: "native",
+                    url: item.api,
+                    settings: {},
+                  }
+            }
           })
 
           for (const model of Object.values(item.models)) {
@@ -130,7 +124,7 @@ export const ModelsDevPlugin = define({
     )
     yield* events.subscribe(ModelsDev.Event.Refreshed).pipe(
       Stream.filter((event) => PgTenant.matches(tenant, event.tenant)),
-      Stream.runForEach(() => ctx.integration.reload().pipe(Effect.andThen(ctx.catalog.reload()))),
+      Stream.runForEach(() => ctx.catalog.reload()),
       Effect.forkScoped({ startImmediately: true }),
     )
   }),

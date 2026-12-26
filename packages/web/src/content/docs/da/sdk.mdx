@@ -308,8 +308,6 @@ const { providers, default: defaults } = await client.config.providers()
 | `session.update({ path, body })`                           | Opdater sessionegenskaper         | Returnerer <a href={typesUrl}><code>Session</code></a>                                                                                                                                                                             |
 | `session.init({ path, body })`                             | Analyser appen og lag `AGENTS.md` | Returnerer `boolean`                                                                                                                                                                                                               |
 | `session.abort({ path })`                                  | Avbryt en løpesession             | Returnerer `boolean`                                                                                                                                                                                                               |
-| `session.share({ path })`                                  | Del sessionen                     | Returnerer <a href={typesUrl}><code>Session</code></a>                                                                                                                                                                             |
-| `session.unshare({ path })`                                | Slutt at dele sessionen           | Returnerer <a href={typesUrl}><code>Session</code></a>                                                                                                                                                                             |
 | `session.summarize({ path, body })`                        | Oppsummer sessionen               | Returnerer `boolean`                                                                                                                                                                                                               |
 | `session.messages({ path })`                               | Liste meldinger i en session      | Returnerer `{ info: `<a href={typesUrl}><code>Message</code></a>`, parts: `<a href={typesUrl}><code>Part[]</code></a>`}[]`                                                                                                         |
 | `session.message({ path })`                                | Få meldingsdetaljer               | Returnerer `{ info: `<a href={typesUrl}><code>Message</code></a>`, parts: `<a href={typesUrl}><code>Part[]</code></a>`}`                                                                                                           |
@@ -420,25 +418,6 @@ await client.tui.appendPrompt({
 
 await client.tui.showToast({
   body: { message: "Task completed", variant: "success" },
-})
-```
-
----
-
-### Godkendelse
-
-| Metode              | Beskrivelse                     | Svar      |
-| ------------------- | ------------------------------- | --------- |
-| `auth.set({ ... })` | Angi autentiseringslegitimasjon | `boolean` |
-
----
-
-#### Eksempler
-
-```javascript
-await client.auth.set({
-  path: { id: "anthropic" },
-  body: { type: "api", key: "your-api-key" },
 })
 ```
 

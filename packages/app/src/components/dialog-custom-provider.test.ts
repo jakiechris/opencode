@@ -26,7 +26,6 @@ describe("validateCustomProvider", () => {
     expect(result.result).toEqual({
       providerID: "custom-provider",
       name: "Custom Provider",
-      key: undefined,
       config: {
         npm: "@ai-sdk/openai-compatible",
         name: "Custom Provider",

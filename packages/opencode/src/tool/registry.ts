@@ -21,6 +21,7 @@ import type { JSONSchema7, JSONSchema7Definition } from "@ai-sdk/provider"
 import { Schema } from "effect"
 import z from "zod"
 import { Plugin } from "../plugin"
+import type { ToolContext, ToolDefinition } from "@opencode-ai/plugin"
 import { Provider } from "@/provider/provider"
 
 import { WebSearchTool } from "./websearch"
@@ -129,7 +130,7 @@ export const layer = Layer.effect(
                 // Bridge the host's Effect-based `ask` into a Promise-returning
                 // function for the plugin to make sure context persists
                 const bridge = yield* EffectBridge.make()
-                const pluginCtx: PluginToolContext = {
+                const pluginCtx: ToolContext = {
                   ...toolCtx,
                   ask: (req) => bridge.promise(toolCtx.ask(req)),
                   directory: ctx.directory,

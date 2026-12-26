@@ -2,7 +2,6 @@ import {
   type AgentSideConnection,
   type AuthenticateRequest,
   type AuthenticateResponse,
-  type AuthMethod,
   type CancelNotification,
   type CloseSessionRequest,
   type CloseSessionResponse,
@@ -44,8 +43,6 @@ import { ProviderV2 } from "@opencode-ai/core/provider"
 import { ModelV2 } from "@opencode-ai/core/model"
 import { Provider } from "@/provider/provider"
 import type { Command } from "@/command"
-
-export const AuthMethodID = "opencode-login"
 
 export type Error = ACPError.Error
 type ServiceConnection = Pick<AgentSideConnection, "sessionUpdate"> &
@@ -90,21 +87,6 @@ export function make(input: {
 
   const initialize = Effect.fn("ACP.initialize")(function* (params: InitializeRequest) {
     const started = performance.now()
-    const authMethod: AuthMethod = {
-      description: "Run `opencode auth login` in the terminal",
-      name: "Login with opencode",
-      id: AuthMethodID,
-    }
-
-    if (params.clientCapabilities?._meta?.["terminal-auth"] === true) {
-      authMethod._meta = {
-        "terminal-auth": {
-          command: "opencode",
-          args: ["auth", "login"],
-          label: "OpenCode Login",
-        },
-      }
-    }
 
     const response = {
       protocolVersion: 1,
@@ -125,7 +107,6 @@ export function make(input: {
           resume: {},
         },
       },
-      authMethods: [authMethod],
       agentInfo: {
         name: "OpenCode",
         version: InstallationVersion,
@@ -136,10 +117,7 @@ export function make(input: {
   })
 
   const authenticate = Effect.fn("ACP.authenticate")(function* (params: AuthenticateRequest) {
-    if (params.methodId !== AuthMethodID) {
-      return yield* new ACPError.UnknownAuthMethodError({ methodId: params.methodId })
-    }
-    return {}
+    return yield* new ACPError.UnknownAuthMethodError({ methodId: params.methodId })
   })
 
   const directorySnapshot = Effect.fn("ACP.directorySnapshot")(function* (cwd: string) {
@@ -1007,9 +985,6 @@ function isSdkResponse<T>(value: T | SdkResponse<T>): value is SdkResponse<T> {
 
 function fromUnknownError(error: unknown, service?: string): Error {
   if (isACPError(error)) return error
-  if (isAuthRequired(error)) {
-    return new ACPError.AuthRequiredError({ providerId: findProviderID(error) })
-  }
   return new ACPError.ServiceFailureError({ safeMessage: "OpenCode service failure", service })
 }
 
@@ -1021,28 +996,4 @@ function isACPError(error: unknown): error is Error {
     typeof error._tag === "string" &&
     error._tag.startsWith("ACP")
   )
-}
-
-function isAuthRequired(value: unknown): boolean {
-  if (typeof value !== "object" || value === null) return false
-  if (value instanceof Error && (value.name === "ProviderAuthError" || value.name === "LoadAPIKeyError")) return true
-  if (
-    value instanceof Error &&
-    (value.message.includes("ProviderAuthError") || value.message.includes("LoadAPIKeyError"))
-  ) {
-    return true
-  }
-  if ("name" in value && (value.name === "ProviderAuthError" || value.name === "LoadAPIKeyError")) return true
-  if ("_tag" in value && (value._tag === "ProviderAuthError" || value._tag === "LoadAPIKeyError")) return true
-  if ("error" in value && isAuthRequired(value.error)) return true
-  if ("data" in value && isAuthRequired(value.data)) return true
-  return false
-}
-
-function findProviderID(value: unknown): string | undefined {
-  if (typeof value !== "object" || value === null) return
-  if ("providerID" in value && typeof value.providerID === "string") return value.providerID
-  if ("providerId" in value && typeof value.providerId === "string") return value.providerId
-  if ("data" in value) return findProviderID(value.data)
-  if ("error" in value) return findProviderID(value.error)
 }

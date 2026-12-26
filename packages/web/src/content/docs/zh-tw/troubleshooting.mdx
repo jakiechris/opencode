@@ -29,7 +29,6 @@ OpenCode 將工作階段資料和其他應用程式資料儲存在磁碟上：
 
 該目錄包含：
 
-- `auth.json` - 身分驗證資料，如 API 金鑰、OAuth Token
 - `log/` - 應用程式日誌
 - `project/` - 專案特定資料，如工作階段和訊息資料
   - 如果專案位於 Git 儲存庫中，則儲存在 `./<project-slug>/storage/`
@@ -203,49 +202,50 @@ OpenCode Desktop 僅在以下情況下顯示系統通知：
 
 ---
 
-### 身分驗證問題
+### Provider configuration issues
 
-1. 嘗試在 TUI 中使用 `/connect` 指令重新進行身分驗證
-2. 檢查你的 API 金鑰是否有效
-3. 確保你的網路允許連線到供應商的 API
+1. Verify the provider is declared in `opencode.json` and enabled
+2. Check that your API key is valid and supplied through the provider's `env` or `options.apiKey`
+3. Ensure your network allows connections to the provider's API
 
 ---
 
-### 模型不可用
+### Model not available
 
-1. 檢查你是否已通過供應商的身分驗證
-2. 驗證設定中的模型名稱是否正確
-3. 某些模型可能需要特定的存取權限或訂閱
+1. Check that the provider is declared in `opencode.json` and its API key is configured
+2. Verify the model name in your config is correct
+3. Some models may require specific access or subscriptions
 
-如果你遇到 `ProviderModelNotFoundError`，很可能是在某處錯誤地參考了模型。
-模型應按如下方式參考：`<providerId>/<modelId>`
+If you encounter `ProviderModelNotFoundError` you are most likely incorrectly
+referencing a model somewhere.
+Models should be referenced like so: `<providerId>/<modelId>`
 
-範例：
+Examples:
 
 - `openai/gpt-4.1`
 - `openrouter/google/gemini-2.5-flash`
-- `opencode/kimi-k2`
 
-要查看你有權存取哪些模型，請執行 `opencode models`
+To figure out what models you have access to, run `opencode models`
 
 ---
 
 ### ProviderInitError
 
-如果你遇到 ProviderInitError，很可能是設定無效或已損壞。
+If you encounter a ProviderInitError, you likely have an invalid or corrupted configuration.
 
-要解決此問題：
+To resolve this:
 
-1. 首先，按照[供應商指南](/docs/providers)驗證你的供應商是否已正確設定
-2. 如果問題仍然存在，請嘗試清除已儲存的設定：
+1. First, verify your provider is set up correctly by following the [providers guide](/docs/providers)
+2. Check the provider's `npm`, `options.baseURL`, and API key configuration in `opencode.json`
+3. If the issue persists, clear the cached provider packages:
 
    ```bash
-   rm -rf ~/.local/share/opencode
+   rm -rf ~/.cache/opencode
    ```
 
-   在 Windows 上，按 `WIN+R` 並刪除：`%USERPROFILE%\.local\share\opencode`
+   On Windows, press `WIN+R` and delete: `%USERPROFILE%\.cache\opencode`
 
-3. 在 TUI 中使用 `/connect` 指令重新與供應商進行身分驗證。
+4. Restart opencode.
 
 ---
 

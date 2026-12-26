@@ -20,7 +20,6 @@ const SESSION_COLUMNS = new Set([
   "path",
   "title",
   "version",
-  "share_url",
   "summary_additions",
   "summary_deletions",
   "summary_files",

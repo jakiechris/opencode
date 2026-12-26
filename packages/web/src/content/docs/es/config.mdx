@@ -38,58 +38,23 @@ Por ejemplo, si su configuración global establece `theme: "opencode"` y `autoup
 
 ---
 
-### Orden de precedencia
+### Precedence order
 
-Las fuentes de configuración se cargan en este orden (las fuentes posteriores anulan las anteriores):
+Config sources are loaded in this order (later sources override earlier ones):
 
-1. **Configuración remota** (de `.well-known/opencode`): valores predeterminados de la organización
-2. **Configuración global** (`~/.config/opencode/opencode.json`) - preferencias del usuario
-3. **Configuración personalizada** (`OPENCODE_CONFIG` env var): anulaciones personalizadas
-4. **Configuración del proyecto** (`opencode.json` en el proyecto): configuración específica del proyecto
-5. Directorios **`.opencode`** - agentes, comandos, complementos
-6. **Configuración en línea** (`OPENCODE_CONFIG_CONTENT` env var): anulaciones del tiempo de ejecución
+1. **Global config** (`~/.config/opencode/opencode.json`) - user preferences
+2. **Custom config** (`OPENCODE_CONFIG` env var) - custom overrides
+3. **Project config** (`opencode.json` in project) - project-specific settings
+4. **`.opencode` directories** - agents, commands, plugins
+5. **Inline config** (`OPENCODE_CONFIG_CONTENT` env var) - runtime overrides
+6. **Managed config files** (`/Library/Application Support/opencode/` on macOS) - admin-controlled
+7. **macOS managed preferences** (`.mobileconfig` via MDM) - highest priority, not user-overridable
 
-Esto significa que las configuraciones del proyecto pueden anular los valores predeterminados globales y las configuraciones globales pueden anular los valores predeterminados de la organización remota.
+This means project configs can override global defaults. Managed settings override everything.
 
 :::note
-Los directorios `.opencode` y `~/.config/opencode` usan **nombres en plural** para los subdirectorios: `agents/`, `commands/`, `modes/`, `plugins/`, `skills/`, `tools/` y `themes/`. También se admiten nombres singulares (por ejemplo, `agent/`) para compatibilidad con versiones anteriores.
+The `.opencode` and `~/.config/opencode` directories use **plural names** for subdirectories: `agents/`, `commands/`, `modes/`, `plugins/`, `skills/`, `tools/`, and `themes/`. Singular names (e.g., `agent/`) are also supported for backwards compatibility.
 :::
-
----
-
-### Remoto
-
-Las organizaciones pueden proporcionar una configuración predeterminada a través del punto final `.well-known/opencode`. Esto se obtiene automáticamente cuando se autentica con un proveedor que lo admita.
-
-La configuración remota se carga primero y sirve como capa base. Todas las demás fuentes de configuración (global, proyecto) pueden anular estos valores predeterminados.
-
-Por ejemplo, si su organización proporciona servidores MCP que están deshabilitados de forma predeterminada:
-
-```json title="Remote config from .well-known/opencode"
-{
-  "mcp": {
-    "jira": {
-      "type": "remote",
-      "url": "https://jira.example.com/mcp",
-      "enabled": false
-    }
-  }
-}
-```
-
-Puede habilitar servidores específicos en su configuración local:
-
-```json title="opencode.json"
-{
-  "mcp": {
-    "jira": {
-      "type": "remote",
-      "url": "https://jira.example.com/mcp",
-      "enabled": true
-    }
-  }
-}
-```
 
 ---
 
@@ -97,13 +62,11 @@ Puede habilitar servidores específicos en su configuración local:
 
 Coloque su configuración global OpenCode en `~/.config/opencode/opencode.json`. Utilice la configuración global para las preferencias de todo el usuario, como temas, proveedores o combinaciones de teclas.
 
-La configuración global anula los valores predeterminados de la organización remota.
 
 ---
 
 ### Por proyecto
 
-Agregue `opencode.json` en la raíz de su proyecto. La configuración del proyecto tiene la mayor prioridad entre los archivos de configuración estándar: anula las configuraciones globales y remotas.
 
 :::tip
 Coloque la configuración específica del proyecto en la raíz de su proyecto.
@@ -264,40 +227,6 @@ También puede configurar [modelos locales](/docs/models#local). [Más informaci
 
 ---
 
-#### Opciones específicas del proveedor
-
-Algunos proveedores admiten opciones de configuración adicionales más allá de las configuraciones genéricas `timeout` y `apiKey`.
-
-##### Amazon Bedrock
-
-Amazon Bedrock admite la configuración específica de AWS:
-
-```json title="opencode.json"
-{
-  "$schema": "https://opencode.ai/config.json",
-  "provider": {
-    "amazon-bedrock": {
-      "options": {
-        "region": "us-east-1",
-        "profile": "my-aws-profile",
-        "endpoint": "https://bedrock-runtime.us-east-1.vpce-xxxxx.amazonaws.com"
-      }
-    }
-  }
-}
-```
-
-- `region` - AWS región para Bedrock (el valor predeterminado es `AWS_REGION` env var o `us-east-1`)
-- `profile` - AWS perfil con nombre de `~/.aws/credentials` (el valor predeterminado es `AWS_PROFILE` var env)
-- `endpoint`: URL de punto de enlace personalizada para puntos de enlace de VPC. Este es un alias para la opción genérica `baseURL` que utiliza terminología específica de AWS. Si se especifican ambos, `endpoint` tiene prioridad.
-
-:::note
-Los tokens de portador (`AWS_BEARER_TOKEN_BEDROCK` o `/connect`) tienen prioridad sobre la autenticación basada en perfil. Consulte [precedencia de autenticación](/docs/providers#authentication-precedence) para obtener más detalles.
-:::
-
-[Obtenga más información sobre la configuración de Amazon Bedrock](/docs/providers#amazon-bedrock).
-
----
 
 ### Temas
 
@@ -354,27 +283,6 @@ Puede configurar el agente predeterminado usando la opción `default_agent`. Est
 El agente predeterminado debe ser un agente principal (no un subagente). Puede ser un agente integrado como `"build"` o `"plan"`, o un [agente personalizado](/docs/agents) que haya definido. Si el agente especificado no existe o es un subagente, OpenCode recurrirá a `"build"` con una advertencia.
 
 Esta configuración se aplica en todas las interfaces: TUI, CLI (`opencode run`), aplicación de escritorio y GitHub Acción.
-
----
-
-### Compartir
-
-Puede configurar la función [compartir](/docs/share) a través de la opción `share`.
-
-```json title="opencode.json"
-{
-  "$schema": "https://opencode.ai/config.json",
-  "share": "manual"
-}
-```
-
-Esto requiere:
-
-- `"manual"` - Permitir compartir manualmente mediante comandos (predeterminado)
-- `"auto"` - Comparte automáticamente nuevas conversaciones
-- `"disabled"` - Deshabilitar el uso compartido por completo
-
-De forma predeterminada, el uso compartido está configurado en modo manual, donde debe compartir conversaciones explícitamente usando el comando `/share`.
 
 ---
 
@@ -583,7 +491,6 @@ El `disabled_providers` tiene prioridad sobre `enabled_providers`.
 La opción `disabled_providers` acepta una variedad de ID de proveedores. Cuando un proveedor está deshabilitado:
 
 - No se cargará incluso si se establecen variables de entorno.
-- No se cargará incluso si las teclas API están configuradas mediante el comando `/connect`.
 - Los modelos del proveedor no aparecerán en la lista de selección de modelos.
 
 ---

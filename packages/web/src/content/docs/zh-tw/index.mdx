@@ -5,7 +5,6 @@ description: 開始使用 OpenCode。
 
 import { Tabs, TabItem } from "@astrojs/starlight/components"
 import config from "../../../../config.mjs"
-export const console = config.console
 
 [**OpenCode**](/) 是一個開源的 AI 編碼代理。它提供終端機介面、桌面應用程式和 IDE 擴充功能等多種使用方式。
 
@@ -130,30 +129,33 @@ curl -fsSL https://opencode.ai/install | bash
 
 ---
 
-## 設定
+## Configure
 
-透過 OpenCode，您可以設定 API 金鑰來使用任意 LLM 供應商。
+OpenCode uses only the providers declared in your `opencode.json` configuration.
 
-如果您剛開始接觸 LLM 供應商，我們推薦使用 [OpenCode Zen](/docs/zen)。這是一組經過 OpenCode 團隊測試和驗證的精選模型。
+```json title="opencode.json"
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "myprovider": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "My Provider",
+      "options": {
+        "baseURL": "https://api.myprovider.com/v1",
+        "apiKey": "{env:MY_PROVIDER_API_KEY}"
+      },
+      "models": {
+        "my-model": {
+          "name": "My Model",
+          "limit": { "context": 200000, "output": 65536 }
+        }
+      }
+    }
+  }
+}
+```
 
-1. 在 TUI 中執行 `/connect` 指令，選擇 opencode，然後前往 [opencode.ai/auth](https://opencode.ai/auth)。
-
-   ```txt
-   /connect
-   ```
-
-2. 登入並新增帳單資訊，然後複製您的 API 金鑰。
-
-3. 貼上您的 API 金鑰。
-
-   ```txt
-   ┌ API key
-   │
-   │
-   └ enter
-   ```
-
-您也可以選擇其他供應商。[了解更多](/docs/providers#directory)。
+Set the model in your config or select it with `/models`. [Learn more](/docs/providers).
 
 ---
 
@@ -315,24 +317,6 @@ Can you refactor the function in @packages/functions/src/api/index.ts?
 ```bash frame="none"
 /redo
 ```
-
----
-
-## 分享
-
-您與 OpenCode 的對話可以[與團隊分享](/docs/share)。
-
-```bash frame="none"
-/share
-```
-
-這會生成當前對話的連結並複製到剪貼簿。
-
-:::note
-對話預設不會被分享。
-:::
-
-這是一個與 OpenCode 的[範例對話](https://opencode.ai/s/4XP1fce5)。
 
 ---
 

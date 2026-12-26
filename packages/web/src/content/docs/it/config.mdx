@@ -38,58 +38,23 @@ Per esempio, se la tua configurazione globale imposta `autoupdate: true` e la co
 
 ---
 
-### Ordine di precedenza
+### Precedence order
 
-Le sorgenti di configurazione vengono caricate in questo ordine (le successive sovrascrivono le precedenti):
+Config sources are loaded in this order (later sources override earlier ones):
 
-1. **Config remota** (da `.well-known/opencode`) - default dell'organizzazione
-2. **Config globale** (`~/.config/opencode/opencode.json`) - preferenze utente
-3. **Config personalizzata** (variabile d'ambiente `OPENCODE_CONFIG`) - sovrascritture personalizzate
-4. **Config di progetto** (`opencode.json` nel progetto) - impostazioni specifiche del progetto
-5. **Directory `.opencode`** - agenti, comandi, plugin
-6. **Config inline** (variabile d'ambiente `OPENCODE_CONFIG_CONTENT`) - sovrascritture a runtime
+1. **Global config** (`~/.config/opencode/opencode.json`) - user preferences
+2. **Custom config** (`OPENCODE_CONFIG` env var) - custom overrides
+3. **Project config** (`opencode.json` in project) - project-specific settings
+4. **`.opencode` directories** - agents, commands, plugins
+5. **Inline config** (`OPENCODE_CONFIG_CONTENT` env var) - runtime overrides
+6. **Managed config files** (`/Library/Application Support/opencode/` on macOS) - admin-controlled
+7. **macOS managed preferences** (`.mobileconfig` via MDM) - highest priority, not user-overridable
 
-Questo significa che la configurazione di progetto puo sovrascrivere i default globali, e la configurazione globale puo sovrascrivere i default remoti dell'organizzazione.
+This means project configs can override global defaults. Managed settings override everything.
 
 :::note
-Le directory `.opencode` e `~/.config/opencode` usano **nomi al plurale** per le sottodirectory: `agents/`, `commands/`, `modes/`, `plugins/`, `skills/`, `tools/` e `themes/`. I nomi al singolare (ad es. `agent/`) sono supportati per retrocompatibilita.
+The `.opencode` and `~/.config/opencode` directories use **plural names** for subdirectories: `agents/`, `commands/`, `modes/`, `plugins/`, `skills/`, `tools/`, and `themes/`. Singular names (e.g., `agent/`) are also supported for backwards compatibility.
 :::
-
----
-
-### Configurazione remota
-
-Le organizzazioni possono fornire una configurazione predefinita tramite l'endpoint `.well-known/opencode`. Viene recuperata automaticamente quando ti autentichi con un provider che lo supporta.
-
-La configurazione remota viene caricata per prima e fa da livello base. Tutte le altre sorgenti (globale, progetto) possono sovrascrivere questi default.
-
-Per esempio, se la tua organizzazione fornisce server MCP disabilitati per impostazione predefinita:
-
-```json title="Remote config from .well-known/opencode"
-{
-  "mcp": {
-    "jira": {
-      "type": "remote",
-      "url": "https://jira.example.com/mcp",
-      "enabled": false
-    }
-  }
-}
-```
-
-Puoi abilitare server specifici nella tua configurazione locale:
-
-```json title="opencode.json"
-{
-  "mcp": {
-    "jira": {
-      "type": "remote",
-      "url": "https://jira.example.com/mcp",
-      "enabled": true
-    }
-  }
-}
-```
 
 ---
 
@@ -263,40 +228,6 @@ Puoi anche configurare i [modelli locali](/docs/models#local). [Scopri di piu](/
 
 ---
 
-#### Opzioni specifiche del provider
-
-Alcuni provider supportano opzioni di configurazione aggiuntive oltre alle impostazioni generiche `timeout` e `apiKey`.
-
-##### Amazon Bedrock
-
-Amazon Bedrock supporta una configurazione specifica per AWS:
-
-```json title="opencode.json"
-{
-  "$schema": "https://opencode.ai/config.json",
-  "provider": {
-    "amazon-bedrock": {
-      "options": {
-        "region": "us-east-1",
-        "profile": "my-aws-profile",
-        "endpoint": "https://bedrock-runtime.us-east-1.vpce-xxxxx.amazonaws.com"
-      }
-    }
-  }
-}
-```
-
-- `region` - Regione AWS per Bedrock (default: variabile d'ambiente `AWS_REGION` oppure `us-east-1`)
-- `profile` - Profilo AWS nominato da `~/.aws/credentials` (default: variabile d'ambiente `AWS_PROFILE`)
-- `endpoint` - URL endpoint personalizzato per gli endpoint VPC. E un alias dell'opzione generica `baseURL` usando la terminologia AWS. Se sono specificati sia `endpoint` sia `baseURL`, `endpoint` ha precedenza.
-
-:::note
-I bearer token (`AWS_BEARER_TOKEN_BEDROCK` o `/connect`) hanno precedenza sull'autenticazione basata su profilo. Vedi [ordine di precedenza dell'autenticazione](/docs/providers#authentication-precedence) per i dettagli.
-:::
-
-[Scopri di piu sulla configurazione di Amazon Bedrock](/docs/providers#amazon-bedrock).
-
----
 
 ### Temi
 
@@ -353,27 +284,6 @@ Puoi impostare l'agente predefinito usando l'opzione `default_agent`. Questo det
 L'agente predefinito deve essere un agente primary (non un subagent). Puo essere un agente integrato come `"build"` o `"plan"`, oppure un [agente personalizzato](/docs/agents) che hai definito. Se l'agente specificato non esiste o e un subagent, OpenCode fara fallback su `"build"` mostrando un avviso.
 
 Questa impostazione si applica a tutte le interfacce: TUI, CLI (`opencode run`), app desktop e GitHub Action.
-
----
-
-### Condivisione
-
-Puoi configurare la funzione di [condivisione](/docs/share) tramite l'opzione `share`.
-
-```json title="opencode.json"
-{
-  "$schema": "https://opencode.ai/config.json",
-  "share": "manual"
-}
-```
-
-Valori supportati:
-
-- `"manual"` - Consenti la condivisione manuale tramite comandi (predefinito)
-- `"auto"` - Condividi automaticamente le nuove conversazioni
-- `"disabled"` - Disabilita completamente la condivisione
-
-Per impostazione predefinita, la condivisione e in modalita manuale e devi condividere esplicitamente le conversazioni usando il comando `/share`.
 
 ---
 
@@ -583,7 +493,6 @@ Puoi disabilitare i provider caricati automaticamente tramite l'opzione `disable
 L'opzione `disabled_providers` accetta un array di ID provider. Quando un provider e disabilitato:
 
 - Non verra caricato anche se sono impostate variabili d'ambiente.
-- Non verra caricato anche se le chiavi API sono configurate tramite il comando `/connect`.
 - I modelli del provider non appariranno nella lista di selezione dei modelli.
 
 ---

@@ -72,7 +72,7 @@ export const WriteTool = Tool.define(
             },
             output: "Wrote file successfully.",
           }
-        }),
+        }).pipe(Effect.orDie),
     }
   }),
 )

@@ -16,7 +16,6 @@ import { EventV2 } from "../event"
 import { FileSystem } from "../filesystem"
 import { FSUtil } from "../fs-util"
 import { Global } from "../global"
-import { Integration } from "../integration"
 import { Location } from "../location"
 import { ModelsDev } from "../models-dev"
 import { Npm } from "../npm"
@@ -41,7 +40,6 @@ export type Requirements =
   | FSUtil.Service
   | Global.Service
   | HttpClient.HttpClient
-  | Integration.Service
   | Location.Service
   | ModelsDev.Service
   | Npm.Service
@@ -62,7 +60,6 @@ export const locationLayer = Layer.effectDiscard(
     const catalog = yield* Catalog.Service
     const commands = yield* CommandV2.Service
     const plugin = yield* PluginV2.Service
-    const integration = yield* Integration.Service
     const agents = yield* AgentV2.Service
     const config = yield* Config.Service
     const location = yield* Location.Service
@@ -84,7 +81,6 @@ export const locationLayer = Layer.effectDiscard(
             .pipe(
               Effect.provideService(Catalog.Service, catalog),
               Effect.provideService(CommandV2.Service, commands),
-              Effect.provideService(Integration.Service, integration),
               Effect.provideService(AgentV2.Service, agents),
               Effect.provideService(Config.Service, config),
               Effect.provideService(Location.Service, location),

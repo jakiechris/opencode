@@ -2,8 +2,6 @@ import { Schema } from "effect"
 import { HttpApi } from "effect/unstable/httpapi"
 import { EventV2 } from "@opencode-ai/core/event"
 import { EventManifest } from "@/event-manifest"
-import { Credential } from "@opencode-ai/core/credential"
-import { Integration } from "@opencode-ai/core/integration"
 import { SkillV2 } from "@opencode-ai/core/skill"
 import { InstanceDisposed } from "@/server/event"
 import { Question } from "@/question"
@@ -91,10 +89,6 @@ export const OpenCodeHttpApi = HttpApi.make("opencode")
     EventSchema,
     Question.Replied,
     Question.Rejected,
-    Credential.Value,
-    Integration.Inputs,
-    Integration.Method,
-    Integration.Ref,
     SkillV2.Source,
   ])
 

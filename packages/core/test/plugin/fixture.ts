@@ -1,4 +1,3 @@
-import { Credential } from "@opencode-ai/core/credential"
 import { EventV2 } from "@opencode-ai/core/event"
 import { FileSystem } from "@opencode-ai/core/filesystem"
 import { FSUtil } from "@opencode-ai/core/fs-util"
@@ -15,7 +14,6 @@ import { tempLocationLayer } from "../fixture/location"
 export const PluginTestLayer = Layer.mergeAll(FileSystem.locationLayer, PluginV2.locationLayer).pipe(
   Layer.provideMerge(
     Layer.mergeAll(
-      Credential.defaultLayer,
       EventV2.defaultLayer,
       FetchHttpClient.layer,
       FSUtil.defaultLayer,

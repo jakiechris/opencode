@@ -341,13 +341,13 @@ export const upsertSessionRow = (scope: PgScope.Scope, row: Row) =>
     yield* PgScope.execute(
       scope,
       `INSERT INTO ${PgScope.table(scope, "session")} (
-         app_id, user_id, id, project_id, workspace_id, parent_id, slug, directory, path, title, version, share_url,
+         app_id, user_id, id, project_id, workspace_id, parent_id, slug, directory, path, title, version,
          summary_additions, summary_deletions, summary_files, summary_diffs, metadata, cost, tokens_input,
          tokens_output, tokens_reasoning, tokens_cache_read, tokens_cache_write, revert, permission,
          prompt_profile, agent, model, time_created, time_updated, time_compacting, time_archived
        ) VALUES (
-         $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb, $17::jsonb, $18,
-         $19, $20, $21, $22, $23, $24::jsonb, $25::jsonb, $26, $27, $28::jsonb, $29, $30, $31, $32
+         $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb, $16::jsonb, $17,
+         $18, $19, $20, $21, $22, $23::jsonb, $24::jsonb, $25, $26, $27::jsonb, $28, $29, $30, $31
        )`,
       [
         scope.tenant.app_id,
@@ -361,7 +361,6 @@ export const upsertSessionRow = (scope: PgScope.Scope, row: Row) =>
         row.path ?? null,
         row.title,
         row.version,
-        row.share_url ?? null,
         row.summary_additions ?? null,
         row.summary_deletions ?? null,
         row.summary_files ?? null,

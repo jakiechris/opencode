@@ -7,11 +7,11 @@ OpenCode bruger [AI SDK](https://ai-sdk.dev/) og [Models.dev](https://models.dev
 
 ---
 
-## Udbydere
+## Providers
 
-De fleste populære udbydere er forudindlæst som standard. Hvis du har tilføjet legitimationsoplysningerne for en udbyder gennem kommandoen `/connect`, vil de være tilgængelige, når du starter OpenCode.
+OpenCode loads only providers declared in `opencode.json`. Configure each provider with its API key and models, then select it when you start OpenCode.
 
-Få mere at vide om [providers](/docs/providers).
+Learn more about [providers](/docs/providers).
 
 ---
 
@@ -57,8 +57,6 @@ OpenCode konfig.
   "model": "lmstudio/google/gemma-3n-e4b"
 }
 ```
-
-Her er det fulde ID `provider_id/model_id`. For eksempel, hvis du bruger [OpenCode Zen](/docs/zen), vil du bruge `opencode/gpt-5.1-codex` til GPT 5.1 Codex.
 
 Hvis du har konfigureret en [custom provider](/docs/providers#custom), er `provider_id` nøglen fra `provider` delen af ​​din konfiguration, og `model_id` er nøglen fra `provider.models`.
 
@@ -111,7 +109,7 @@ Du kan også definere brugerdefinerede varianter, der udvider de indbyggede. Var
 {
   "$schema": "https://opencode.ai/config.json",
   "provider": {
-    "opencode": {
+    "myprovider": {
       "models": {
         "gpt-5": {
           "variants": {

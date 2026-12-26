@@ -111,54 +111,6 @@ opencode agent list
 
 ---
 
-### auth
-
-Comando para gerenciar credenciais e login para provedores.
-
-```bash
-opencode auth [command]
-```
-
----
-
-#### login
-
-O opencode é alimentado pela lista de provedores em [Models.dev](https://models.dev), então você pode usar `opencode auth login` para configurar chaves de API para qualquer provedor que você gostaria de usar. Isso é armazenado em `~/.local/share/opencode/auth.json`.
-
-```bash
-opencode auth login
-```
-
-Quando o opencode é iniciado, ele carrega os provedores do arquivo de credenciais. E se houver chaves definidas em seus ambientes ou em um arquivo `.env` em seu projeto.
-
----
-
-#### list
-
-Lista todos os provedores autenticados conforme armazenado no arquivo de credenciais.
-
-```bash
-opencode auth list
-```
-
-Ou a versão curta.
-
-```bash
-opencode auth ls
-```
-
----
-
-#### logout
-
-Desconecta você de um provedor limpando-o do arquivo de credenciais.
-
-```bash
-opencode auth logout
-```
-
----
-
 ### github
 
 Gerencie o agente do GitHub para automação de repositórios.
@@ -345,7 +297,6 @@ opencode run --attach http://localhost:4096 "Explique async/await em JavaScript"
 | <nobr><code>{"--continue"}</code></nobr> | `-c`  | Continue a última sessão                                                          |
 | <nobr><code>{"--session"}</code></nobr>  | `-s`  | ID da sessão para continuar                                                       |
 | <nobr><code>{"--fork"}</code></nobr>     |       | Criar um fork da sessão ao continuar (use com `--continue` ou `--session`)        |
-| <nobr><code>{"--share"}</code></nobr>    |       | Compartilhe a sessão                                                              |
 | <nobr><code>{"--model"}</code></nobr>    | `-m`  | Modelo a ser usado na forma de provider/model                                     |
 | <nobr><code>{"--agent"}</code></nobr>    |       | Agente a ser usado                                                                |
 | <nobr><code>{"--file"}</code></nobr>     | `-f`  | Arquivo(s) a serem anexados à mensagem                                            |
@@ -442,17 +393,16 @@ Se você não fornecer um ID de sessão, será solicitado que você selecione en
 
 ### import
 
-Importe dados da sessão de um arquivo JSON ou URL de compartilhamento do opencode.
+Import session data from a JSON file.
 
 ```bash
 opencode import <file>
 ```
 
-Você pode importar de um arquivo local ou de uma URL de compartilhamento do opencode.
+You can import from a local session export JSON file.
 
 ```bash
 opencode import session.json
-opencode import https://opncd.ai/s/abc123
 ```
 
 ---
@@ -564,7 +514,6 @@ O opencode pode ser configurado usando variáveis de ambiente.
 
 | Variável                              | Tipo    | Descrição                                                             |
 | ------------------------------------- | ------- | --------------------------------------------------------------------- |
-| `OPENCODE_AUTO_SHARE`                 | boolean | Compartilhar sessões automaticamente                                  |
 | `OPENCODE_GIT_BASH_PATH`              | string  | Caminho para o executável do Git Bash no Windows                      |
 | `OPENCODE_CONFIG`                     | string  | Caminho para o arquivo de configuração                                |
 | `OPENCODE_CONFIG_DIR`                 | string  | Caminho para o diretório de configuração                              |

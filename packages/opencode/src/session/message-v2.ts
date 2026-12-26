@@ -5,7 +5,6 @@ import {
   APIError,
   AbortedError,
   Assistant,
-  AuthError,
   CompactionPart,
   ContextOverflowError,
   Info,
@@ -17,7 +16,7 @@ import {
 } from "@opencode-ai/core/v1/session"
 
 import { NamedError } from "@opencode-ai/core/util/error"
-import { APICallError, convertToModelMessages, LoadAPIKeyError, type ModelMessage, type UIMessage } from "ai"
+import { APICallError, convertToModelMessages, type ModelMessage, type UIMessage } from "ai"
 import { Database } from "@opencode-ai/core/database/database"
 import { PgLegacy } from "@opencode-ai/core/database/pg-legacy"
 import { PgScope } from "@opencode-ai/core/database/pg-scope"
@@ -732,14 +731,6 @@ export function fromError(
       ).toObject()
     case OutputLengthError.isInstance(e):
       return e
-    case LoadAPIKeyError.isInstance(e):
-      return new AuthError(
-        {
-          providerID: ctx.providerID,
-          message: e.message,
-        },
-        { cause: e },
-      ).toObject()
     case (e as SystemError)?.code === "ECONNRESET":
       return new APIError(
         {

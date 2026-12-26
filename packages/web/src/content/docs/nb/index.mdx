@@ -5,7 +5,6 @@ description: Kom i gang med OpenCode.
 
 import { Tabs, TabItem } from "@astrojs/starlight/components"
 import config from "../../../../config.mjs"
-export const console = config.console
 
 [**OpenCode**](/) er en åpen kildekode AI kodeagent. Den er tilgjengelig som et terminalbasert grensesnitt, skrivebordsapp eller IDE-utvidelse.
 
@@ -130,31 +129,33 @@ Du kan også hente binæren fra [Releases](https://github.com/anomalyco/opencode
 
 ---
 
-## Konfigurasjon
+## Configure
 
-Med OpenCode kan du bruke hvilken som helst LLM-leverandør ved å konfigurere deres API-nøkler.
+OpenCode uses only the providers declared in your `opencode.json` configuration.
 
-Hvis du er ukjent med LLM-leverandører, anbefaler vi å bruke [OpenCode Zen](/docs/zen).
-Det er en kuratert liste over modeller som har blitt testet og verifisert av OpenCode-teamet.
+```json title="opencode.json"
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "myprovider": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "My Provider",
+      "options": {
+        "baseURL": "https://api.myprovider.com/v1",
+        "apiKey": "{env:MY_PROVIDER_API_KEY}"
+      },
+      "models": {
+        "my-model": {
+          "name": "My Model",
+          "limit": { "context": 200000, "output": 65536 }
+        }
+      }
+    }
+  }
+}
+```
 
-1. Kjør kommandoen `/connect` i TUI, velg OpenCode og gå til [opencode.ai/auth](https://opencode.ai/auth).
-
-   ```txt
-   /connect
-   ```
-
-2. Logg på, legg til faktureringsdetaljene dine og kopier API-nøkkelen.
-
-3. Lim inn API-nøkkelen.
-
-   ```txt
-   ┌ API key
-   │
-   │
-   └ enter
-   ```
-
-Alternativt kan du velge en av de andre leverandørene. [Finn ut mer](/docs/providers#directory).
+Set the model in your config or select it with `/models`. [Learn more](/docs/providers).
 
 ---
 
@@ -330,25 +331,6 @@ Eller du **kan gjøre om** endringene ved å bruke `/redo`-kommandoen.
 ```bash frame="none"
 /redo
 ```
-
----
-
-## Deling
-
-Samtalene du har med OpenCode kan [deles med din
-team](/docs/share).
-
-```bash frame="none"
-/share
-```
-
-Dette vil opprette en kobling til den gjeldende samtalen og kopiere den til utklippstavlen.
-
-:::note
-Samtaler deles ikke som standard.
-:::
-
-Her er en [eksempelsamtale](https://opencode.ai/s/4XP1fce5) med OpenCode.
 
 ---
 

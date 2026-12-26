@@ -44,27 +44,6 @@ Você também pode desabilitar um servidor definindo `enabled` como `false`. Iss
 
 ---
 
-### Substituindo padrões remotos
-
-As organizações podem fornecer servidores MCP padrão através de seu endpoint `.well-known/opencode`. Esses servidores podem estar desabilitados por padrão, permitindo que os usuários optem pelos que precisam.
-
-Para habilitar um servidor específico da configuração remota da sua organização, adicione-o à sua configuração local com `enabled: true`:
-
-```json title="opencode.json"
-{
-  "$schema": "https://opencode.ai/config.json",
-  "mcp": {
-    "jira": {
-      "type": "remote",
-      "url": "https://jira.example.com/mcp",
-      "enabled": true
-    }
-  }
-}
-```
-
-Os valores da sua configuração local substituem os padrões remotos. Veja [precedência de configuração](/docs/config#precedence-order) para mais detalhes.
-
 ---
 
 ## Local
@@ -237,8 +216,6 @@ Remova credenciais armazenadas:
 ```bash
 opencode mcp logout my-oauth-server
 ```
-
-O comando `mcp auth` abrirá seu navegador para autorização. Após você autorizar, o opencode armazenará os tokens de forma segura em `~/.local/share/opencode/mcp-auth.json`.
 
 ---
 

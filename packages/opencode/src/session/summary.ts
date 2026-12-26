@@ -1,6 +1,7 @@
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { Effect, Layer, Context, Schema } from "effect"
 import { SessionV1 } from "@opencode-ai/core/v1/session"
+import { FileDiff } from "@opencode-ai/schema/file-diff"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { Session } from "./session"
 import { SessionID, MessageID } from "./schema"
@@ -64,8 +65,8 @@ function unquoteGitPath(input: string) {
 
 export interface Interface {
   readonly summarize: (input: { sessionID: SessionID; messageID: MessageID }) => Effect.Effect<void>
-  readonly diff: (input: { sessionID: SessionID; messageID?: MessageID }) => Effect.Effect<{ file?: string; patch?: string; additions: number; deletions: number; status?: string }[]>
-  readonly computeDiff: (input: { messages: SessionV1.WithParts[] }) => Effect.Effect<{ file?: string; patch?: string; additions: number; deletions: number; status?: string }[]>
+  readonly diff: (input: { sessionID: SessionID; messageID?: MessageID }) => Effect.Effect<FileDiff.Info[]>
+  readonly computeDiff: (input: { messages: SessionV1.WithParts[] }) => Effect.Effect<FileDiff.Info[]>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/SessionSummary") {}

@@ -38,58 +38,23 @@ OpenCode 支援 **JSON** 和 **JSONC**（帶註解的 JSON）格式。
 
 ---
 
-### 優先順序
+### Precedence order
 
-設定來源按以下順序載入（後面的來源覆寫前面的來源）：
+Config sources are loaded in this order (later sources override earlier ones):
 
-1. **遠端設定**（來自 `.well-known/opencode`）- 組織預設值
-2. **全域設定**（`~/.config/opencode/opencode.json`）- 使用者偏好
-3. **自訂設定**（`OPENCODE_CONFIG` 環境變數）- 自訂覆寫
-4. **專案設定**（專案中的 `opencode.json`）- 專案特定設定
-5. **`.opencode` 目錄** - 代理、指令、外掛程式
-6. **內嵌設定**（`OPENCODE_CONFIG_CONTENT` 環境變數）- 執行時覆寫
+1. **Global config** (`~/.config/opencode/opencode.json`) - user preferences
+2. **Custom config** (`OPENCODE_CONFIG` env var) - custom overrides
+3. **Project config** (`opencode.json` in project) - project-specific settings
+4. **`.opencode` directories** - agents, commands, plugins
+5. **Inline config** (`OPENCODE_CONFIG_CONTENT` env var) - runtime overrides
+6. **Managed config files** (`/Library/Application Support/opencode/` on macOS) - admin-controlled
+7. **macOS managed preferences** (`.mobileconfig` via MDM) - highest priority, not user-overridable
 
-這意味著專案設定可以覆寫全域預設值，全域設定可以覆寫遠端組織預設值。
+This means project configs can override global defaults. Managed settings override everything.
 
 :::note
-`.opencode` 和 `~/.config/opencode` 目錄的子目錄使用**複數名稱**：`agents/`、`commands/`、`modes/`、`plugins/`、`skills/`、`tools/` 和 `themes/`。為了向後相容，也支援單數名稱（例如 `agent/`）。
+The `.opencode` and `~/.config/opencode` directories use **plural names** for subdirectories: `agents/`, `commands/`, `modes/`, `plugins/`, `skills/`, `tools/`, and `themes/`. Singular names (e.g., `agent/`) are also supported for backwards compatibility.
 :::
-
----
-
-### 遠端
-
-組織可以透過 `.well-known/opencode` 端點提供預設設定。當您使用支援該功能的供應商進行身分驗證時，會自動擷取此設定。
-
-遠端設定最先載入，作為基礎層。所有其他設定來源（全域、專案）都可以覆寫這些預設值。
-
-例如，如果您的組織提供了預設停用的 MCP 伺服器：
-
-```json title="Remote config from .well-known/opencode"
-{
-  "mcp": {
-    "jira": {
-      "type": "remote",
-      "url": "https://jira.example.com/mcp",
-      "enabled": false
-    }
-  }
-}
-```
-
-您可以在本地設定中啟用特定伺服器：
-
-```json title="opencode.json"
-{
-  "mcp": {
-    "jira": {
-      "type": "remote",
-      "url": "https://jira.example.com/mcp",
-      "enabled": true
-    }
-  }
-}
-```
 
 ---
 
@@ -97,13 +62,11 @@ OpenCode 支援 **JSON** 和 **JSONC**（帶註解的 JSON）格式。
 
 將全域 OpenCode 設定放在 `~/.config/opencode/opencode.json` 中。使用全域設定來設定使用者層級的偏好，例如主題、供應商或快捷鍵。
 
-全域設定覆寫遠端組織預設值。
 
 ---
 
 ### 專案層級
 
-在專案根目錄中新增 `opencode.json`。專案設定在標準設定檔中具有最高優先級——它會覆寫全域設定和遠端設定。
 
 :::tip
 將專案特定設定放在專案的根目錄中。
@@ -265,40 +228,6 @@ opencode run "Hello world"
 
 ---
 
-#### 供應商特定選項
-
-一些供應商支援除通用 `timeout` 和 `apiKey` 設定之外的額外設定選項。
-
-##### Amazon Bedrock
-
-Amazon Bedrock 支援 AWS 特定設定：
-
-```json title="opencode.json"
-{
-  "$schema": "https://opencode.ai/config.json",
-  "provider": {
-    "amazon-bedrock": {
-      "options": {
-        "region": "us-east-1",
-        "profile": "my-aws-profile",
-        "endpoint": "https://bedrock-runtime.us-east-1.vpce-xxxxx.amazonaws.com"
-      }
-    }
-  }
-}
-```
-
-- `region` - Bedrock 的 AWS 區域（預設為 `AWS_REGION` 環境變數或 `us-east-1`）
-- `profile` - 來自 `~/.aws/credentials` 的 AWS 命名設定檔（預設為 `AWS_PROFILE` 環境變數）
-- `endpoint` - VPC 端點的自訂端點 URL。這是通用 `baseURL` 選項使用 AWS 特定術語的別名。如果兩者都指定，`endpoint` 優先。
-
-:::note
-Bearer Token（`AWS_BEARER_TOKEN_BEDROCK` 或 `/connect`）優先於基於設定檔的身分驗證。詳情請參見[認證優先級](/docs/providers#authentication-precedence)。
-:::
-
-[了解更多關於 Amazon Bedrock 設定的資訊](/docs/providers#amazon-bedrock)。
-
----
 
 ### 主題
 
@@ -355,27 +284,6 @@ Bearer Token（`AWS_BEARER_TOKEN_BEDROCK` 或 `/connect`）優先於基於設定
 預設代理必須是主代理（不能是子代理）。可以是內建代理（如 `"build"` 或 `"plan"`），也可以是您定義的[自訂代理](/docs/agents)。如果指定的代理不存在或是子代理，OpenCode 將回退到 `"build"` 並發出警告。
 
 此設定適用於所有介面：TUI、CLI（`opencode run`）、桌面應用程式和 GitHub Action。
-
----
-
-### 分享
-
-您可以透過 `share` 選項設定[分享](/docs/share)功能。
-
-```json title="opencode.json"
-{
-  "$schema": "https://opencode.ai/config.json",
-  "share": "manual"
-}
-```
-
-該選項接受：
-
-- `"manual"` - 允許透過指令手動分享（預設）
-- `"auto"` - 自動分享新工作階段
-- `"disabled"` - 完全停用分享
-
-預設情況下，分享設定為手動模式，您需要使用 `/share` 指令明確分享工作階段。
 
 ---
 
@@ -585,7 +493,6 @@ OpenCode 啟動時會自動下載新版本。您可以使用 `autoupdate` 選項
 `disabled_providers` 選項接受供應商 ID 的陣列。當某個供應商被停用時：
 
 - 即使設定了環境變數，也不會被載入。
-- 即使透過 `/connect` 指令設定了 API 金鑰，也不會被載入。
 - 該供應商的模型不會出現在模型選擇列表中。
 
 ---

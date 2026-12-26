@@ -44,27 +44,6 @@ Możesz także wyłączyć serwer, ustawiając `enabled` na `false`. Jest to urz
 
 ---
 
-### Zastępowanie zdalnych ustawień domyślnych
-
-Organizacje mogą udostępniać serwery MCP za pośrednictwem punktu końcowego `.well-known/opencode`. Serwer może być podłączony, dzięki czemu użytkownicy mogą wybrać te, których.
-
-Aby włączyć serwer ze zdalnej konfiguracji organizacji, dodaj go do wyłączenia za pomocą `enabled: true`:
-
-```json title="opencode.json"
-{
-  "$schema": "https://opencode.ai/config.json",
-  "mcp": {
-    "jira": {
-      "type": "remote",
-      "url": "https://jira.example.com/mcp",
-      "enabled": true
-    }
-  }
-}
-```
-
-Lokalne wartości konfiguracyjne za występujące zdalne wartości. Aby uzyskać więcej informacji, zobacz [pierwszeństwo konfiguracji](/docs/config#precedence-order).
-
 ---
 
 ## Lokalny
@@ -237,8 +216,6 @@ Usuń zapisane dane uwierzytelniające:
 ```bash
 opencode mcp logout my-oauth-server
 ```
-
-Komenda `mcp auth` została udostępniona w celu autoryzacji. Po autoryzacji opencode bezpieczne przechowa tokeny w `~/.local/share/opencode/mcp-auth.json`.
 
 ---
 

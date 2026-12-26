@@ -308,8 +308,6 @@ const { providers, default: defaults } = await client.config.providers()
 | `session.update({ path, body })`                           | 更新会话属性               | 返回 <a href={typesUrl}><code>Session</code></a>                                                                                                                                               |
 | `session.init({ path, body })`                             | 分析应用并创建 `AGENTS.md` | 返回 `boolean`                                                                                                                                                                                 |
 | `session.abort({ path })`                                  | 中止正在运行的会话         | 返回 `boolean`                                                                                                                                                                                 |
-| `session.share({ path })`                                  | 分享会话                   | 返回 <a href={typesUrl}><code>Session</code></a>                                                                                                                                               |
-| `session.unshare({ path })`                                | 取消分享会话               | 返回 <a href={typesUrl}><code>Session</code></a>                                                                                                                                               |
 | `session.summarize({ path, body })`                        | 总结会话                   | 返回 `boolean`                                                                                                                                                                                 |
 | `session.messages({ path })`                               | 列出会话中的消息           | 返回 `{ info: `<a href={typesUrl}><code>Message</code></a>`, parts: `<a href={typesUrl}><code>Part[]</code></a>`}[]`                                                                           |
 | `session.message({ path })`                                | 获取消息详情               | 返回 `{ info: `<a href={typesUrl}><code>Message</code></a>`, parts: `<a href={typesUrl}><code>Part[]</code></a>`}`                                                                             |
@@ -420,25 +418,6 @@ await client.tui.appendPrompt({
 
 await client.tui.showToast({
   body: { message: "Task completed", variant: "success" },
-})
-```
-
----
-
-### Auth
-
-| 方法                | 描述         | 响应      |
-| ------------------- | ------------ | --------- |
-| `auth.set({ ... })` | 设置认证凭据 | `boolean` |
-
----
-
-#### 示例
-
-```javascript
-await client.auth.set({
-  path: { id: "anthropic" },
-  body: { type: "api", key: "your-api-key" },
 })
 ```
 

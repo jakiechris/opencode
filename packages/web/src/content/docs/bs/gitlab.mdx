@@ -23,22 +23,33 @@ Ovdje koristimo CI/CD komponentu kreiranu u zajednici za OpenCode — [nagyv/git
 
 ---
 
-### Podešavanje
+### Setup
 
-1. Sačuvajte JSON za autentifikaciju OpenCode kao CI varijable okruženja tipa datoteke pod **Postavke** > **CI/CD** > **Varijable**. Obavezno ih označite kao "Maskirane i skrivene".
-2. Dodajte sljedeće u svoju `.gitlab-ci.yml` datoteku.
+1. Add a provider configuration file to the repository, for example `opencode-config/opencode.json`, and provide API keys through masked CI/CD variables.
 
-```yaml title=".gitlab-ci.yml"
-include:
-  - component: $CI_SERVER_FQDN/nagyv/gitlab-opencode/opencode@2
-    inputs:
-      config_dir: ${CI_PROJECT_DIR}/opencode-config
-      auth_json: $OPENCODE_AUTH_JSON # The variable name for your OpenCode authentication JSON
-      command: optional-custom-command
-      message: "Your prompt here"
-```
+   ```json title="opencode-config/opencode.json"
+   {
+     "provider": {
+       "anthropic": {
+         "npm": "@ai-sdk/anthropic",
+         "options": { "apiKey": "{env:ANTHROPIC_API_KEY}" }
+       }
+     }
+   }
+   ```
 
-Za više unosa i slučajeva upotrebe [pogledajte dokumente docs](https://gitlab.com/explore/catalog/nagyv/gitlab-opencode) za ovu komponentu.
+2. Add the following to your `.gitlab-ci.yml` file.
+
+   ```yaml title=".gitlab-ci.yml"
+   include:
+     - component: $CI_SERVER_FQDN/nagyv/gitlab-opencode/opencode@2
+       inputs:
+         config_dir: ${CI_PROJECT_DIR}/opencode-config
+         command: optional-custom-command
+         message: "Your prompt here"
+   ```
+
+For more inputs and use cases [check out the docs](https://gitlab.com/explore/catalog/nagyv/gitlab-opencode) for this component.
 
 ---
 
@@ -88,14 +99,18 @@ Pogledajte [**GitLab dokumente**](https://docs.gitlab.com/user/duo_agent_platfor
       - apt-get install --yes glab
       - echo "Configuring glab"
       - echo $GITLAB_HOST
-      - echo "Creating OpenCode auth configuration"
-      - mkdir --parents ~/.local/share/opencode
+      - echo "Creating OpenCode provider configuration"
+      - mkdir --parents ~/.config/opencode
       - |
-        cat > ~/.local/share/opencode/auth.json << EOF
+        cat > ~/.config/opencode/opencode.json <<EOF
         {
-          "anthropic": {
-            "type": "api",
-            "key": "$ANTHROPIC_API_KEY"
+          "provider": {
+            "anthropic": {
+              "npm": "@ai-sdk/anthropic",
+              "options": {
+                "apiKey": "$ANTHROPIC_API_KEY"
+              }
+            }
           }
         }
         EOF

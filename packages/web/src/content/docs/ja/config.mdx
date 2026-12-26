@@ -38,58 +38,23 @@ OpenCode は、**JSON** と **JSONC** (コメント付きの JSON) 形式の両�
 
 ---
 
-### 優先順位
+### Precedence order
 
-設定ソースは次の順序でロードされます (後のソースは前のソースをオーバーライドします)。
+Config sources are loaded in this order (later sources override earlier ones):
 
-1. **リモート設定** (`.well-known/opencode` から) - 組織のデフォルト
-2. **グローバル設定** (`~/.config/opencode/opencode.json`) - ユーザー設定
-3. **カスタム設定** (`OPENCODE_CONFIG` 環境変数) - カスタムオーバーライド
-4. **プロジェクト設定** (プロジェクト内の `opencode.json`) - プロジェクト固有の設定
-5. **`.opencode` ディレクトリ** - エージェント、コマンド、プラグイン
-6. **インライン設定** (`OPENCODE_CONFIG_CONTENT` 環境変数) - ランタイムオーバーライド
+1. **Global config** (`~/.config/opencode/opencode.json`) - user preferences
+2. **Custom config** (`OPENCODE_CONFIG` env var) - custom overrides
+3. **Project config** (`opencode.json` in project) - project-specific settings
+4. **`.opencode` directories** - agents, commands, plugins
+5. **Inline config** (`OPENCODE_CONFIG_CONTENT` env var) - runtime overrides
+6. **Managed config files** (`/Library/Application Support/opencode/` on macOS) - admin-controlled
+7. **macOS managed preferences** (`.mobileconfig` via MDM) - highest priority, not user-overridable
 
-つまり、プロジェクト設定はグローバルのデフォルトをオーバーライドでき、グローバル設定はリモート組織のデフォルトをオーバーライドできます。
+This means project configs can override global defaults. Managed settings override everything.
 
 :::note
-`.opencode` および `~/.config/opencode` ディレクトリでは、サブディレクトリに **複数名** が使用されています: `agents/`、`commands/`、`modes/`、`plugins/`、`skills/`、`tools/`、および `themes/`。下位互換性のために、単数形の名前 (`agent/` など) もサポートされています。
+The `.opencode` and `~/.config/opencode` directories use **plural names** for subdirectories: `agents/`, `commands/`, `modes/`, `plugins/`, `skills/`, `tools/`, and `themes/`. Singular names (e.g., `agent/`) are also supported for backwards compatibility.
 :::
-
----
-
-### リモート
-
-組織は、`.well-known/opencode` エンドポイント経由でデフォルト設定を提供できます。これは、それをサポートするプロバイダーで認証するときに自動的に取得されます。
-
-リモート設定が最初にロードされ、基本層として機能します。他のすべての設定ソース (グローバル、プロジェクト) は、これらのデフォルトをオーバーライドできます。
-
-たとえば、組織がデフォルトで無効になっている MCP サーバーを提供している場合:
-
-```json title="Remote config from .well-known/opencode"
-{
-  "mcp": {
-    "jira": {
-      "type": "remote",
-      "url": "https://jira.example.com/mcp",
-      "enabled": false
-    }
-  }
-}
-```
-
-ローカル設定で特定のサーバーを有効にすることができます。
-
-```json title="opencode.json"
-{
-  "mcp": {
-    "jira": {
-      "type": "remote",
-      "url": "https://jira.example.com/mcp",
-      "enabled": true
-    }
-  }
-}
-```
 
 ---
 
@@ -99,13 +64,11 @@ OpenCode は、**JSON** と **JSONC** (コメント付きの JSON) 形式の両�
 
 TUI 固有の設定には、`~/.config/opencode/tui.json` を使用します。
 
-グローバル設定はリモート組織のデフォルトをオーバーライドします。
 
 ---
 
 ### プロジェクトごと
 
-プロジェクトのルートに `opencode.json` を追加します。プロジェクト設定は、標準設定ファイルの中で最も高い優先順位を持ち、グローバル設定とリモート設定の両方をオーバーライドします。
 
 プロジェクト固有の TUI 設定については、その横に `tui.json` を追加します。
 
@@ -266,40 +229,6 @@ LLM が使用できるツールは、`tools` オプションを通じて管理�
 
 ---
 
-#### プロバイダー固有のオプション
-
-一部のプロバイダーは、一般的な `timeout` および `apiKey` 設定を超える追加の構成オプションをサポートしています。
-
-##### Amazon Bedrock
-
-Amazon Bedrock は、AWS 固有の設定をサポートしています。
-
-```json title="opencode.json"
-{
-  "$schema": "https://opencode.ai/config.json",
-  "provider": {
-    "amazon-bedrock": {
-      "options": {
-        "region": "us-east-1",
-        "profile": "my-aws-profile",
-        "endpoint": "https://bedrock-runtime.us-east-1.vpce-xxxxx.amazonaws.com"
-      }
-    }
-  }
-}
-```
-
-- `region` - Bedrock の AWS リージョン (デフォルトは `AWS_REGION` 環境変数または `us-east-1`)
-- `profile` - `~/.aws/credentials` からの AWS 名前付きプロファイル (デフォルトは `AWS_PROFILE` 環境変数)
-- `endpoint` - VPC エンドポイントのカスタムエンドポイント URL。これは、AWS 固有の用語を使用した汎用 `baseURL` オプションのエイリアスです。両方を指定した場合は、`endpoint` が優先されます。
-
-:::note
-ベアラー トークン (`AWS_BEARER_TOKEN_BEDROCK` または `/connect`) は、プロファイルベースの認証より優先されます。詳細については、「[認証優先順位](/docs/providers#authentication-precedence)」を参照してください。
-:::
-
-[Amazon Bedrock 設定](/docs/providers#amazon-bedrock) の詳細をご覧ください。
-
----
 
 ### テーマ
 
@@ -356,27 +285,6 @@ UI テーマを `tui.json` で設定します。
 デフォルトのエージェントはプライマリエージェントである必要があります (サブエージェントではありません)。これは、`"build"` や `"plan"` のような組み込みエージェント、または定義した[カスタムエージェント](/docs/agents) にすることができます。指定されたエージェントが存在しないか、サブエージェントである場合、OpenCode は警告とともに `"build"` にフォールバックします。
 
 この設定は、TUI、CLI (`opencode run`)、デスクトップアプリ、および GitHub Action のすべてのインターフェイスに適用されます。
-
----
-
-### 共有
-
-`share` オプションを使用して [share](/docs/share) 機能を設定できます。
-
-```json title="opencode.json"
-{
-  "$schema": "https://opencode.ai/config.json",
-  "share": "manual"
-}
-```
-
-これには以下が必要です:
-
-- `"manual"` - コマンドによる手動共有を許可します (デフォルト)
-- `"auto"` - 新しい会話を自動的に共有します
-- `"disabled"` - 共有を完全に無効にする
-
-デフォルトでは、共有は手動モードに設定されており、`/share` コマンドを使用して会話を明示的に共有する必要があります。
 
 ---
 
@@ -583,7 +491,6 @@ OpenCode は起動時に新しいアップデートを自動的にダウンロ�
 `disabled_providers` オプションは、プロバイダー ID の配列を受け入れます。プロバイダーが無効になっている場合:
 
 - 環境変数を設定してもロードされません。
-- `/connect` コマンドで API キーを設定してもロードされません。
 - プロバイダーのモデルはモデル選択リストに表示されません。
 
 ---

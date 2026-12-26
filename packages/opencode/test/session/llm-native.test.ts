@@ -7,7 +7,6 @@ import { LLMNative } from "@/session/llm/native-request"
 import { LLMNativeRuntime } from "@/session/llm/native-runtime"
 import type { Provider } from "@/provider/provider"
 
-import { OAUTH_DUMMY_KEY } from "@/auth"
 import { testEffect } from "../lib/effect"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { ModelV2 } from "@opencode-ai/core/model"
@@ -384,7 +383,7 @@ describe("session.llm-native.request", () => {
   })
 
   test("only enables native runtime for supported OpenAI API-key models", () => {
-    expect(LLMNativeRuntime.status({ model: baseModel, provider: providerInfo, auth: undefined })).toMatchObject({
+    expect(LLMNativeRuntime.status({ model: baseModel, provider: providerInfo, })).toMatchObject({
       type: "supported",
       apiKey: "test-openai-key",
     })
@@ -392,7 +391,6 @@ describe("session.llm-native.request", () => {
       LLMNativeRuntime.status({
         model: { ...baseModel, providerID: ProviderV2.ID.make("opencode") },
         provider: { ...providerInfo, id: ProviderV2.ID.make("opencode") },
-        auth: undefined,
       }),
     ).toMatchObject({
       type: "supported",
@@ -406,7 +404,6 @@ describe("session.llm-native.request", () => {
           api: { ...baseModel.api, npm: "@ai-sdk/openai-compatible" },
         },
         provider: { ...providerInfo, id: ProviderV2.ID.make("opencode") },
-        auth: undefined,
       }),
     ).toMatchObject({
       type: "supported",
@@ -416,29 +413,12 @@ describe("session.llm-native.request", () => {
       LLMNativeRuntime.status({
         model: { ...baseModel, providerID: ProviderV2.ID.make("google") },
         provider: { ...providerInfo, id: ProviderV2.ID.make("google") },
-        auth: undefined,
       }),
     ).toEqual({ type: "unsupported", reason: "provider is not openai, opencode, or anthropic" })
     expect(
       LLMNativeRuntime.status({
-        model: baseModel,
-        provider: providerInfo,
-        auth: { type: "oauth", refresh: "refresh", access: "access", expires: 1 },
-      }),
-    ).toEqual({ type: "unsupported", reason: "OAuth auth requires a provider fetch override" })
-    expect(
-      LLMNativeRuntime.status({
-        model: baseModel,
-        provider: { ...providerInfo, options: { apiKey: OAUTH_DUMMY_KEY, fetch: async () => new Response() } },
-        auth: { type: "oauth", refresh: "refresh", access: "access", expires: 1 },
-      }),
-    ).toMatchObject({ type: "supported", apiKey: OAUTH_DUMMY_KEY })
-
-    expect(
-      LLMNativeRuntime.status({
         model: { ...baseModel, api: { ...baseModel.api, npm: "@ai-sdk/google" } },
         provider: providerInfo,
-        auth: undefined,
       }),
     ).toEqual({ type: "unsupported", reason: "provider package is not OpenAI, OpenAI-compatible, or Anthropic" })
 
@@ -446,7 +426,6 @@ describe("session.llm-native.request", () => {
       LLMNativeRuntime.status({
         model: baseModel,
         provider: { ...providerInfo, options: {} },
-        auth: undefined,
       }),
     ).toEqual({ type: "unsupported", reason: "API key is not configured" })
   })
@@ -466,32 +445,29 @@ describe("session.llm-native.request", () => {
           env: ["ANTHROPIC_API_KEY"],
           options: { apiKey: "test-anthropic-key" },
         },
-        auth: undefined,
       }),
     ).toMatchObject({ type: "supported", apiKey: "test-anthropic-key" })
   })
 
-  test("prefers console provider api key over stored opencode auth", () => {
+  test("prefers provider options apiKey over provider key", () => {
     expect(
       LLMNativeRuntime.status({
         model: { ...baseModel, providerID: ProviderV2.ID.make("opencode") },
         provider: {
           ...providerInfo,
           id: ProviderV2.ID.make("opencode"),
-          options: { apiKey: "console-token" },
-          key: "zen-token",
+          options: { apiKey: "configured-key" },
+          key: "provider-key",
         },
-        auth: { type: "api", key: "zen-token" },
       }),
     ).toMatchObject({
       type: "supported",
-      apiKey: "console-token",
+      apiKey: "configured-key",
     })
     expect(
       LLMNativeRuntime.status({
         model: baseModel,
         provider: { ...providerInfo, options: {}, key: "provider-key" },
-        auth: undefined,
       }),
     ).toMatchObject({
       type: "supported",
@@ -571,7 +547,6 @@ describe("session.llm-native.request", () => {
       const native = LLMNativeRuntime.stream({
         model: baseModel,
         provider: providerInfo,
-        auth: undefined,
         llmClient,
         messages: [],
         tools: { lookup },
@@ -709,7 +684,7 @@ describe("session.llm-native.request", () => {
     }),
   )
 
-  it.effect("uses provider fetch override for native OpenAI OAuth requests", () =>
+  it.effect("uses provider fetch override for native requests", () =>
     Effect.gen(function* () {
       const captures: Array<{ url: string; body: unknown }> = []
       const customFetch = Object.assign(
@@ -727,8 +702,7 @@ describe("session.llm-native.request", () => {
       const llmClient = yield* LLMClient.Service
       const native = LLMNativeRuntime.stream({
         model: baseModel,
-        provider: { ...providerInfo, options: { apiKey: OAUTH_DUMMY_KEY, fetch: customFetch } },
-        auth: { type: "oauth", refresh: "refresh", access: "access", expires: Date.now() + 60_000 },
+        provider: { ...providerInfo, options: { apiKey: "test-openai-key", fetch: customFetch } },
         llmClient,
         messages: [{ role: "user", content: "hello" }],
         tools: {},

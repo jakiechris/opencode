@@ -47,7 +47,7 @@ function load(dir: string, flags?: Parameters<typeof RuntimeFlags.layer>[0]) {
       Effect.provide(
         Plugin.layer.pipe(
           Layer.provide(EventV2Bridge.defaultLayer),
-          Layer.provide(RuntimeFlags.layer({ disableDefaultPlugins: true, ...flags })),
+          Layer.provide(RuntimeFlags.layer(flags)),
           Layer.provide(
             TestConfig.layer({
               get: () =>

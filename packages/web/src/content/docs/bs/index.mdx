@@ -5,7 +5,6 @@ description: Započnite sa OpenCode.
 
 import { Tabs, TabItem } from "@astrojs/starlight/components"
 import config from "../../../../config.mjs"
-export const console = config.console
 
 [**OpenCode**](/) je AI agent za kodiranje otvorenog koda. Dostupan je kao interfejs baziran na terminalu, desktop aplikacija ili IDE ekstenzija.
 ![OpenCode TUI sa opencode temom](../../../assets/lander/screenshot.png)
@@ -126,29 +125,33 @@ Također možete preuzeti binarnu datoteku iz [Releases](https://github.com/anom
 
 ---
 
-## Konfiguracija
+## Configure
 
-Uz OpenCode možete koristiti bilo kojeg LLM provajdera tako što ćete konfigurirati njihove API ključeve.
-Ako ste tek počeli koristiti LLM provajdere, preporučujemo korištenje [OpenCode Zen](/docs/zen).
-To je kurirana lista modela koji su testirani i verifikovani od strane OpenCode tima.
+OpenCode uses only the providers declared in your `opencode.json` configuration.
 
-1. Pokrenite naredbu `/connect` u TUI-u, odaberite opencode i idite na [opencode.ai/auth](https://opencode.ai/auth).
-
-```txt
-   /connect
+```json title="opencode.json"
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "myprovider": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "My Provider",
+      "options": {
+        "baseURL": "https://api.myprovider.com/v1",
+        "apiKey": "{env:MY_PROVIDER_API_KEY}"
+      },
+      "models": {
+        "my-model": {
+          "name": "My Model",
+          "limit": { "context": 200000, "output": 65536 }
+        }
+      }
+    }
+  }
+}
 ```
 
-2. Prijavite se, dodajte svoje detalje naplate i kopirajte svoj API ključ.
-3. Zalijepite svoj API ključ.
-
-```txt
-   ┌ API key
-   │
-   │
-   └ enter
-```
-
-Alternativno, možete odabrati jednog od drugih provajdera. [Saznajte više](/docs/providers#directory).
+Set the model in your config or select it with `/models`. [Learn more](/docs/providers).
 
 ---
 
@@ -298,22 +301,6 @@ Ili **možete ponoviti** promjene koristeći naredbu `/redo`.
 ```bash frame="none"
 /redo
 ```
-
----
-
-## Dijeljenje
-
-Razgovore koje imate sa OpenCode možete [dijeliti sa vašim timom](/docs/share).
-
-```bash frame="none"
-/share
-```
-
-Ovo će kreirati vezu do trenutnog razgovora i kopirati je u međuspremnik.
-:::note
-Razgovori se ne dijele prema zadanim postavkama.
-:::
-Evo [primjer razgovora](https://opencode.ai/s/4XP1fce5) sa OpenCode.
 
 ---
 

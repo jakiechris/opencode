@@ -126,61 +126,6 @@ opencode attach http://10.20.30.40:4096
 
 ---
 
-### auth
-
-Command to manage credentials and login for providers.
-
-```bash
-opencode auth [command]
-```
-
----
-
-#### login
-
-OpenCode is powered by the provider list at [Models.dev](https://models.dev), so you can use `opencode auth login` to configure API keys for any provider you'd like to use. This is stored in `~/.local/share/opencode/auth.json`.
-
-```bash
-opencode auth login
-```
-
-When OpenCode starts up it loads the providers from the credentials file. And if there are any keys defined in your environments or a `.env` file in your project.
-
-##### Flags
-
-| Flag                                     | Short | Description                                          |
-| ---------------------------------------- | ----- | ---------------------------------------------------- |
-| <nobr><code>{"--provider"}</code></nobr> | `-p`  | Provider ID or name to log in to                     |
-| <nobr><code>{"--method"}</code></nobr>   | `-m`  | Login method label to use, skipping method selection |
-
----
-
-#### list
-
-Lists all the authenticated providers as stored in the credentials file.
-
-```bash
-opencode auth list
-```
-
-Or the short version.
-
-```bash
-opencode auth ls
-```
-
----
-
-#### logout
-
-Logs you out of a provider by clearing it from the credentials file.
-
-```bash
-opencode auth logout
-```
-
----
-
 ### github
 
 Manage the GitHub agent for repository automation.
@@ -367,7 +312,6 @@ opencode run --attach http://localhost:4096 "Explain async/await in JavaScript"
 | <nobr><code>{"--continue"}</code></nobr>                     | `-c`  | Continue the last session                                                  |
 | <nobr><code>{"--session"}</code></nobr>                      | `-s`  | Session ID to continue                                                     |
 | <nobr><code>{"--fork"}</code></nobr>                         |       | Fork the session when continuing (use with `--continue` or `--session`)    |
-| <nobr><code>{"--share"}</code></nobr>                        |       | Share the session                                                          |
 | <nobr><code>{"--model"}</code></nobr>                        | `-m`  | Model to use in the form of provider/model                                 |
 | <nobr><code>{"--agent"}</code></nobr>                        |       | Agent to use                                                               |
 | <nobr><code>{"--file"}</code></nobr>                         | `-f`  | File(s) to attach to message                                               |
@@ -482,17 +426,16 @@ If you don't provide a session ID, you'll be prompted to select from available s
 
 ### import
 
-Import session data from a JSON file or OpenCode share URL.
+Import session data from a JSON file.
 
 ```bash
 opencode import <file>
 ```
 
-You can import from a local file or an OpenCode share URL.
+You can import from a local session export JSON file.
 
 ```bash
 opencode import session.json
-opencode import https://opncd.ai/s/abc123
 ```
 
 ---
@@ -678,7 +621,6 @@ OpenCode can be configured using environment variables.
 
 | Variable                              | Type    | Description                                       |
 | ------------------------------------- | ------- | ------------------------------------------------- |
-| `OPENCODE_AUTO_SHARE`                 | boolean | Automatically share sessions                      |
 | `OPENCODE_GIT_BASH_PATH`              | string  | Path to Git Bash executable on Windows            |
 | `OPENCODE_CONFIG`                     | string  | Path to config file                               |
 | `OPENCODE_TUI_CONFIG`                 | string  | Path to TUI config file                           |

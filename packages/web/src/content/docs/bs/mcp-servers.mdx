@@ -38,68 +38,6 @@ Možete definirati MCP servere u vašoj [OpenCode Config](https://opencode.ai/do
 
 Također možete onemogućiti server postavljanjem `enabled` na `false`. To je korisno kada ga želite privremeno isključiti bez uklanjanja iz konfiguracije.
 
-### Poništavanje udaljenih zadanih postavki
-
-Organizacije mogu obezbijediti zadane MCP servere preko svoje krajnje tačke `.well-known/opencode`. Ovi serveri mogu biti onemogućeni prema zadanim postavkama, omogućavajući korisnicima da se odluče za one koji su im potrebni.
-Da omogućite određeni server iz udaljene konfiguracije vaše organizacije, dodajte ga u svoju lokalnu konfiguraciju sa `enabled: true`:
-
-```json title="opencode.json"
-{
-  "$schema": "https://opencode.ai/config.json",
-  "mcp": {
-    "jira": {
-      "type": "remote",
-      "url": "https://jira.example.com/mcp",
-      "enabled": true
-    }
-  }
-}
-```
-
-Vrijednosti lokalne konfiguracije nadjačavaju udaljene zadane postavke. Pogledajte [config precedence](/docs/config#precedence-order) za više detalja.
-
-## Lokalno
-
-Dodajte lokalne MCP servere koristeći `type` u `"local"` unutar MCP objekta.
-
-```jsonc title="opencode.jsonc" {15}
-{
-  "$schema": "https://opencode.ai/config.json",
-  "mcp": {
-    "my-local-mcp-server": {
-      "type": "local",
-      // Or ["bun", "x", "my-mcp-command"]
-      "command": ["npx", "-y", "my-mcp-command"],
-      "enabled": true,
-      "environment": {
-        "MY_ENV_VAR": "my_env_var_value",
-      },
-    },
-  },
-}
-```
-
-Naredba je način na koji se pokreće lokalni MCP server. Također možete proslijediti listu varijabli okruženja.
-Na primjer, evo kako možete dodati testni [`@modelcontextprotocol/server-everything`](https://www.npmjs.com/package/@modelcontextprotocol/server-everything) MCP server.
-
-```jsonc title="opencode.jsonc"
-{
-  "$schema": "https://opencode.ai/config.json",
-  "mcp": {
-    "mcp_everything": {
-      "type": "local",
-      "command": ["npx", "-y", "@modelcontextprotocol/server-everything"],
-    },
-  },
-}
-```
-
-I da ga koristim mogu dodati `use the mcp_everything tool` u svoje upite.
-
-```txt "mcp_everything"
-use the mcp_everything tool to add the number 3 and 4
-```
-
 ---
 
 #### Opcije
@@ -221,8 +159,6 @@ Uklonite pohranjene vjerodajnice:
 ```bash
 opencode mcp logout my-oauth-server
 ```
-
-Komanda `mcp auth` otvara pretraživač za autorizaciju. Nakon odobrenja, OpenCode sigurno čuva tokene u `~/.local/share/opencode/mcp-auth.json`.
 
 #### Onemogućavanje OAuth-a
 

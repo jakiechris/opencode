@@ -72,13 +72,7 @@ describe("PublicApi OpenAPI v2 errors", () => {
     const spec = OpenApi.fromApi(PublicApi) as OpenApiSpec
 
     expect(Object.keys(spec.components.schemas)).toEqual(
-      expect.arrayContaining([
-        "CredentialValue",
-        "IntegrationInputs",
-        "IntegrationMethod",
-        "IntegrationRef",
-        "SkillV2Source",
-      ]),
+      expect.arrayContaining(["SkillV2Source"]),
     )
   })
 
@@ -129,32 +123,6 @@ describe("PublicApi OpenAPI v2 errors", () => {
     }
   })
 
-  test("documents integration discovery and connection routes", () => {
-    const spec = OpenApi.fromApi(PublicApi) as OpenApiSpec
-
-    for (const [method, path] of [
-      ["get", "/api/integration"],
-      ["get", "/api/integration/{integrationID}"],
-      ["post", "/api/integration/{integrationID}/connect/key"],
-      ["post", "/api/integration/{integrationID}/connect/oauth"],
-      ["get", "/api/integration/attempt/{attemptID}"],
-      ["post", "/api/integration/attempt/{attemptID}/complete"],
-      ["delete", "/api/integration/attempt/{attemptID}"],
-      ["delete", "/api/credential/{credentialID}"],
-      ["patch", "/api/credential/{credentialID}"],
-    ] as const) {
-      expect(spec.paths[path]?.[method], `${method.toUpperCase()} ${path}`).toBeDefined()
-    }
-
-    for (const path of [
-      "/api/integration/{integrationID}/connect/key",
-      "/api/integration/{integrationID}/connect/oauth",
-      "/api/integration/attempt/{attemptID}/complete",
-    ]) {
-      expect(spec.paths[path]?.post?.requestBody?.required, path).toBe(true)
-    }
-  })
-
   test("does not rewrite /api endpoint errors to legacy error components", () => {
     const spec = OpenApi.fromApi(PublicApi) as OpenApiSpec
     const refs = v2Operations(spec)
@@ -195,7 +163,7 @@ describe("PublicApi OpenAPI v2 errors", () => {
     expect(componentName(responseRef(spec.paths["/api/model"]?.get?.responses?.["503"]) ?? "")).toBe(
       "ServiceUnavailableError",
     )
-    expect(componentName(responseRef(spec.paths["/api/provider/{providerID}"]?.get?.responses?.["404"]) ?? "")).toBe(
+    expect(componentNames(spec.paths["/api/provider/{providerID}"]?.get?.responses?.["404"])).toContain(
       "ProviderNotFoundError",
     )
     expect(componentName(responseRef(spec.paths["/api/provider/{providerID}"]?.get?.responses?.["503"]) ?? "")).toBe(

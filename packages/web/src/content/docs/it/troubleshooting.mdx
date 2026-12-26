@@ -29,7 +29,6 @@ opencode salva i dati delle sessioni e altri dati dell'applicazione su disco in:
 
 Questa directory contiene:
 
-- `auth.json` - dati di autenticazione come chiavi API, token OAuth
 - `log/` - log dell'applicazione
 - `project/` - dati specifici del progetto come dati di sessione e messaggi
   - Se il progetto e dentro un repository Git, viene salvato in `./<project-slug>/storage/`
@@ -203,49 +202,50 @@ Ecco alcuni problemi comuni e come risolverli.
 
 ---
 
-### Problemi di autenticazione
+### Provider configuration issues
 
-1. Prova a riautenticarti con il comando `/connect` nella TUI
-2. Controlla che le chiavi API siano valide
-3. Assicurati che la rete permetta connessioni all'API del provider
+1. Verify the provider is declared in `opencode.json` and enabled
+2. Check that your API key is valid and supplied through the provider's `env` or `options.apiKey`
+3. Ensure your network allows connections to the provider's API
 
 ---
 
-### Modello non disponibile
+### Model not available
 
-1. Controlla di esserti autenticato con il provider
-2. Verifica che il nome del modello nella configurazione sia corretto
-3. Alcuni modelli potrebbero richiedere accessi o abbonamenti specifici
+1. Check that the provider is declared in `opencode.json` and its API key is configured
+2. Verify the model name in your config is correct
+3. Some models may require specific access or subscriptions
 
-Se incontri `ProviderModelNotFoundError`, probabilmente stai facendo riferimento a un modello in modo errato da qualche parte.
-I modelli vanno indicati in questo formato: `<providerId>/<modelId>`
+If you encounter `ProviderModelNotFoundError` you are most likely incorrectly
+referencing a model somewhere.
+Models should be referenced like so: `<providerId>/<modelId>`
 
-Esempi:
+Examples:
 
 - `openai/gpt-4.1`
 - `openrouter/google/gemini-2.5-flash`
-- `opencode/kimi-k2`
 
-Per capire a quali modelli hai accesso, esegui `opencode models`
+To figure out what models you have access to, run `opencode models`
 
 ---
 
 ### ProviderInitError
 
-Se incontri un ProviderInitError, probabilmente la tua configurazione e invalida o corrotta.
+If you encounter a ProviderInitError, you likely have an invalid or corrupted configuration.
 
-Per risolvere:
+To resolve this:
 
-1. Per prima cosa, verifica che il provider sia configurato correttamente seguendo la [guida ai provider](/docs/providers)
-2. Se il problema persiste, prova a cancellare la configurazione salvata:
+1. First, verify your provider is set up correctly by following the [providers guide](/docs/providers)
+2. Check the provider's `npm`, `options.baseURL`, and API key configuration in `opencode.json`
+3. If the issue persists, clear the cached provider packages:
 
    ```bash
-   rm -rf ~/.local/share/opencode
+   rm -rf ~/.cache/opencode
    ```
 
-   Su Windows, premi `WIN+R` ed elimina: `%USERPROFILE%\.local\share\opencode`
+   On Windows, press `WIN+R` and delete: `%USERPROFILE%\.cache\opencode`
 
-3. Riautenticati con il provider usando il comando `/connect` nella TUI.
+4. Restart opencode.
 
 ---
 

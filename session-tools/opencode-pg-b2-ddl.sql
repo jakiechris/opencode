@@ -82,60 +82,6 @@ CREATE TABLE "public"."oc_event_sequence" (
   CONSTRAINT oc_event_sequence_pk PRIMARY KEY (app_id, user_id, aggregate_id)
 );
 
-CREATE TABLE "public"."oc_credential" (
-  app_id text NOT NULL,
-  user_id text NOT NULL,
-  id text NOT NULL,
-  integration_id text,
-  label text NOT NULL,
-  value jsonb NOT NULL,
-  connector_id text,
-  method_id text,
-  active boolean,
-  time_created bigint NOT NULL,
-  time_updated bigint NOT NULL,
-  CONSTRAINT oc_credential_pk PRIMARY KEY (app_id, user_id, id)
-);
-
-CREATE TABLE "public"."oc_account" (
-  app_id text NOT NULL,
-  user_id text NOT NULL,
-  id text NOT NULL,
-  email text NOT NULL,
-  url text NOT NULL,
-  access_token text NOT NULL,
-  refresh_token text NOT NULL,
-  token_expiry bigint,
-  time_created bigint NOT NULL,
-  time_updated bigint NOT NULL,
-  CONSTRAINT oc_account_pk PRIMARY KEY (app_id, user_id, id)
-);
-
-CREATE TABLE "public"."oc_account_state" (
-  app_id text NOT NULL,
-  user_id text NOT NULL,
-  id bigint NOT NULL,
-  active_account_id text,
-  active_org_id text,
-  CONSTRAINT oc_account_state_pk PRIMARY KEY (app_id, user_id, id),
-  CONSTRAINT oc_account_state_account_fk FOREIGN KEY (app_id, user_id, active_account_id)
-    REFERENCES "public"."oc_account" (app_id, user_id, id) ON DELETE SET NULL (active_account_id)
-);
-
-CREATE TABLE "public"."oc_control_account" (
-  app_id text NOT NULL,
-  user_id text NOT NULL,
-  email text NOT NULL,
-  url text NOT NULL,
-  access_token text NOT NULL,
-  refresh_token text NOT NULL,
-  token_expiry bigint,
-  active boolean NOT NULL DEFAULT false,
-  time_created bigint NOT NULL,
-  time_updated bigint NOT NULL,
-  CONSTRAINT oc_control_account_pk PRIMARY KEY (app_id, user_id, email, url)
-);
-
 -- Partitioned parent tables
 CREATE TABLE "public"."oc_session" (
   app_id text NOT NULL,
@@ -149,7 +95,6 @@ CREATE TABLE "public"."oc_session" (
   path text,
   title text NOT NULL,
   version text NOT NULL,
-  share_url text,
   summary_additions bigint,
   summary_deletions bigint,
   summary_files bigint,
@@ -278,21 +223,6 @@ CREATE TABLE "public"."oc_todo" (
   time_updated bigint NOT NULL,
   CONSTRAINT oc_todo_pk PRIMARY KEY (app_id, user_id, session_id, position),
   CONSTRAINT oc_todo_session_fk FOREIGN KEY (app_id, user_id, session_id, session_time_created)
-    REFERENCES "public"."oc_session" (app_id, user_id, id, time_created) ON DELETE CASCADE
-);
-
-CREATE TABLE "public"."oc_session_share" (
-  app_id text NOT NULL,
-  user_id text NOT NULL,
-  session_id text NOT NULL,
-  session_time_created bigint NOT NULL,
-  id text NOT NULL,
-  secret text NOT NULL,
-  url text NOT NULL,
-  time_created bigint NOT NULL,
-  time_updated bigint NOT NULL,
-  CONSTRAINT oc_session_share_pk PRIMARY KEY (app_id, user_id, session_id),
-  CONSTRAINT oc_session_share_session_fk FOREIGN KEY (app_id, user_id, session_id, session_time_created)
     REFERENCES "public"."oc_session" (app_id, user_id, id, time_created) ON DELETE CASCADE
 );
 
@@ -656,11 +586,6 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON "public"."oc_permission" TO "laipllmaopr
 GRANT SELECT, INSERT, UPDATE, DELETE ON "public"."oc_project" TO "laipllmaopr";
 GRANT SELECT, INSERT, UPDATE, DELETE ON "public"."oc_project_directory" TO "laipllmaopr";
 GRANT SELECT, INSERT, UPDATE, DELETE ON "public"."oc_workspace" TO "laipllmaopr";
-GRANT SELECT, INSERT, UPDATE, DELETE ON "public"."oc_session_share" TO "laipllmaopr";
-GRANT SELECT, INSERT, UPDATE, DELETE ON "public"."oc_credential" TO "laipllmaopr";
-GRANT SELECT, INSERT, UPDATE, DELETE ON "public"."oc_account" TO "laipllmaopr";
-GRANT SELECT, INSERT, UPDATE, DELETE ON "public"."oc_account_state" TO "laipllmaopr";
-GRANT SELECT, INSERT, UPDATE, DELETE ON "public"."oc_control_account" TO "laipllmaopr";
 GRANT SELECT, INSERT, UPDATE, DELETE ON "public"."oc_ns_shared_cache" TO "laipllmaopr";
 GRANT SELECT, INSERT, UPDATE, DELETE ON "public"."oc_ns_session_execution_lease" TO "laipllmaopr";
 GRANT SELECT, INSERT, UPDATE, DELETE ON "public"."oc_ns_permission_request" TO "laipllmaopr";
@@ -851,6 +776,6 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON "public"."oc_event_2029_11" TO "laipllma
 GRANT SELECT ON "public"."oc_data_migration" TO "laipllmaopr";
 
 -- Schema version marker read-only validated by opencode at startup
-INSERT INTO "public"."oc_data_migration" (name, time_completed) VALUES ('postgres_b2_v1', 1798034904000) ON CONFLICT (name) DO NOTHING;
+INSERT INTO "public"."oc_data_migration" (name, time_completed) VALUES ('postgres_b2_v1', 1798284261000) ON CONFLICT (name) DO NOTHING;
 
 COMMIT;

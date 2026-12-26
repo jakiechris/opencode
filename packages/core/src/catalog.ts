@@ -7,7 +7,6 @@ import { ProviderV2 } from "./provider"
 import { EventV2 } from "./event"
 import { Policy } from "./policy"
 import { State } from "./state"
-import { Integration } from "./integration"
 
 export type ProviderRecord = {
   provider: ProviderV2.MutableInfo
@@ -65,14 +64,7 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const events = yield* EventV2.Service
     const policy = yield* Policy.Service
-    const integrations = yield* Integration.Service
-
-    const available = (provider: ProviderV2.Info, integration: Integration.Info | undefined) => {
-      if (provider.disabled) return false
-      if (typeof provider.request.body.apiKey === "string") return true
-      if (integration?.connections.length) return true
-      return provider.integrationID === undefined && !integration
-    }
+    const available = (provider: ProviderV2.Info) => !provider.disabled
 
     const projectModel = (model: ModelV2.Info, provider: ProviderV2.Info) => {
       const api =
@@ -181,10 +173,7 @@ export const layer = Layer.effect(
         }),
 
         available: Effect.fn("CatalogV2.provider.available")(function* () {
-          const active = new Map((yield* integrations.list()).map((integration) => [integration.id, integration]))
-          return (yield* result.provider.all()).filter((provider) =>
-            available(provider, active.get(provider.integrationID ?? Integration.ID.make(provider.id))),
-          )
+          return (yield* result.provider.all()).filter(available)
         }),
       },
 
@@ -287,7 +276,4 @@ export const layer = Layer.effect(
 
 const SMALL_MODEL_RE = /\b(nano|flash|lite|mini|haiku|small|fast)\b/
 
-export const locationLayer = layer.pipe(
-  Layer.provideMerge(Integration.locationLayer),
-  Layer.provideMerge(Policy.locationLayer),
-)
+export const locationLayer = layer.pipe(Layer.provideMerge(Policy.locationLayer))

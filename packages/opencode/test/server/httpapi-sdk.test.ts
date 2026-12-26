@@ -351,7 +351,6 @@ describe("HttpApi SDK", () => {
       })
       expect(log.response.status).toBe(200)
       expect(log.data).toBe(true)
-      yield* expectStatus(() => sdk.auth.set({ providerID: "test" }), 400)
     }),
   )
 
@@ -415,10 +414,8 @@ describe("HttpApi SDK", () => {
       const sdk = yield* client(serverPath)
       const health = yield* capture(() => sdk.global.health())
       const log = yield* capture(() => sdk.app.log({ service: "sdk-parity", level: "info", message: "hello" }))
-      const invalidAuth = yield* capture(() => sdk.auth.set({ providerID: "test" }))
-
       return {
-        statuses: statuses({ health, log, invalidAuth }),
+        statuses: statuses({ health, log }),
         health: record(health.data).healthy,
         log: log.data,
       }
@@ -730,7 +727,7 @@ describe("HttpApi SDK", () => {
   )
 
   serverPathParity("matches generated SDK prompt no-reply routes", (serverPath) =>
-    withStandardProject(serverPath, ({ sdk }) =>
+    withProject(serverPath, { setup: writeStandardFiles, config: testProviderConfig("http://127.0.0.1:1") }, ({ sdk }) =>
       Effect.gen(function* () {
         const session = yield* capture(() => sdk.session.create({ title: "prompt" }))
         const sessionID = String(record(session.data).id)

@@ -38,58 +38,23 @@ Na primjer, ako vaša globalna konfiguracija postavlja `autoupdate: true`, a va�
 
 ---
 
-### Redoslijed prioriteta
+### Precedence order
 
-Izvori konfiguracije se učitavaju ovim redoslijedom (kasniji izvori poništavaju ranije):
+Config sources are loaded in this order (later sources override earlier ones):
 
-1. **Udaljena konfiguracija** (od `.well-known/opencode`) - organizacijske postavke
-2. **Globalna konfiguracija** (`~/.config/opencode/opencode.json`) - korisničke preferencije
-3. **Prilagođena konfiguracija** (`OPENCODE_CONFIG` env var) - prilagođena preinačenja
-4. **Konfiguracija projekta** (`opencode.json` u projektu) - postavke specifične za projekat
-5. **`.opencode` direktoriji** - agenti, komande, dodaci
-6. **Inline konfiguracija** (`OPENCODE_CONFIG_CONTENT` env var) - runtime preinačenja
+1. **Global config** (`~/.config/opencode/opencode.json`) - user preferences
+2. **Custom config** (`OPENCODE_CONFIG` env var) - custom overrides
+3. **Project config** (`opencode.json` in project) - project-specific settings
+4. **`.opencode` directories** - agents, commands, plugins
+5. **Inline config** (`OPENCODE_CONFIG_CONTENT` env var) - runtime overrides
+6. **Managed config files** (`/Library/Application Support/opencode/` on macOS) - admin-controlled
+7. **macOS managed preferences** (`.mobileconfig` via MDM) - highest priority, not user-overridable
 
-To znači da konfiguracije projekta mogu nadjačati globalne zadane postavke, a globalne konfiguracije mogu nadjačati postavke udaljene organizacije.
+This means project configs can override global defaults. Managed settings override everything.
 
 :::note
-Direktoriji `.opencode` i `~/.config/opencode` koriste **imena u množini** za poddirektorije: `agents/`, `commands/`, `modes/`, `plugins/`, `skills/`, `tools/` i `themes/`. Pojedinačna imena (npr. `agent/`) su također podržana za kompatibilnost unatrag.
+The `.opencode` and `~/.config/opencode` directories use **plural names** for subdirectories: `agents/`, `commands/`, `modes/`, `plugins/`, `skills/`, `tools/`, and `themes/`. Singular names (e.g., `agent/`) are also supported for backwards compatibility.
 :::
-
----
-
-### Udaljeno (Remote)
-
-Organizacije mogu pružiti zadanu konfiguraciju preko `.well-known/opencode` krajnje tačke. Ovo se automatski preuzima kada se autentifikujete kod provajdera koji to podržava.
-
-Prvo se učitava udaljena konfiguracija koja služi kao osnovni sloj. Svi ostali izvori konfiguracije (globalni, projektni) mogu nadjačati ove zadane postavke.
-
-Na primjer, ako vaša organizacija nudi MCP servere koji su po defaultu onemogućeni:
-
-```json title="Remote config from .well-known/opencode"
-{
-  "mcp": {
-    "jira": {
-      "type": "remote",
-      "url": "https://jira.example.com/mcp",
-      "enabled": false
-    }
-  }
-}
-```
-
-Možete omogućiti određene servere u vašoj lokalnoj konfiguraciji:
-
-```json title="opencode.json"
-{
-  "mcp": {
-    "jira": {
-      "type": "remote",
-      "url": "https://jira.example.com/mcp",
-      "enabled": true
-    }
-  }
-}
-```
 
 ---
 
@@ -99,13 +64,11 @@ Postavite svoju globalnu OpenCode konfiguraciju u `~/.config/opencode/opencode.j
 
 Za postavke specifične za TUI, koristite `~/.config/opencode/tui.json`.
 
-Globalna konfiguracija poništava zadane postavke udaljene organizacije.
 
 ---
 
 ### Projekt
 
-Dodajte `opencode.json` u korijen projekta. Konfiguracija projekta ima najveći prioritet među standardnim konfiguracijskim datotekama - ona nadjačava globalne i udaljene konfiguracije.
 
 Za TUI postavke specifične za projekat, dodajte `tui.json` pored njega.
 
@@ -263,40 +226,6 @@ Također možete konfigurirati [lokalne modele](/docs/models#local). [Saznajte v
 
 ---
 
-#### Opcije specifične za provajdere
-
-Neki provajderi podržavaju dodatne opcije konfiguracije osim generičkih postavki `timeout` i `apiKey`.
-
-##### Amazon Bedrock
-
-Amazon Bedrock podržava konfiguraciju specifičnu za AWS:
-
-```json title="opencode.json"
-{
-  "$schema": "https://opencode.ai/config.json",
-  "provider": {
-    "amazon-bedrock": {
-      "options": {
-        "region": "us-east-1",
-        "profile": "my-aws-profile",
-        "endpoint": "https://bedrock-runtime.us-east-1.vpce-xxxxx.amazonaws.com"
-      }
-    }
-  }
-}
-```
-
-- `region` - AWS regija za Bedrock (zadano na `AWS_REGION` env var ili `us-east-1`)
-- `profile` - AWS imenovani profil iz `~/.aws/credentials` (zadano na `AWS_PROFILE` env var)
-- `endpoint` - URL prilagođene krajnje tačke za VPC krajnje tačke. Ovo je alias za generičku opciju `baseURL` koristeći terminologiju specifičnu za AWS. Ako su oba navedena, `endpoint` ima prednost.
-
-:::note
-Tokeni nosioca (`AWS_BEARER_TOKEN_BEDROCK` ili `/connect`) imaju prednost nad autentifikacijom zasnovanom na profilu. Pogledajte [prednost autentifikacije](/docs/providers#authentication-precedence) za detalje.
-:::
-
-[Saznajte više o konfiguraciji Amazon Bedrock](/docs/providers#amazon-bedrock).
-
----
 
 ### Teme
 
@@ -353,27 +282,6 @@ Možete postaviti zadanog agenta koristeći opciju `default_agent`. Ovo određuj
 Zadani agent mora biti primarni agent (ne podagent). Ovo može biti ugrađeni agent kao što je `"build"` ili `"plan"`, ili [prilagođeni agent](/docs/agents) koji ste definirali. Ako navedeni agent ne postoji ili je podagent, OpenCode će se vratiti na `"build"` s upozorenjem.
 
 Ova postavka se primjenjuje na sva sučelja: TUI, CLI (`opencode run`), desktop aplikaciju i GitHub Action.
-
----
-
-### Dijeljenje
-
-Možete konfigurirati funkciju [share](/docs/share) putem opcije `share`.
-
-```json title="opencode.json"
-{
-  "$schema": "https://opencode.ai/config.json",
-  "share": "manual"
-}
-```
-
-Ovo prihvata:
-
-- `"manual"` - Dozvoli ručno dijeljenje putem naredbi (podrazumevano)
-- `"auto"` - Automatski dijelite nove razgovore
-- `"disabled"` - Onemogući dijeljenje u potpunosti
-
-Podrazumevano, dijeljenje je postavljeno na ručni način rada gdje trebate eksplicitno dijeliti razgovore pomoću naredbe `/share`.
 
 ---
 
@@ -583,7 +491,6 @@ Možete onemogućiti dobavljače koji se automatski učitavaju preko opcije `dis
 Opcija `disabled_providers` prihvata niz ID-ova provajdera. Kada je provajder onemogućen:
 
 - Neće se učitati čak i ako su varijable okruženja postavljene.
-- Neće se učitati čak i ako su API ključevi konfigurirani putem `/connect` naredbe.
 - Modeli dobavljača se neće pojaviti na listi za odabir modela.
 
 ---

@@ -111,54 +111,6 @@ opencode agent list
 
 ---
 
-### auth
-
-أمر لإدارة بيانات الاعتماد وتسجيل الدخول لمزودي الخدمة.
-
-```bash
-opencode auth [command]
-```
-
----
-
-#### login
-
-يعتمد OpenCode على قائمة المزودين في [Models.dev](https://models.dev)، لذا يمكنك استخدام `opencode auth login` لتهيئة مفاتيح API لأي مزود ترغب باستخدامه. يتم حفظ ذلك في `~/.local/share/opencode/auth.json`.
-
-```bash
-opencode auth login
-```
-
-عند تشغيل OpenCode يقوم بتحميل المزودين من ملف بيانات الاعتماد، وكذلك أي مفاتيح معرّفة في متغيرات البيئة لديك أو في ملف `.env` ضمن مشروعك.
-
----
-
-#### list
-
-يسرد جميع المزودين الذين تم توثيقهم كما هم محفوظون في ملف بيانات الاعتماد.
-
-```bash
-opencode auth list
-```
-
-أو النسخة المختصرة.
-
-```bash
-opencode auth ls
-```
-
----
-
-#### logout
-
-يسجلك خارج مزود عبر حذفه من ملف بيانات الاعتماد.
-
-```bash
-opencode auth logout
-```
-
----
-
 ### github
 
 إدارة وكيل GitHub لأتمتة المستودع.
@@ -345,7 +297,6 @@ opencode run --attach http://localhost:4096 "Explain async/await in JavaScript"
 | <nobr><code>{"--continue"}</code></nobr> | `-c`    | متابعة الجلسة الأخيرة                                                             |
 | <nobr><code>{"--session"}</code></nobr>  | `-s`    | معرّف الجلسة للمتابعة                                                             |
 | <nobr><code>{"--fork"}</code></nobr>     |         | تفريع الجلسة عند المتابعة (يستخدم مع `--continue` أو `--session`)                 |
-| <nobr><code>{"--share"}</code></nobr>    |         | مشاركة الجلسة                                                                     |
 | <nobr><code>{"--model"}</code></nobr>    | `-m`    | النموذج المراد استخدامه بصيغة provider/model                                      |
 | <nobr><code>{"--agent"}</code></nobr>    |         | الوكيل المراد استخدامه                                                            |
 | <nobr><code>{"--file"}</code></nobr>     | `-f`    | ملف/ملفات لإرفاقها بالرسالة                                                       |
@@ -442,17 +393,16 @@ opencode export [sessionID]
 
 ### import
 
-استيراد بيانات الجلسة من ملف JSON أو رابط مشاركة OpenCode.
+Import session data from a JSON file.
 
 ```bash
 opencode import <file>
 ```
 
-يمكنك الاستيراد من ملف محلي أو من رابط مشاركة OpenCode.
+You can import from a local session export JSON file.
 
 ```bash
 opencode import session.json
-opencode import https://opncd.ai/s/abc123
 ```
 
 ---
@@ -564,7 +514,6 @@ opencode upgrade v0.1.48
 
 | المتغير                               | النوع   | الوصف                                                     |
 | ------------------------------------- | ------- | --------------------------------------------------------- |
-| `OPENCODE_AUTO_SHARE`                 | boolean | مشاركة الجلسات تلقائيا                                    |
 | `OPENCODE_GIT_BASH_PATH`              | string  | مسار ملف Git Bash التنفيذي على Windows                    |
 | `OPENCODE_CONFIG`                     | string  | مسار ملف التهيئة                                          |
 | `OPENCODE_CONFIG_DIR`                 | string  | مسار دليل التهيئة                                         |

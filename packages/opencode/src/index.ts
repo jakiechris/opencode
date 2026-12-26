@@ -2,8 +2,6 @@ import yargs from "yargs"
 import { hideBin } from "yargs/helpers"
 import { RunCommand } from "./cli/cmd/run"
 import { GenerateCommand } from "./cli/cmd/generate"
-import { ConsoleCommand } from "./cli/cmd/account"
-import { ProvidersCommand } from "./cli/cmd/providers"
 import { AgentCommand } from "./cli/cmd/agent"
 
 import { ModelsCommand } from "./cli/cmd/models"
@@ -84,8 +82,6 @@ const cli = yargs(args)
   .command(AttachCommand)
   .command(RunCommand)
   .command(GenerateCommand)
-  .command(ConsoleCommand)
-  .command(ProvidersCommand)
   .command(AgentCommand)
   .command(ServeCommand)
   .command(WebCommand)

@@ -3,10 +3,11 @@ import { describe, expect } from "bun:test"
 import { Context, Effect, Layer, Option, Ref } from "effect"
 import { HttpBody, HttpClient, HttpClientRequest, HttpRouter } from "effect/unstable/http"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
+import { EventV2 } from "@opencode-ai/core/event"
 import { MoveSession } from "@opencode-ai/core/control-plane/move-session"
+import { Database } from "@opencode-ai/core/database/database"
 import { AbsolutePath } from "@opencode-ai/core/schema"
 import { SessionV2 } from "@opencode-ai/core/session"
-import { Auth } from "../../src/auth"
 import { Config } from "../../src/config/config"
 import { RuntimeFlags } from "../../src/effect/runtime-flags"
 import { Skill } from "../../src/skill"
@@ -41,7 +42,8 @@ const apiLayer = HttpRouter.serve(
   { disableListenLog: true, disableLogger: true },
 ).pipe(
   Layer.provideMerge(NodeHttpServer.layerTest),
-  Layer.provide(Layer.mock(Auth.Service)({})),
+  Layer.provide(Database.defaultLayer),
+  Layer.provide(Layer.mock(EventV2.Service)({})),
   Layer.provide(Layer.mock(Config.Service)({})),
   Layer.provide(RuntimeFlags.layer()),
   Layer.provide(Layer.mock(Skill.Service)({})),

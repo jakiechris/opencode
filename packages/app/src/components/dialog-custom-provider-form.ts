@@ -57,6 +57,8 @@ export function validateCustomProvider(input: ValidateArgs) {
   const env = apiKey.match(/^\{env:([^}]+)\}$/)?.[1]?.trim()
   const key = apiKey && !env ? apiKey : undefined
 
+  // Persist the key with the provider config so no credential store is required.
+
   const idError = !providerID
     ? input.t("provider.custom.error.providerID.required")
     : !PROVIDER_ID.test(providerID)
@@ -135,13 +137,13 @@ export function validateCustomProvider(input: ValidateArgs) {
     result: {
       providerID,
       name,
-      key,
       config: {
         npm: OPENAI_COMPATIBLE,
         name,
         ...(env ? { env: [env] } : {}),
         options: {
           baseURL,
+          ...(key ? { apiKey: key } : {}),
           ...(Object.keys(headerConfig).length ? { headers: headerConfig } : {}),
         },
         models: modelConfig,

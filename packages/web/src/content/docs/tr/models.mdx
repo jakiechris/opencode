@@ -7,11 +7,11 @@ opencode, **75+ LLM sağlayıcısını** desteklemek için [AI SDK](https://ai-s
 
 ---
 
-## Sağlayıcılar
+## Providers
 
-Çoğu popüler sağlayıcı varsayılan olarak önceden yüklenmiştir. Bir sağlayıcının kimlik bilgilerini `/connect` komutu aracılığıyla eklediyseniz, bunlar opencode'u başlattığınızda kullanılabilir olacaktır.
+OpenCode loads only providers declared in `opencode.json`. Configure each provider with its API key and models, then select it when you start OpenCode.
 
-[Sağlayıcılar](/docs/providers) hakkında daha fazla bilgi edinin.
+Learn more about [providers](/docs/providers).
 
 ---
 
@@ -57,8 +57,6 @@ opencode yapılandırması
   "model": "lmstudio/google/gemma-3n-e4b"
 }
 ```
-
-Burada tam kimlik `provider_id/model_id`'dir. Örneğin, [OpenCode Zen](/docs/zen) kullanıyorsanız, GPT 5.1 Codex için `opencode/gpt-5.1-codex` kullanırsınız.
 
 Bir [custom provider](/docs/providers#custom) yapılandırılmışsa, `provider_id`, performansınızın `provider` bölümünden gelen anahtardır ve `model_id`, `provider.models`'den gelen anahtardır.
 
@@ -111,7 +109,7 @@ Ayrıca yerleşik çeşitleri genişleten özel varyantlar da tanımlayabilirsin
 {
   "$schema": "https://opencode.ai/config.json",
   "provider": {
-    "opencode": {
+    "myprovider": {
       "models": {
         "gpt-5": {
           "variants": {

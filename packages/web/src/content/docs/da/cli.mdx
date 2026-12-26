@@ -111,54 +111,6 @@ opencode agent list
 
 ---
 
-### auth
-
-Kommando til at administrere legitimationsoplysninger og login for udbydere.
-
-```bash
-opencode auth [command]
-```
-
----
-
-#### login
-
-OpenCode drives af udbyderlisten på [Models.dev](https://models.dev), så du kan bruge `opencode auth login` til at konfigurere API-nøgler for enhver udbyder, du vil bruge. Dette er gemt i `~/.local/share/opencode/auth.json`.
-
-```bash
-opencode auth login
-```
-
-Når OpenCode starter op, indlæser den udbyderne fra legitimationsfilen. Og hvis der er nogen nøgler defineret i dine miljøer eller en `.env` fil i dit projekt.
-
----
-
-#### list
-
-Viser alle de godkendte udbydere som gemt i legitimationsfilen.
-
-```bash
-opencode auth list
-```
-
-Eller den korte version.
-
-```bash
-opencode auth ls
-```
-
----
-
-#### logout
-
-Logger dig ud af en udbyder ved at rydde den fra legitimationsfilen.
-
-```bash
-opencode auth logout
-```
-
----
-
 ### github
 
 Administrator GitHub-agenten til lagerautomatisering.
@@ -345,7 +297,6 @@ opencode run --attach http://localhost:4096 "Explain async/await in JavaScript"
 | <nobr><code>{"--continue"}</code></nobr> | `-c` | Fortsæt sidste session                                                              |
 | <nobr><code>{"--session"}</code></nobr>  | `-s` | Sessions-id for at fortsætte                                                        |
 | <nobr><code>{"--fork"}</code></nobr>     |      | Forgren sessionen ved fortsættelse (brug med `--continue` eller `--session`)        |
-| <nobr><code>{"--share"}</code></nobr>    |      | Del sessionen                                                                       |
 | <nobr><code>{"--model"}</code></nobr>    | `-m` | Model til brug i form af provider/model                                             |
 | <nobr><code>{"--agent"}</code></nobr>    |      | Agent til brug                                                                      |
 | <nobr><code>{"--file"}</code></nobr>     | `-f` | Fil(er), der skal vedhæftes til meddelelsen                                         |
@@ -442,17 +393,16 @@ Hvis du ikke angiver et sessions-id, bliver du bedt om at vælge mellem tilgæng
 
 ### import
 
-Importer sessionsdata fra en JSON fil eller OpenCode del URL.
+Import session data from a JSON file.
 
 ```bash
 opencode import <file>
 ```
 
-Du kan importere fra en lokal fil eller en OpenCode share URL.
+You can import from a local session export JSON file.
 
 ```bash
 opencode import session.json
-opencode import https://opncd.ai/s/abc123
 ```
 
 ---
@@ -564,7 +514,6 @@ OpenCode kan konfigureres ved hjælp af miljøvariabler.
 
 | Variabel                              | Skriv   | Beskrivelse                                                           |
 | ------------------------------------- | ------- | --------------------------------------------------------------------- |
-| `OPENCODE_AUTO_SHARE`                 | boolean | Del automatisk session                                                |
 | `OPENCODE_GIT_BASH_PATH`              | string  | Sti til Git Bash eksekverbar på Windows                               |
 | `OPENCODE_CONFIG`                     | string  | Sti til konfigurationsfil                                             |
 | `OPENCODE_TUI_CONFIG`                 | string  | Sti til TUI-konfigurationsfil                                         |

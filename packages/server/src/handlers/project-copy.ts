@@ -60,5 +60,5 @@ function message(error: ProjectCopy.Error) {
   if (error instanceof ProjectCopy.InvalidDirectoryError) return `Invalid project copy directory: ${error.directory}`
   if (error instanceof ProjectCopy.StrategyUnavailableError)
     return `Project copy strategy unavailable: ${error.strategy}`
-  return error.message
+  return "Project copy failed"
 }

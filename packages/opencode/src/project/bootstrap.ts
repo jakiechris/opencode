@@ -2,7 +2,6 @@ import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { Plugin } from "../plugin"
 import * as Project from "./project"
 import { InstanceState } from "@/effect/instance-state"
-import { ShareNext } from "@/share/share-next"
 import { Effect, Layer } from "effect"
 import { Config } from "@/config/config"
 import { Skill } from "@/skill"
@@ -24,7 +23,6 @@ export const layer = Layer.effect(
     const config = yield* Config.Service
     const plugin = yield* Plugin.Service
     const project = yield* Project.Service
-    const shareNext = yield* ShareNext.Service
     const skill = yield* Skill.Service
     const registry = yield* ToolRegistry.Service
     const agent = yield* Agent.Service
@@ -52,7 +50,7 @@ export const layer = Layer.effect(
       )
       yield* Effect.logInfo("[bootstrap] dependencies ready", { directory: ctx.directory, duration: Date.now() - started })
       yield* Effect.forEach(
-        [shareNext, project],
+        [project],
         (s) => s.init().pipe(Effect.catchCause((cause) => Effect.logWarning("init failed", { cause }))),
         { concurrency: "unbounded", discard: true },
       ).pipe(Effect.withSpan("InstanceBootstrap.init"))
@@ -123,7 +121,6 @@ export const defaultLayer: Layer.Layer<Service> = layer.pipe(
     Config.defaultLayer,
     Plugin.defaultLayer,
     Project.defaultLayer,
-    ShareNext.defaultLayer,
     Skill.defaultLayer,
     Agent.defaultLayer,
     Command.defaultLayer,
@@ -139,7 +136,6 @@ export const node = LayerNode.make(layer, [
   Config.node,
   Plugin.node,
   Project.node,
-  ShareNext.node,
   Skill.node,
   Agent.node,
   Command.node,

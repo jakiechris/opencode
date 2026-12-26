@@ -6,7 +6,6 @@ import { Event } from "./event"
 import { FileSystem } from "./filesystem"
 import { FileSystemWatcher } from "./filesystem-watcher"
 import { InstallationEvent } from "./installation-event"
-import { Integration } from "./integration"
 import { LegacyEvent } from "./legacy-event"
 import { LspEvent } from "./lsp-event"
 import { McpEvent } from "./mcp-event"
@@ -37,7 +36,6 @@ const coreDefinitions = Event.inventory(...sessionV1DurableDefinitions, ...Sessi
 
 const foundationDefinitions = Event.inventory(
   ...ModelsDev.Event.Definitions,
-  ...Integration.Event.Definitions,
   ...Catalog.Event.Definitions,
   ...coreDefinitions,
 )

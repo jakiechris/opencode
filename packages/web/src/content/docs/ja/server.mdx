@@ -132,9 +132,6 @@ OpenCode サーバーは次の API を公開します。
 | メソッド | パス                             | 説明                                        | レスポンス                                                                                       |
 | -------- | -------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | `GET`    | `/provider`                      | すべてのプロバイダーをリストする            | `{ all: `<a href={typesUrl}><code>Provider[]</code></a>`, default: {...}, connected: string[] }` |
-| `GET`    | `/provider/auth`                 | プロバイダーの認証方法を取得する            | `{ [providerID: string]: `<a href={typesUrl}><code>ProviderAuthMethod[]</code></a>` }`           |
-| `POST`   | `/provider/{id}/oauth/authorize` | OAuth を使用してプロバイダーを認証する      | <a href={typesUrl}><code>ProviderAuthAuthorization</code></a>                                    |
-| `POST`   | `/provider/{id}/oauth/callback`  | プロバイダーの OAuth コールバックを処理する | void                                                                                             |
 
 ---
 
@@ -153,8 +150,6 @@ OpenCode サーバーは次の API を公開します。
 | `POST`   | `/session/:id/init`                      | アプリを分析して `AGENTS.md` を作成する            | 本文: `{ messageID, providerID, modelID }`、`boolean` を返します。                      |
 | `POST`   | `/session/:id/fork`                      | メッセージで既存のセッションをフォークする         | 本文: `{ messageID? }`、<a href={typesUrl}><code>Session</code></a> を返します。        |
 | `POST`   | `/session/:id/abort`                     | 実行中のセッションを中止する                       | 戻り値 `boolean`                                                                        |
-| `POST`   | `/session/:id/share`                     | セッションを共有する                               | 戻り値 <a href={typesUrl}><code>Session</code></a>                                      |
-| `DELETE` | `/session/:id/share`                     | セッションの共有を解除する                         | 戻り値 <a href={typesUrl}><code>Session</code></a>                                      |
 | `GET`    | `/session/:id/diff`                      | このセッションの差分を取得する                     | クエリ: `messageID?`、<a href={typesUrl}><code>FileDiff[]</code></a> を返します。       |
 | `POST`   | `/session/:id/summarize`                 | セッションを要約する                               | 本文: `{ providerID, modelID }`、`boolean` を返します。                                 |
 | `POST`   | `/session/:id/revert`                    | メッセージを元に戻す                               | 本文: `{ messageID, partID? }`、`boolean` を返します。                                  |
@@ -263,7 +258,6 @@ OpenCode サーバーは次の API を公開します。
 
 | メソッド | パス        | 説明                                                                           | レスポンス |
 | -------- | ----------- | ------------------------------------------------------------------------------ | ---------- |
-| `PUT`    | `/auth/:id` | 認証資格情報を設定します。本文はプロバイダーのスキーマと一致する必要があります | void       |
 
 ---
 

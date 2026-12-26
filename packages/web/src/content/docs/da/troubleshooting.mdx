@@ -29,7 +29,6 @@ opencode gemmer sessionsdata og andre applikationsdata på disken på:
 
 Denne mappe indeholder:
 
-- `auth.json` - Godkendelsesdata som API-nøgler, OAuth-tokens
 - `log/` - Applikationslogs
 - `project/` - Projektspecifikke data som sessions- og beskeddata
   - Hvis projektet er inden for et Git-repo, gemmes det i `./<project-slug>/storage/`
@@ -203,50 +202,50 @@ Her er nogle almindelige problemer og hvordan du kan løse dem.
 
 ---
 
-### Godkendelsesproblemer
+### Provider configuration issues
 
-1. Prøv at godkende på ny med kommandoen `/connect` i TUI
-2. Tjek at dine API-nøgler er gyldige
-3. Sørg for at dit netværk tillader forbindelser til udbyderens API
+1. Verify the provider is declared in `opencode.json` and enabled
+2. Check that your API key is valid and supplied through the provider's `env` or `options.apiKey`
+3. Ensure your network allows connections to the provider's API
 
 ---
 
-### Modellen er ikke tilgængelig
+### Model not available
 
-1. Tjek at du har godkendt dig med udbyderen
-2. Kontroller at modelnavnet i konfigurationen er rigtigt
-3. Nogle modeller kan kræve specifik adgang eller abonnement
+1. Check that the provider is declared in `opencode.json` and its API key is configured
+2. Verify the model name in your config is correct
+3. Some models may require specific access or subscriptions
 
-Hvis du støder på `ProviderModelNotFoundError` refererer du mest sandsynligt forkert
-til en model et sted.
-Modeller skal refereres sådan: `<providerId>/<modelId>`
+If you encounter `ProviderModelNotFoundError` you are most likely incorrectly
+referencing a model somewhere.
+Models should be referenced like so: `<providerId>/<modelId>`
 
-Eksempler:
+Examples:
 
 - `openai/gpt-4.1`
 - `openrouter/google/gemini-2.5-flash`
-- `opencode/kimi-k2`
 
-For at finde ud af hvilke modeller du har adgang til, kør `opencode models`
+To figure out what models you have access to, run `opencode models`
 
 ---
 
 ### ProviderInitError
 
-Hvis du støder på en ProviderInitError, har du sandsynligvis en ugyldig eller ødelagt konfiguration.
+If you encounter a ProviderInitError, you likely have an invalid or corrupted configuration.
 
-For at løse dette:
+To resolve this:
 
-1. Kontroller først at din udbyder er rigtigt konfigureret ved at følge [udbydervejledningen](/docs/providers)
-2. Hvis problemet vedvarer, prøv at tømme den gemte konfiguration:
+1. First, verify your provider is set up correctly by following the [providers guide](/docs/providers)
+2. Check the provider's `npm`, `options.baseURL`, and API key configuration in `opencode.json`
+3. If the issue persists, clear the cached provider packages:
 
    ```bash
-   rm -rf ~/.local/share/opencode
+   rm -rf ~/.cache/opencode
    ```
 
-   På Windows, tryk `WIN+R` og slet: `%USERPROFILE%\.local\share\opencode`
+   On Windows, press `WIN+R` and delete: `%USERPROFILE%\.cache\opencode`
 
-3. Godkend på ny med din udbyder ved at bruge kommandoen `/connect` i TUI.
+4. Restart opencode.
 
 ---
 

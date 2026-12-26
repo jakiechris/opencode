@@ -5,7 +5,6 @@ description: Comience a usar OpenCode.
 
 import { Tabs, TabItem } from "@astrojs/starlight/components"
 import config from "../../../../config.mjs"
-export const console = config.console
 
 [**OpenCode**](/) es un agente de codigo de IA de código abierto. Está disponible como interfaz basada en terminal, aplicación de escritorio o extensión IDE.
 
@@ -130,31 +129,33 @@ También puede obtener el binario desde [Versiones](https://github.com/anomalyco
 
 ---
 
-## Configuración
+## Configure
 
-Con OpenCode, puede usar cualquier proveedor de LLM configurando sus claves de API.
+OpenCode uses only the providers declared in your `opencode.json` configuration.
 
-Si es nuevo en el uso de proveedores de LLM, le recomendamos usar [OpenCode Zen](/docs/zen).
-Es una selección de modelos probados y verificados por el equipo de OpenCode.
+```json title="opencode.json"
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "myprovider": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "My Provider",
+      "options": {
+        "baseURL": "https://api.myprovider.com/v1",
+        "apiKey": "{env:MY_PROVIDER_API_KEY}"
+      },
+      "models": {
+        "my-model": {
+          "name": "My Model",
+          "limit": { "context": 200000, "output": 65536 }
+        }
+      }
+    }
+  }
+}
+```
 
-1. Ejecute el comando `/connect` en la TUI, seleccione opencode y diríjase a [opencode.ai/auth](https://opencode.ai/auth).
-
-   ```txt
-   /connect
-   ```
-
-2. Inicie sesión, agregue sus datos de facturación y copie su clave de API.
-
-3. Pega tu clave de API.
-
-   ```txt
-   ┌ API key
-   │
-   │
-   └ enter
-   ```
-
-También puede seleccionar otro proveedor. [Más información](/docs/providers#directory).
+Set the model in your config or select it with `/models`. [Learn more](/docs/providers).
 
 ---
 
@@ -316,25 +317,6 @@ También puede rehacer los cambios usando el comando `/redo.`
 ```bash frame="none"
 /redo
 ```
-
----
-
-## Compartir
-
-Las conversaciones que tenga con OpenCode pueden [compartirse con su
-equipo](/docs/share).
-
-```bash frame="none"
-/share
-```
-
-Esto creará un enlace a la conversación actual y lo copiará en su portapapeles.
-
-:::note
-Las conversaciones no se comparten de forma predeterminada.
-:::
-
-Aquí tiene una [conversación de ejemplo](https://opencode.ai/s/4XP1fce5) con OpenCode.
 
 ---
 

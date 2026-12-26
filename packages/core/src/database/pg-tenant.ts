@@ -106,7 +106,6 @@ export function isTenantExempt(method: string, pathname: string) {
   if (TENANT_EXEMPT_PATHS.has(pathname)) return true
   if (pathname === "/control" || pathname.startsWith("/control/")) return true
   if (verb === "POST" && ADMIN_ONLY_PATHS.has(pathname)) return true
-  if ((verb === "PUT" || verb === "DELETE") && /^\/auth\/[^/]+$/.test(pathname)) return true
   return false
 }
 

@@ -515,13 +515,13 @@ user_id text NOT NULL
 
 #### 表清单与租户改造
 
-保留现有 SQLite 表的逻辑语义，迁移为 PostgreSQL 表并增加租户列：
+保留现有 SQLite 表的逻辑语义，迁移为 PostgreSQL 表并增加租户列（已移除 `account`/`account_state`/`control_account`/`credential`/`session_share` 表及 `session.share_url` 列）：
 
-**表分类定稿**：现有 SQLite 的 19 张表全部映射到 PostgreSQL；除 `data_migration` 是全局 schema 版本表外，其余 18 张表全部带 `app_id`、`user_id`，按租户隔离，不存在“实例全局共享业务数据”的表。
+**表分类定稿**：保留的业务表全部映射到 PostgreSQL；除 `data_migration` 是全局 schema 版本表外，其余表全部带 `app_id`、`user_id`，按租户隔离，不存在“实例全局共享业务数据”的表。
 
 | 逻辑表 | 用途 | 是否按月分区/分区键 | 主键/唯一约束与租户说明 | 迁移注意 |
 |---|---|---|---|---|
-| `session` | session info、标题、project/workspace、`share_url`、时间、tokens、metadata 等（share 详情在独立 `session_share` 表） | 是，`time_created` | 主键 `(app_id, user_id, id, time_created)` | project 外键带租户；引用 session 的表需带 `session_time_created` 以建分区外键；`parent_id` 自引用需带 `parent_time_created` 或取消该外键改为应用校验 |
+| `session` | session info、标题、project/workspace、时间、tokens、metadata 等 | 是，`time_created` | 主键 `(app_id, user_id, id, time_created)` | project 外键带租户；引用 session 的表需带 `session_time_created` 以建分区外键；`parent_id` 自引用需带 `parent_time_created` 或取消该外键改为应用校验 |
 | `message` | message info、role、agent、model、时间 | 是，`time_created` | 主键 `(app_id, user_id, id, time_created)`；含 `session_id`, `session_time_created` | `data` 改 `jsonb`；复合外键引用 `session(app_id, user_id, id, time_created)` |
 | `part` | message parts 正文 | 是，`time_created` | 主键 `(app_id, user_id, id, time_created)`；含 `message_id`, `message_time_created`, `session_id` | 当前 SQLite 仅 `message_id` 有外键、`session_id` 无外键；PG 保持该语义，`session_id` 仅建索引；`data` 改 `jsonb`；超大 part 拆分/外部存储 |
 | `session_message` | v2 session message 投影 | 是，`time_created` | 主键 `(app_id, user_id, id, time_created)`；唯一索引 `(app_id, user_id, session_id, seq, time_created)`（当前 SQLite 为 `(session_id, seq)`） | `data` 改 `jsonb`；增加 `session_time_created`；跨月 `seq` 唯一由序号分配事务保证 |
@@ -531,11 +531,8 @@ user_id text NOT NULL
 | `session_context_epoch` | 每 session 的 context epoch/snapshot | 否 | 主键 `(app_id, user_id, session_id)` | 字段 `baseline`、`snapshot`(jsonb)、`baseline_seq`；引用 session 需带 `session_time_created` |
 | `todo` | session todo | 否 | 主键 `(app_id, user_id, session_id, position)` | 字段 `content`、`status`、`priority`、`position`、时间戳；按 session 整体替换；引用 session 需带 `session_time_created` |
 | `permission` | permission 规则/请求状态 | 否 | 租户 + 业务 ID 唯一；当前唯一 `(project_id, action, resource)` 改为 `(app_id, user_id, project_id, action, resource)` | 规则唯一约束带租户 |
-| `session_share` | session share 详情 | 否 | 主键 `(app_id, user_id, session_id)`；字段 `id`、`secret`、`url`、时间戳 | 引用 session 需带 `session_time_created` |
 | `project` / `project_directory` | 项目与目录 | 否 | `project` 主键 `(app_id, user_id, id)`；`project_directory` 主键 `(app_id, user_id, project_id, directory)` | 字段沿用 `worktree`/`sandboxes`/`commands`/`icon_*` 等；路径可能跨租户复用，必须带租户 |
 | `workspace` | workspace | 否 | 主键 `(app_id, user_id, id)` | 字段 `type`、`name`、`branch`、`directory`、`extra`、`project_id`、`time_used`；外键带租户 |
-| `credential` | 凭据/配置 | 否 | 主键 `(app_id, user_id, id)` | 字段 `integration_id`、`label`、`value`(jsonb)、`connector_id`、`method_id`、`active`；单独访问控制/加密 |
-| `account` / `account_state` / `control_account` | 实例认证/账号状态 | 否 | 均加 `app_id`/`user_id`；`account` 主键 `(app_id, user_id, id)`；`account_state` 主键 `(app_id, user_id, id)`；`control_account` 主键 `(app_id, user_id, email, url)` | 字段沿用 `access_token`/`refresh_token`/`token_expiry`/`active` 等；视为租户认证数据，不跨租户共享凭据 |
 | `data_migration` | PostgreSQL schema 版本记录 | 否 | 全局表，不按租户拆分；主键 `name` | 记录 DBA DDL 版本，应用只读校验 |
 
 核心原则：
@@ -559,7 +556,7 @@ user_id text NOT NULL
   - `part`：按 `time_created` 分区；
   - `session_message`：按 `time_created` 分区；
   - `event`：按 `time` 分区；
-  - 其余表（`session_input`、`session_context_epoch`、`todo`、`event_sequence`、`permission`、`project`、`project_directory`、`workspace`、`session_share`、`credential`、`account`、`account_state`、`control_account`、`data_migration`）不分区。
+  - 其余表（`session_input`、`session_context_epoch`、`todo`、`event_sequence`、`permission`、`project`、`project_directory`、`workspace`、`data_migration` 及运行态 `ns_*` 表）不分区。
 - 分区键：`session`/`message`/`part`/`session_message` 使用 `time_created`，`event` 使用 `time`；统一为 `bigint` UTC epoch 毫秒，不使用 `timestamptz` 做分区键，避免查询时区转换问题。
 - 分区键与业务排序的区别：`session` 列表仍可按 `time_updated DESC` 排序，但分区裁剪依赖 `time_created` 范围；创建时间早于默认窗口、但最近被更新的旧 session 不会出现在默认近 N 个月查询中，必须显式传入覆盖其 `time_created` 的时间范围。
 - 月份边界：统一按 `Asia/Shanghai` 每月 1 日 00:00 换算成 UTC 毫秒时间戳；范围采用左闭右开 `[本月起点, 下月起点)`。
@@ -638,8 +635,7 @@ CREATE INDEX ... ON event (app_id, user_id, aggregate_id, seq DESC, time);
 CREATE UNIQUE INDEX ... ON event_sequence (app_id, user_id, aggregate_id);
 
 -- 其他不分区表
--- todo / permission / project / project_directory / workspace / session_share /
--- credential / session_context_epoch / account / account_state / control_account
+-- todo / permission / project / project_directory / workspace / session_context_epoch / ns_*
 -- 均以 (app_id, user_id, ...) 建立唯一约束和查询索引
 ```
 
@@ -804,7 +800,7 @@ DDL 文件必须包含：
 
 1. **所有需要按月分区表的父表建表语句**：固定包含 `session`、`message`、`part`、`session_message`、`event`，含租户列 `app_id`/`user_id`、主键、唯一约束、外键、默认值和 `PARTITION BY RANGE (time_created/time)` 定义；包含 `session_time_created`、`message_time_created` 等复合外键冗余列。
 2. **36 个月子分区建表语句**：上述每张分区表都提供连续 36 个月的子分区 `CREATE TABLE ... PARTITION OF ... FOR VALUES FROM (...) TO (...)`；**起始月份在 DDL 交付时按计划上线月份写成常量（例如 2026-12 至 2029-11 共 36 个子分区），DBA 执行前确认并按需调整，不能在 SQL 中用 `now()` 动态生成边界**。180 张子分区（5 张父表 × 36 个月）由同一个生成脚本产出，避免手写漏月；月份边界按 `Asia/Shanghai` 月初换算成 UTC 毫秒时间戳，范围左闭右开；子分区不重复写列和索引，自动继承父表定义。到期前由 DBA 另行补建新月份分区。
-3. **所有其他不分区表的 `CREATE TABLE`**：包含 `session_input`、`session_context_epoch`、`todo`、`event_sequence`、`permission`、`project`、`project_directory`、`workspace`、`session_share`、`credential`、`account`、`account_state`、`control_account` 以及全局 `data_migration`；除 `data_migration` 为全局表外，其余均包含 `app_id`/`user_id`、主键、唯一约束、外键和默认值。
+3. **所有其他不分区表的 `CREATE TABLE`**：包含 `session_input`、`session_context_epoch`、`todo`、`event_sequence`、`permission`、`project`、`project_directory`、`workspace`、`ns_*` 运行态表以及全局 `data_migration`；除 `data_migration` 为全局表外，其余均包含 `app_id`/`user_id`、主键、唯一约束、外键和默认值。
 4. **所有索引语句**：包括主键/唯一索引、查询索引、部分唯一索引、必要的 GIN 索引等；分区表的索引建在父表上，由 PostgreSQL 自动继承到各子分区；分区表的唯一索引必须包含分区键时间列。
 5. **必要的权限语句**：提供 `GRANT USAGE ON SCHEMA "public"`、表 `SELECT/INSERT/UPDATE/DELETE` 等最小权限语句（不包含 `CREATE SCHEMA`）；不得授予应用账号任何 DDL 权限。应用只读校验的 schema 版本记录（例如 `oc_data_migration` 中的 `postgres_b2_v1`）也在 DDL 文件内由 DBA 执行写入。
 6. **不包含**：自动迁移逻辑、应用启动时执行逻辑、`DROP` 现有对象的语句、业务数据 DML/迁移脚本（如需数据迁移另行提供）。

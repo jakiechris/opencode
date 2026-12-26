@@ -505,11 +505,11 @@ describe("ACP service sessions", () => {
     expect(result.configOptions?.find((option) => option.id === "mode")?.currentValue).toBe("plan")
   })
 
-  it("maps provider auth failures to auth-required request errors", async () => {
+  it("maps provider failures to internal request errors", async () => {
     const service = ACPService.make({
       sdk: {
         config: {
-          providers: () => Promise.reject({ name: "ProviderAuthError", data: { providerID: "test" } }),
+          providers: () => Promise.reject({ name: "UnknownError", data: { providerID: "test" } }),
           get: () => Promise.resolve({ data: {} }),
         },
         app: {
@@ -527,7 +527,7 @@ describe("ACP service sessions", () => {
         .pipe(Effect.mapError(ACPError.toRequestError), Effect.flip),
     )
 
-    expect(error.code).toBe(-32000)
+    expect(error.code).toBe(-32603)
   })
 
   it("does not cache failed directory snapshots", async () => {
@@ -537,7 +537,7 @@ describe("ACP service sessions", () => {
         providers: () => {
           providersCalls++
           if (providersCalls === 1) {
-            return Promise.reject({ name: "ProviderAuthError", data: { providerID: "test" } })
+            return Promise.reject({ name: "UnknownError", data: { providerID: "test" } })
           }
           return Promise.resolve({ data: { providers: [provider], default: { test: modelID } } })
         },
@@ -567,7 +567,7 @@ describe("ACP service sessions", () => {
     )
     const second = await Effect.runPromise(service.newSession({ cwd: "/workspace", mcpServers: [] }))
 
-    expect(first.code).toBe(-32000)
+    expect(first.code).toBe(-32603)
     expect(second.sessionId).toBe("ses_retry")
     expect(providersCalls).toBe(2)
   })
@@ -1101,7 +1101,7 @@ describe("ACP service sessions", () => {
     ])
   })
 
-  it("maps prompt auth failures to auth-required request errors", async () => {
+  it("maps prompt provider failures to internal request errors", async () => {
     const { service } = makeService()
     const session = await Effect.runPromise(service.newSession({ cwd: "/workspace", mcpServers: [] }))
     const failing = ACPService.make({
@@ -1120,7 +1120,7 @@ describe("ACP service sessions", () => {
         session: {
           create: () => Promise.resolve({ data: { id: session.sessionId } }),
           list: () => Promise.resolve({ data: [] }),
-          prompt: () => Promise.reject({ name: "ProviderAuthError", data: { providerID: "test" } }),
+          prompt: () => Promise.reject({ name: "UnknownError", data: { providerID: "test" } }),
         },
         mcp: {
           add: () => Promise.resolve({ data: {} }),
@@ -1141,7 +1141,7 @@ describe("ACP service sessions", () => {
         .pipe(Effect.mapError(ACPError.toRequestError), Effect.flip),
     )
 
-    expect(error.code).toBe(-32000)
+    expect(error.code).toBe(-32603)
   })
 })
 

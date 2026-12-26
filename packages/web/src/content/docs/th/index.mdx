@@ -5,7 +5,6 @@ description: เริ่มต้นใช้งาน OpenCode
 
 import { Tabs, TabItem } from "@astrojs/starlight/components"
 import config from "../../../../config.mjs"
-export const console = config.console
 
 [**OpenCode**](/) คือเอเจนต์การเข้ารหัส AI แบบโอเพ่นซอร์ส มีให้บริการในรูปแบบอินเทอร์เฟซบน terminal แอปเดสก์ท็อป หรือส่วนขยาย IDE
 
@@ -130,32 +129,33 @@ curl -fsSL https://opencode.ai/install | bash
 
 ---
 
-## กำหนดค่า
+## Configure
 
-ด้วย OpenCode คุณสามารถใช้ผู้ให้บริการ LLM ใดก็ได้โดยกำหนดค่าคีย์ API
+OpenCode uses only the providers declared in your `opencode.json` configuration.
 
-หากคุณยังใหม่ต่อการใช้ผู้ให้บริการ LLM เราขอแนะนำให้ใช้ [OpenCode Zen](/docs/zen)
-เป็นรายการโมเดลที่ได้รับการดูแลจัดการซึ่งได้รับการทดสอบและตรวจสอบโดย OpenCode
-ทีม.
+```json title="opencode.json"
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "myprovider": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "My Provider",
+      "options": {
+        "baseURL": "https://api.myprovider.com/v1",
+        "apiKey": "{env:MY_PROVIDER_API_KEY}"
+      },
+      "models": {
+        "my-model": {
+          "name": "My Model",
+          "limit": { "context": 200000, "output": 65536 }
+        }
+      }
+    }
+  }
+}
+```
 
-1. เรียกใช้คำสั่ง `/connect` ใน TUI เลือก opencode และไปที่ [opencode.ai/auth](https://opencode.ai/auth)
-
-   ```txt
-   /connect
-   ```
-
-2. ลงชื่อเข้าใช้ เพิ่มรายละเอียดการเรียกเก็บเงินของคุณ และคัดลอกรหัส API ของคุณ
-
-3. วางคีย์ API ของคุณ
-
-   ```txt
-   ┌ API key
-   │
-   │
-   └ enter
-   ```
-
-หรือคุณสามารถเลือกหนึ่งในผู้ให้บริการรายอื่นได้ [เรียนรู้เพิ่มเติม](/docs/providers#ไดเรกทอรี)
+Set the model in your config or select it with `/models`. [Learn more](/docs/providers).
 
 ---
 
@@ -331,25 +331,6 @@ Can you refactor the function in @packages/functions/src/api/index.ts?
 ```bash frame="none"
 /redo
 ```
-
----
-
-## แบ่งปัน
-
-การสนทนาที่คุณมีกับ OpenCode สามารถ [แชร์กับคุณได้
-ทีมงาน](/docs/share)
-
-```bash frame="none"
-/share
-```
-
-การดำเนินการนี้จะสร้างลิงก์ไปยังการสนทนาปัจจุบันและคัดลอกไปยังคลิปบอร์ดของคุณ
-
-:::note
-การสนทนาจะไม่ถูกแชร์โดยค่าเริ่มต้น
-:::
-
-นี่คือ [ตัวอย่างการสนทนา](https://opencode.ai/s/4XP1fce5) กับ OpenCode
 
 ---
 

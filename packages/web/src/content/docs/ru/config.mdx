@@ -38,58 +38,23 @@ opencode поддерживает форматы **JSON** и **JSONC** (JSON с 
 
 ---
 
-### Порядок приоритета
+### Precedence order
 
-Источники конфигурации загружаются в следующем порядке (более поздние источники переопределяют более ранние):
+Config sources are loaded in this order (later sources override earlier ones):
 
-1. **Удаленная конфигурация** (от `.well-known/opencode`) – организационные настройки по умолчанию.
-2. **Глобальная конфигурация** (`~/.config/opencode/opencode.json`) — настройки пользователя.
-3. **Пользовательская конфигурация** (`OPENCODE_CONFIG` env var) – пользовательские переопределения
-4. **Конфигурация проекта** (`opencode.json` в проекте) — настройки, специфичные для проекта.
-5. **Каталоги `.opencode`** — агенты, команды, плагины
-6. **Встроенная конфигурация** (`OPENCODE_CONFIG_CONTENT` env var) – переопределяет время выполнения
+1. **Global config** (`~/.config/opencode/opencode.json`) - user preferences
+2. **Custom config** (`OPENCODE_CONFIG` env var) - custom overrides
+3. **Project config** (`opencode.json` in project) - project-specific settings
+4. **`.opencode` directories** - agents, commands, plugins
+5. **Inline config** (`OPENCODE_CONFIG_CONTENT` env var) - runtime overrides
+6. **Managed config files** (`/Library/Application Support/opencode/` on macOS) - admin-controlled
+7. **macOS managed preferences** (`.mobileconfig` via MDM) - highest priority, not user-overridable
 
-Это означает, что конфигурации проекта могут переопределять глобальные настройки по умолчанию, а глобальные конфигурации могут переопределять настройки по умолчанию для удаленной организации.
+This means project configs can override global defaults. Managed settings override everything.
 
 :::note
-В каталогах `.opencode` и `~/.config/opencode` для подкаталогов используются **множественные имена**: `agents/`, `commands/`, `modes/`, `plugins/`, `skills/`, `tools/` и `themes/`. Единственные имена (например, `agent/`) также поддерживаются для обратной совместимости.
+The `.opencode` and `~/.config/opencode` directories use **plural names** for subdirectories: `agents/`, `commands/`, `modes/`, `plugins/`, `skills/`, `tools/`, and `themes/`. Singular names (e.g., `agent/`) are also supported for backwards compatibility.
 :::
-
----
-
-### Удаленная
-
-Организации могут предоставить конфигурацию по умолчанию через конечную точку `.well-known/opencode`. Он извлекается автоматически при аутентификации у провайдера, который его поддерживает.
-
-Удаленная конфигурация загружается первой и служит базовым слоем. Все остальные источники конфигурации (глобальные, проектные) могут переопределить эти значения по умолчанию.
-
-Например, если ваша организация предоставляет серверы MCP, которые по умолчанию отключены:
-
-```json title="Remote config from .well-known/opencode"
-{
-  "mcp": {
-    "jira": {
-      "type": "remote",
-      "url": "https://jira.example.com/mcp",
-      "enabled": false
-    }
-  }
-}
-```
-
-Вы можете включить определенные серверы в локальной конфигурации:
-
-```json title="opencode.json"
-{
-  "mcp": {
-    "jira": {
-      "type": "remote",
-      "url": "https://jira.example.com/mcp",
-      "enabled": true
-    }
-  }
-}
-```
 
 ---
 
@@ -99,13 +64,11 @@ opencode поддерживает форматы **JSON** и **JSONC** (JSON с 
 
 Для настроек, специфичных для TUI, используйте `~/.config/opencode/tui.json`.
 
-Глобальная конфигурация переопределяет настройки по умолчанию для удаленной организации.
 
 ---
 
 ### Проектная
 
-Добавьте `opencode.json` в корень вашего проекта. Конфигурация проекта имеет наивысший приоритет среди стандартных файлов конфигурации — она переопределяет как глобальные, так и удаленные конфигурации.
 
 Для настроек TUI, специфичных для проекта, добавьте `tui.json` рядом с ним.
 
@@ -263,40 +226,6 @@ opencode run "Hello world"
 
 ---
 
-#### Параметры, зависящие от поставщика
-
-Некоторые поставщики поддерживают дополнительные параметры конфигурации помимо общих настроек `timeout` и `apiKey`.
-
-##### Amazon
-
-Amazon Bedrock поддерживает конфигурацию, специфичную для AWS:
-
-```json title="opencode.json"
-{
-  "$schema": "https://opencode.ai/config.json",
-  "provider": {
-    "amazon-bedrock": {
-      "options": {
-        "region": "us-east-1",
-        "profile": "my-aws-profile",
-        "endpoint": "https://bedrock-runtime.us-east-1.vpce-xxxxx.amazonaws.com"
-      }
-    }
-  }
-}
-```
-
-- `region` — регион AWS для Bedrock (по умолчанию переменная среды `AWS_REGION` или `us-east-1`)
-- `profile` — именованный профиль AWS из `~/.aws/credentials` (по умолчанию переменная окружения `AWS_PROFILE`)
-- `endpoint` — URL-адрес пользовательской конечной точки для конечных точек VPC. Это псевдоним общего параметра `baseURL`, использующий терминологию, специфичную для AWS. Если указаны оба параметра, `endpoint` имеет приоритет.
-
-:::note
-Токены носителя (`AWS_BEARER_TOKEN_BEDROCK` или `/connect`) имеют приоритет над аутентификацией на основе профиля. Подробности см. в [приоритет аутентификации](/docs/providers#authentication-precedence).
-:::
-
-[Подробнее о конфигурации Amazon Bedrock](/docs/providers#amazon-bedrock).
-
----
 
 ### theme
 
@@ -353,27 +282,6 @@ Amazon Bedrock поддерживает конфигурацию, специфи
 Агент по умолчанию должен быть основным агентом (а не субагентом). Это может быть встроенный агент, например `"build"` или `"plan"`, или [пользовательский агент](/docs/agents), который вы определили. Если указанный агент не существует или является субагентом, opencode вернется к `"build"` с предупреждением.
 
 Этот параметр применяется ко всем интерфейсам: TUI, CLI (`opencode run`), настольному приложению и действию GitHub.
-
----
-
-### share
-
-Функцию [share](/docs/share) можно настроить с помощью опции `share`.
-
-```json title="opencode.json"
-{
-  "$schema": "https://opencode.ai/config.json",
-  "share": "manual"
-}
-```
-
-Принимает значения:
-
-- `"manual"` — разрешить общий доступ вручную с помощью команд (по умолчанию).
-- `"auto"` — автоматически делиться новыми беседами.
-- `"disabled"` — полностью отключить общий доступ
-
-По умолчанию общий доступ установлен в ручной режим, в котором вам необходимо явно делиться разговорами с помощью команды `/share`.
 
 ---
 
@@ -583,7 +491,6 @@ opencode автоматически загрузит все новые обно�
 Опция `disabled_providers` принимает массив идентификаторов поставщиков. Когда провайдер отключен:
 
 - Он не будет загружен, даже если установлены переменные среды.
-- Он не будет загружен, даже если ключи API настроены с помощью команды `/connect`.
 - Модели поставщика не появятся в списке выбора моделей.
 
 ---

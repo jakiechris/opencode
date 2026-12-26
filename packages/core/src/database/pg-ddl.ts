@@ -31,11 +31,6 @@ export const TABLES = [
   "project",
   "project_directory",
   "workspace",
-  "session_share",
-  "credential",
-  "account",
-  "account_state",
-  "control_account",
   "data_migration",
   "ns_shared_cache",
   "ns_session_execution_lease",
@@ -193,61 +188,6 @@ export function generate(options: Options = {}) {
   CONSTRAINT ${name("event_sequence")}_pk PRIMARY KEY (app_id, user_id, aggregate_id)
 );`)
   lines.push("")
-  lines.push(`CREATE TABLE ${table("credential")} (
-  app_id text NOT NULL,
-  user_id text NOT NULL,
-  id text NOT NULL,
-  integration_id text,
-  label text NOT NULL,
-  value jsonb NOT NULL,
-  connector_id text,
-  method_id text,
-  active boolean,
-  time_created bigint NOT NULL,
-  time_updated bigint NOT NULL,
-  CONSTRAINT ${name("credential")}_pk PRIMARY KEY (app_id, user_id, id)
-);`)
-  lines.push("")
-  lines.push(`CREATE TABLE ${table("account")} (
-  app_id text NOT NULL,
-  user_id text NOT NULL,
-  id text NOT NULL,
-  email text NOT NULL,
-  url text NOT NULL,
-  access_token text NOT NULL,
-  refresh_token text NOT NULL,
-  token_expiry bigint,
-  time_created bigint NOT NULL,
-  time_updated bigint NOT NULL,
-  CONSTRAINT ${name("account")}_pk PRIMARY KEY (app_id, user_id, id)
-);`)
-  lines.push("")
-  lines.push(`CREATE TABLE ${table("account_state")} (
-  app_id text NOT NULL,
-  user_id text NOT NULL,
-  id bigint NOT NULL,
-  active_account_id text,
-  active_org_id text,
-  CONSTRAINT ${name("account_state")}_pk PRIMARY KEY (app_id, user_id, id),
-  CONSTRAINT ${name("account_state")}_account_fk FOREIGN KEY (app_id, user_id, active_account_id)
-    REFERENCES ${table("account")} (app_id, user_id, id) ON DELETE SET NULL (active_account_id)
-);`)
-  lines.push("")
-  lines.push(`CREATE TABLE ${table("control_account")} (
-  app_id text NOT NULL,
-  user_id text NOT NULL,
-  email text NOT NULL,
-  url text NOT NULL,
-  access_token text NOT NULL,
-  refresh_token text NOT NULL,
-  token_expiry bigint,
-  active boolean NOT NULL DEFAULT false,
-  time_created bigint NOT NULL,
-  time_updated bigint NOT NULL,
-  CONSTRAINT ${name("control_account")}_pk PRIMARY KEY (app_id, user_id, email, url)
-);`)
-  lines.push("")
-
   // ns_* tables reference session, so emit them after the partitioned session tables exist.
   const nsStart = lines.length
   lines.push("-- Multi-instance stateless coordination tables")
@@ -397,7 +337,6 @@ export function generate(options: Options = {}) {
   path text,
   title text NOT NULL,
   version text NOT NULL,
-  share_url text,
   summary_additions bigint,
   summary_deletions bigint,
   summary_files bigint,
@@ -527,21 +466,6 @@ export function generate(options: Options = {}) {
   time_updated bigint NOT NULL,
   CONSTRAINT ${name("todo")}_pk PRIMARY KEY (app_id, user_id, session_id, position),
   CONSTRAINT ${name("todo")}_session_fk FOREIGN KEY (app_id, user_id, session_id, session_time_created)
-    REFERENCES ${table("session")} (app_id, user_id, id, time_created) ON DELETE CASCADE
-);`)
-  lines.push("")
-  lines.push(`CREATE TABLE ${table("session_share")} (
-  app_id text NOT NULL,
-  user_id text NOT NULL,
-  session_id text NOT NULL,
-  session_time_created bigint NOT NULL,
-  id text NOT NULL,
-  secret text NOT NULL,
-  url text NOT NULL,
-  time_created bigint NOT NULL,
-  time_updated bigint NOT NULL,
-  CONSTRAINT ${name("session_share")}_pk PRIMARY KEY (app_id, user_id, session_id),
-  CONSTRAINT ${name("session_share")}_session_fk FOREIGN KEY (app_id, user_id, session_id, session_time_created)
     REFERENCES ${table("session")} (app_id, user_id, id, time_created) ON DELETE CASCADE
 );`)
   lines.push("")

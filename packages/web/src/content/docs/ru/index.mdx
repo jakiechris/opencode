@@ -5,7 +5,6 @@ description: Начните работу с opencode.
 
 import { Tabs, TabItem } from "@astrojs/starlight/components"
 import config from "../../../../config.mjs"
-export const console = config.console
 
 [**opencode**](/) — это агент кодирования искусственного интеллекта с открытым исходным кодом. Он доступен в виде интерфейса на базе терминала, настольного приложения или расширения IDE.
 
@@ -130,31 +129,33 @@ curl -fsSL https://opencode.ai/install | bash
 
 ---
 
-## Настроить
+## Configure
 
-С opencode вы можете использовать любого поставщика LLM, настроив его ключи API.
+OpenCode uses only the providers declared in your `opencode.json` configuration.
 
-Если вы новичок в использовании поставщиков LLM, мы рекомендуем использовать [OpenCode Zen](/docs/zen).
-Это тщательно подобранный список моделей, протестированных и проверенных opencode.
+```json title="opencode.json"
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "myprovider": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "My Provider",
+      "options": {
+        "baseURL": "https://api.myprovider.com/v1",
+        "apiKey": "{env:MY_PROVIDER_API_KEY}"
+      },
+      "models": {
+        "my-model": {
+          "name": "My Model",
+          "limit": { "context": 200000, "output": 65536 }
+        }
+      }
+    }
+  }
+}
+```
 
-1. Запустите команду `/connect` в TUI, выберите opencode и перейдите по адресу [opencode.ai/auth](https://opencode.ai/auth).
-
-   ```txt
-   /connect
-   ```
-
-2. Войдите в систему, добавьте свои платежные данные и скопируйте ключ API.
-
-3. Вставьте свой ключ API.
-
-   ```txt
-   ┌ API key
-   │
-   │
-   └ enter
-   ```
-
-Альтернативно вы можете выбрать одного из других поставщиков. [Подробнее](/docs/providers#directory).
+Set the model in your config or select it with `/models`. [Learn more](/docs/providers).
 
 ---
 
@@ -327,25 +328,6 @@ Can you refactor the function in @packages/functions/src/api/index.ts?
 ```bash frame="none"
 /redo
 ```
-
----
-
-## Общий доступ
-
-Разговорами, которые вы ведете с opencode, можно [поделиться с вашей
-командой](/docs/share).
-
-```bash frame="none"
-/share
-```
-
-Это создаст ссылку на текущий разговор и скопирует ее в буфер обмена.
-
-:::note
-По умолчанию общий доступ к беседам не предоставляется.
-:::
-
-Вот [пример диалога](https://opencode.ai/s/4XP1fce5) с opencode.
 
 ---
 

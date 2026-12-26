@@ -6,10 +6,9 @@ import { HttpRecorder } from "@opencode-ai/http-recorder"
 import { HttpRecorderInternal } from "@opencode-ai/http-recorder/internal"
 import { describe, expect, test } from "bun:test"
 import { tool, type ModelMessage, type JSONValue } from "ai"
-import { Effect, Layer, Option, Schema, Stream } from "effect"
+import { Effect, Layer, Stream } from "effect"
 import path from "node:path"
 import z from "zod"
-import { Auth } from "@/auth"
 import { Config } from "@/config/config"
 import { Plugin } from "@/plugin"
 import { Provider } from "@/provider/provider"
@@ -31,14 +30,6 @@ const FIXTURES_DIR = path.join(import.meta.dir, "../fixtures/recordings")
 
 const zenURL = (connection: string) => `https://console.opencode.ai/proxy/connections/${connection}/v1`
 
-const replayOpenAIOAuth = {
-  type: "oauth",
-  refresh: "fixture-refresh-token",
-  access: "fixture-access-token",
-  expires: Date.now() + 60 * 60 * 1000,
-  accountId: "fixture-account",
-} satisfies Auth.Info
-
 type RecordedScenario = {
   readonly id: string
   readonly name: string
@@ -48,8 +39,6 @@ type RecordedScenario = {
   readonly protocol: string
   readonly tags: ReadonlyArray<string>
   readonly canRecord: () => boolean
-  readonly recordAuth?: () => Auth.Info | undefined
-  readonly replayAuth?: Auth.Info
   readonly stableID?: string
   readonly config: (model: ModelsDev.Provider["models"][string]) => Partial<ConfigV1.Info>
 }
@@ -67,29 +56,6 @@ const cloneModel = (model: ModelsDev.Provider["models"][string]) => {
 }
 
 const envValue = (...names: string[]) => names.map((name) => process.env[name]).find(Boolean)
-const decodeAuth = Schema.decodeUnknownOption(Auth.Info)
-const recordOpenAIOAuth = (() => {
-  let loaded = false
-  let auth: Auth.Info | undefined
-  return () => {
-    if (loaded) return auth
-    loaded = true
-    auth = decodeRecordOpenAIOAuth()
-    return auth
-  }
-})()
-
-function decodeRecordOpenAIOAuth() {
-  const value = process.env.OPENCODE_RECORD_OPENAI_AUTH
-  if (!value) return undefined
-  try {
-    const auth = Option.getOrUndefined(decodeAuth(JSON.parse(value)))
-    return auth?.type === "oauth" ? auth : undefined
-  } catch {
-    return undefined
-  }
-}
-
 const providerConfig = (input: {
   readonly providerID: ProviderV2.ID
   readonly name: string
@@ -134,29 +100,6 @@ const RECORDED_SCENARIOS = [
           apiKey: envValue("OPENCODE_RECORD_OPENAI_API_KEY", "OPENAI_API_KEY") ?? "fixture-openai-key",
           baseURL: "https://api.openai.com/v1",
         },
-      }),
-  },
-  {
-    id: "openai-oauth",
-    name: "OpenAI OAuth",
-    providerID: ProviderV2.ID.openai,
-    modelID: "gpt-5.5",
-    cassette: "session/native-openai-oauth-tool-loop",
-    protocol: "openai-responses",
-    tags: ["opencode", "native", "oauth", "tool-loop"],
-    canRecord: () => recordOpenAIOAuth() !== undefined,
-    recordAuth: recordOpenAIOAuth,
-    replayAuth: replayOpenAIOAuth,
-    stableID: "openai-oauth",
-    config: (model) =>
-      providerConfig({
-        providerID: ProviderV2.ID.openai,
-        name: "OpenAI",
-        env: ["OPENAI_API_KEY"],
-        npm: "@ai-sdk/openai",
-        api: "https://api.openai.com/v1",
-        model,
-        options: { baseURL: "https://api.openai.com/v1" },
       }),
   },
   {
@@ -227,25 +170,13 @@ const canRun = (scenario: RecordedScenario) =>
     ? scenario.canRecord()
     : HttpRecorderInternal.hasCassetteSync(scenario.cassette, { directory: FIXTURES_DIR })
 
-const recordError = (scenario: RecordedScenario) =>
-  scenario.id === "openai-oauth"
-    ? "Set OPENCODE_RECORD_OPENAI_AUTH to an OAuth auth JSON object in the recording environment."
-    : `Missing recording credentials for ${scenario.name}.`
+const recordError = (scenario: RecordedScenario) => `Missing recording credentials for ${scenario.name}.`
 
 const redactRecordedBody = (body: string) =>
   body
     .replace(/wrk_[A-Z0-9]+/g, "wrk_redacted")
     .replace(/"safety_identifier"\s*:\s*"user-[^"]+"/g, '"safety_identifier":"user_redacted"')
     .replace(/"(access|access_token|refresh|refresh_token|accountId|account_id)"\s*:\s*"[^"]+"/g, '"$1":"redacted"')
-
-function authLayer(scenario: RecordedScenario) {
-  const replayAuth = shouldRecord ? scenario.recordAuth?.() : scenario.replayAuth
-  if (!replayAuth) return Auth.defaultLayer
-  return Layer.mock(Auth.Service)({
-    get: (providerID) => Effect.succeed(providerID === scenario.providerID ? replayAuth : undefined),
-    all: () => Effect.succeed({ [scenario.providerID]: replayAuth }),
-  })
-}
 
 async function loadFixture(providerID: string, modelID: string) {
   const data = await modelsFixture
@@ -261,12 +192,10 @@ const modelsFixture = Filesystem.readJson<Record<string, ModelsDev.Provider>>(
 )
 
 function recordedNativeLLMLayer(scenario: RecordedScenario) {
-  const auth = authLayer(scenario)
   const provider = Provider.layer.pipe(
     Layer.provide(FSUtil.defaultLayer),
     Layer.provide(Env.defaultLayer),
     Layer.provide(Config.defaultLayer),
-    Layer.provide(auth),
     Layer.provide(Plugin.defaultLayer),
     Layer.provide(ModelsDev.defaultLayer),
     Layer.provide(RuntimeFlags.defaultLayer),
@@ -297,8 +226,7 @@ function recordedNativeLLMLayer(scenario: RecordedScenario) {
   return Layer.mergeAll(
     provider,
     LLM.layer.pipe(
-      Layer.provide(auth),
-      Layer.provide(Config.defaultLayer),
+        Layer.provide(Config.defaultLayer),
       Layer.provide(provider),
       Layer.provide(Plugin.defaultLayer),
       Layer.provide(recordedClient),
@@ -418,7 +346,7 @@ const driveToolLoop = (scenario: RecordedScenario) =>
 describe("session.llm native recorded", () => {
   for (const scenario of RECORDED_SCENARIOS.filter(isSelected)) {
     if (!canRun(scenario)) {
-      if (shouldRecord && scenario.recordAuth && selectedScenarios.size > 0) {
+      if (shouldRecord && selectedScenarios.size > 0) {
         test(`${scenario.name}: drives a tool loop to a final text answer`, () => {
           throw new Error(recordError(scenario))
         })

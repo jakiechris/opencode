@@ -5,7 +5,6 @@ description: OpenCode を始めましょう。
 
 import { Tabs, TabItem } from "@astrojs/starlight/components"
 import config from "../../../../config.mjs"
-export const console = config.console
 
 [**OpenCode**](/) は、オープンソースの AI コーディングエージェントです。これは、ターミナルベースのインターフェイス、デスクトップアプリ、または IDE 拡張機能として利用できます。
 
@@ -130,31 +129,33 @@ Bun を使用して Windows に OpenCode をインストールするためのサ
 
 ---
 
-## 設定
+## Configure
 
-OpenCode を使用すると、API キーを構成することで任意の LLM プロバイダーを使用できます。
+OpenCode uses only the providers declared in your `opencode.json` configuration.
 
-LLM プロバイダーを初めて使用する場合は、[OpenCode Zen](/docs/zen) をお勧めします。
-これは、OpenCode チームによってテストおよび検証されたモデルの厳選されたリストです。
+```json title="opencode.json"
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "myprovider": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "My Provider",
+      "options": {
+        "baseURL": "https://api.myprovider.com/v1",
+        "apiKey": "{env:MY_PROVIDER_API_KEY}"
+      },
+      "models": {
+        "my-model": {
+          "name": "My Model",
+          "limit": { "context": 200000, "output": 65536 }
+        }
+      }
+    }
+  }
+}
+```
 
-1. TUI で `/connect` コマンドを実行し、opencode を選択して、[opencode.ai/auth](https://opencode.ai/auth) で認証します。
-
-   ```txt
-   /connect
-   ```
-
-2. サインインし、お支払いの詳細を追加し、API キーをコピーします。
-
-3. API キーを貼り付けます。
-
-   ```txt
-   ┌ API key
-   │
-   │
-   └ enter
-   ```
-
-あるいは、他のプロバイダーのいずれかを選択することもできます。 [詳細はこちら](/docs/providers#directory)。
+Set the model in your config or select it with `/models`. [Learn more](/docs/providers).
 
 ---
 
@@ -322,24 +323,6 @@ Can you refactor the function in @packages/functions/src/api/index.ts?
 ```bash frame="none"
 /redo
 ```
-
----
-
-## 共有
-
-OpenCode との会話は [他のチームメンバーと共有できます](/docs/share)。
-
-```bash frame="none"
-/share
-```
-
-これにより、現在の会話へのリンクが作成され、クリップボードにコピーされます。
-
-:::note
-会話はデフォルトでは共有されません。
-:::
-
-これは [OpenCode を使用した会話 ](https://opencode.ai/s/4XP1fce5) の例です。
 
 ---
 

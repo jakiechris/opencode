@@ -24,7 +24,6 @@ import { EventV2Bridge } from "@/event-v2-bridge"
 import { EventV2 } from "@opencode-ai/core/event"
 import { Wildcard } from "@/util/wildcard"
 import { SessionID } from "@/session/schema"
-import { Auth } from "@/auth"
 import { EffectBridge } from "@/effect/bridge"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import * as Option from "effect/Option"
@@ -66,7 +65,6 @@ export const use = serviceUse(Service)
 const live: Layer.Layer<
   Service,
   never,
-  | Auth.Service
   | Config.Service
   | Provider.Service
   | Plugin.Service
@@ -77,7 +75,6 @@ const live: Layer.Layer<
 > = Layer.effect(
   Service,
   Effect.gen(function* () {
-    const auth = yield* Auth.Service
     const config = yield* Config.Service
     const provider = yield* Provider.Service
     const plugin = yield* Plugin.Service
@@ -87,12 +84,11 @@ const live: Layer.Layer<
     const flags = yield* RuntimeFlags.Service
 
     const run = Effect.fn("LLM.run")(function* (input: StreamRequest) {
-      const [language, cfg, item, info] = yield* Effect.all(
+      const [language, cfg, item] = yield* Effect.all(
         [
           provider.getLanguage(input.model),
           config.get(),
           provider.getProvider(input.model.providerID),
-          auth.get(input.model.providerID),
         ],
         { concurrency: "unbounded" },
       )
@@ -101,7 +97,6 @@ const live: Layer.Layer<
       const prepared = yield* LLMRequestPrep.prepare({
         ...input,
         provider: item,
-        auth: info,
         plugin,
         flags,
         isWorkflow,
@@ -269,7 +264,6 @@ const live: Layer.Layer<
         const native = LLMNativeRuntime.stream({
           model: input.model,
           provider: item,
-          auth: info,
           llmClient,
           messages: prepared.messages,
           tools: prepared.tools,
@@ -406,7 +400,6 @@ export const layer = live.pipe(Layer.provide(Permission.defaultLayer), Layer.pro
 
 export const defaultLayer = Layer.suspend(() =>
   layer.pipe(
-    Layer.provide(Auth.defaultLayer),
     Layer.provide(Config.defaultLayer),
     Layer.provide(Provider.defaultLayer),
     Layer.provide(Plugin.defaultLayer),
@@ -420,7 +413,6 @@ export const defaultLayer = Layer.suspend(() =>
 export const hasToolCalls = LLMRequestPrep.hasToolCalls
 
 export const node = LayerNode.make(layer, [
-  Auth.node,
   Config.node,
   Provider.node,
   Plugin.node,

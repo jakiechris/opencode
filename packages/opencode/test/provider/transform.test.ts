@@ -386,7 +386,6 @@ describe("ProviderTransform.options - gpt-5 textVerbosity", () => {
         messages: [{ role: "user", content: "Hello" }],
         tools: {},
         provider: { id: "azure", options: { useCompletionUrls: true } } as any,
-        auth: undefined,
         plugin: {
           trigger: (_name: string, _input: unknown, output: unknown) => Effect.succeed(output),
           list: () => Effect.succeed([]),

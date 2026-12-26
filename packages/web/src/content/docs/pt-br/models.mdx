@@ -7,11 +7,11 @@ O opencode usa o [AI SDK](https://ai-sdk.dev/) e [Models.dev](https://models.dev
 
 ---
 
-## Provedores
+## Providers
 
-Os provedores mais populares são pré-carregados por padrão. Se você adicionou as credenciais para um provedor através do comando `/connect`, elas estarão disponíveis quando você iniciar o opencode.
+OpenCode loads only providers declared in `opencode.json`. Configure each provider with its API key and models, then select it when you start OpenCode.
 
-Saiba mais sobre [provedores](/docs/providers).
+Learn more about [providers](/docs/providers).
 
 ---
 
@@ -56,8 +56,6 @@ Para definir um desses como o modelo padrão, você pode definir a chave `model`
   "model": "lmstudio/google/gemma-3n-e4b"
 }
 ```
-
-Aqui, o ID completo é `provider_id/model_id`. Por exemplo, se você estiver usando [OpenCode Zen](/docs/zen), você usaria `opencode/gpt-5.1-codex` para GPT 5.1 Codex.
 
 Se você configurou um [provedor personalizado](/docs/providers#custom), o `provider_id` é a chave da parte `provider` da sua configuração, e o `model_id` é a chave de `provider.models`.
 
@@ -110,7 +108,7 @@ Você também pode definir variantes personalizadas que estendem as integradas. 
 {
   "$schema": "https://opencode.ai/config.json",
   "provider": {
-    "opencode": {
+    "myprovider": {
       "models": {
         "gpt-5": {
           "variants": {
