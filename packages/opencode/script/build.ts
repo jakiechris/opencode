@@ -33,22 +33,27 @@ const createEmbeddedWebUIBundle = async () => {
     .map((file) => file.replaceAll("\\", "/"))
     .filter((file) => !file.endsWith(".map"))
     .sort()
-  const imports = files.map((file, i) => {
-    const spec = path.relative(dir, path.join(dist, file)).replaceAll("\\", "/")
-    return `import file_${i} from ${JSON.stringify(spec.startsWith(".") ? spec : `./${spec}`)} with { type: "file" };`
-  })
-  const entries = files.map((file, i) => `  ${JSON.stringify(file)}: file_${i},`)
-  return [
-    `// Import all files as file_$i with type: "file"`,
-    ...imports,
-    `// Export with original mappings`,
-    `export default {`,
-    ...entries,
-    `}`,
-  ].join("\n")
+  // Embed Web UI assets as raw files instead of JS file imports. AOT otherwise
+  // compiles the minified browser bundles into native code as well, inflating the binary.
+  const assets = files.map((file) => path.join(dist, file))
+  const entries = files.map(
+    (file) => `  ${JSON.stringify(file)}: OPENCODE_WEB_UI_ROOT + ${JSON.stringify(path.basename(file))},`,
+  )
+  return {
+    module: [
+      `declare const OPENCODE_WEB_UI_ROOT: string`,
+      `// Web UI assets are embedded via compile.assets`,
+      `export default {`,
+      ...entries,
+      `}`,
+    ].join("\n"),
+    assets,
+  }
 }
 
-const embeddedFileMap = skipEmbedWebUi ? null : await createEmbeddedWebUIBundle()
+const embeddedWebUI = skipEmbedWebUi ? null : await createEmbeddedWebUIBundle()
+const embeddedFileMap = embeddedWebUI?.module ?? null
+const embeddedAssets = embeddedWebUI?.assets ?? null
 
 const allTargets: {
   os: string
@@ -165,6 +170,35 @@ for (const item of targets) {
   const bunfsRoot = item.os === "win32" ? "B:/~BUN/root/" : "/$bunfs/root/"
   const workerRelativePath = path.relative(dir, parserWorker).replaceAll("\\", "/")
 
+  // AOT compilation can only target the current host runtime.
+  const useAot =
+    item.os === process.platform && item.arch === process.arch && item.abi === undefined && item.avx2 !== false
+  const compileOptions = {
+    autoloadBunfig: false,
+    autoloadDotenv: false,
+    autoloadTsconfig: true,
+    autoloadPackageJson: true,
+    target: name.replace(pkg.name, "bun") as any,
+    outfile: `dist/${name}/bin/opencode`,
+    execArgv: [`--user-agent=opencode/${Script.version}`, "--use-system-ca", "--"],
+    windows: {},
+    ...(embeddedAssets ? { assets: embeddedAssets } : {}),
+    ...(useAot
+      ? {
+          aot: true,
+          // Plugins, custom tools, and provider modules can be imported from disk at runtime.
+          aotAllowCodeFromDisk: true,
+          // Keep startup/machine-code size down; fn.toString() returning native code is acceptable.
+          functionSource: false,
+        }
+      : {}),
+  } satisfies Bun.CompileBuildOptions & {
+    aot?: boolean
+    aotAllowCodeFromDisk?: boolean
+    functionSource?: boolean
+    assets?: string[]
+  }
+
   await Bun.build({
     conditions: ["bun", "node"],
     tsconfig: "./tsconfig.json",
@@ -174,16 +208,7 @@ for (const item of targets) {
     minify: true,
     sourcemap: sourcemapsFlag ? "linked" : "none",
     splitting: true,
-    compile: {
-      autoloadBunfig: false,
-      autoloadDotenv: false,
-      autoloadTsconfig: true,
-      autoloadPackageJson: true,
-      target: name.replace(pkg.name, "bun") as any,
-      outfile: `dist/${name}/bin/opencode`,
-      execArgv: [`--user-agent=opencode/${Script.version}`, "--use-system-ca", "--"],
-      windows: {},
-    },
+    compile: compileOptions,
     files: embeddedFileMap ? { "opencode-web-ui.gen.ts": embeddedFileMap } : {},
     entrypoints: ["./src/index.ts", parserWorker, workerPath, ...(embeddedFileMap ? ["opencode-web-ui.gen.ts"] : [])],
     define: {
@@ -193,6 +218,7 @@ for (const item of targets) {
       OTUI_TREE_SITTER_WORKER_PATH: bunfsRoot + workerRelativePath,
       OPENCODE_WORKER_PATH: workerPath,
       OPENCODE_CHANNEL: `'${Script.channel}'`,
+      OPENCODE_WEB_UI_ROOT: JSON.stringify(bunfsRoot),
       OPENCODE_LIBC: item.os === "linux" ? `'${item.abi ?? "glibc"}'` : "",
       ...(item.os === "linux" ? { "process.env.OPENTUI_LIBC": JSON.stringify(item.abi ?? "glibc") } : {}),
     },

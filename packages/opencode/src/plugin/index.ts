@@ -269,11 +269,10 @@ export const layer = Layer.effect(
       }>
     }
 
+    const localFingerprints = new Map<string, string>()
+
     const loadState = Effect.fnUntraced(function* () {
       const tenant = yield* currentTenant
-      if (!database || database.storage !== "postgres" || Option.isNone(tenant)) {
-        return yield* InstanceState.get(state)
-      }
       const ctx = yield* InstanceState.context
       const cfg = yield* config.get()
       const origins = flags.pure ? [] : (cfg.plugin_origins ?? [])
@@ -306,6 +305,13 @@ export const layer = Layer.effect(
         config: cfg,
         items,
       })
+      if (!database || database.storage !== "postgres" || Option.isNone(tenant)) {
+        if (localFingerprints.get(key) !== diskFingerprint) {
+          localFingerprints.set(key, diskFingerprint)
+          if (yield* InstanceState.has(state)) yield* InstanceState.invalidate(state)
+        }
+        return yield* InstanceState.get(state)
+      }
       const expected = yield* PgSharedCache.effectiveFingerprint(database, key, diskFingerprint)
       const plan = yield* PgSharedCache.getOrCompute<PluginPlan, never, never>(
         database,

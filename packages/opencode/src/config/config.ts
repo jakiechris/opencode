@@ -465,9 +465,10 @@ export const layer = Layer.effect(
       }),
     )
 
+    const localFingerprints = new Map<string, string>()
+
     const loadState = Effect.fnUntraced(function* () {
       const tenant = yield* currentTenant
-      if (!usePg(tenant) || !database) return yield* InstanceState.get(state)
       const ctx = yield* InstanceState.context
       const dirs = yield* ConfigPaths.directories(ctx.directory, ctx.worktree).pipe(
         Effect.provideService(FSUtil.Service, fs),
@@ -475,6 +476,13 @@ export const layer = Layer.effect(
       )
       const key = JSON.stringify([path.resolve(ctx.directory), path.resolve(ctx.worktree)])
       const diskFingerprint = yield* configDiskFingerprint(ctx, dirs)
+      if (!usePg(tenant) || !database) {
+        if (localFingerprints.get(key) !== diskFingerprint) {
+          localFingerprints.set(key, diskFingerprint)
+          if (yield* InstanceState.has(state)) yield* InstanceState.invalidate(state)
+        }
+        return yield* InstanceState.get(state)
+      }
       const expected = yield* PgSharedCache.effectiveFingerprint(database, key, diskFingerprint)
       return yield* PgSharedCache.getOrCompute<State, never, never>(
         database,

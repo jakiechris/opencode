@@ -422,9 +422,28 @@ export const layer = Layer.effect(
       }),
     )
 
+    const localFingerprints = new Map<string, string>()
+
+    const refreshLocal = Effect.fnUntraced(function* (ctx: InstanceContext) {
+      const tenant = yield* currentTenant
+      if (database?.storage === "postgres" && Option.isSome(tenant)) return
+      const key = JSON.stringify([path.resolve(ctx.directory), path.resolve(ctx.worktree)])
+      const diskFingerprint = yield* legacyFingerprint(
+        config,
+        global,
+        flags,
+        legacyScopeKey(ctx.directory, ctx.worktree),
+      )
+      if (localFingerprints.get(key) === diskFingerprint) return
+      localFingerprints.set(key, diskFingerprint)
+      if (yield* InstanceState.has(discovered)) yield* InstanceState.invalidate(discovered)
+      if (yield* InstanceState.has(state)) yield* InstanceState.invalidate(state)
+    })
+
     const loadDiscovered = Effect.fnUntraced(function* (ctx: InstanceContext) {
       const tenant = yield* currentTenant
       if (database?.storage !== "postgres" || Option.isNone(tenant)) {
+        yield* refreshLocal(ctx)
         return yield* InstanceState.get(discovered)
       }
       const key = legacyScopeKey(ctx.directory, ctx.worktree)
@@ -457,6 +476,7 @@ export const layer = Layer.effect(
     const loadState = Effect.fnUntraced(function* (ctx: InstanceContext) {
       const tenant = yield* currentTenant
       if (database?.storage !== "postgres" || Option.isNone(tenant)) {
+        yield* refreshLocal(ctx)
         return yield* InstanceState.get(state)
       }
       const key = legacyScopeKey(ctx.directory, ctx.worktree)
