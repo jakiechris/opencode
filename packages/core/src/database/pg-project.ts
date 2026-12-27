@@ -15,7 +15,7 @@ export const insertProject = (scope: PgScope.Scope, input: {
     scope,
     `INSERT INTO ${PgScope.table(scope, "project")}
        (app_id, user_id, id, worktree, vcs, sandboxes, commands, time_created, time_updated)
-     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
      ON CONFLICT (app_id, user_id, id) DO NOTHING`,
     [
       scope.tenant.app_id,
@@ -147,7 +147,7 @@ export const upsertProject = (
     `INSERT INTO ${PgScope.table(scope, "project")} (
        app_id, user_id, id, worktree, vcs, name, icon_url, icon_url_override, icon_color,
        time_created, time_updated, time_initialized, sandboxes, commands
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14::jsonb)
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
      ON CONFLICT (app_id, user_id, id) DO UPDATE SET
        worktree = EXCLUDED.worktree,
        vcs = EXCLUDED.vcs,
@@ -196,7 +196,7 @@ export const updateProject = (
          icon_url = COALESCE($5, icon_url),
          icon_url_override = COALESCE($6, icon_url_override),
          icon_color = COALESCE($7, icon_color),
-         commands = COALESCE($8::jsonb, commands),
+         commands = COALESCE($8, commands),
          time_updated = $9
      WHERE app_id = $1 AND user_id = $2 AND id = $3
      RETURNING *`,
@@ -229,7 +229,7 @@ export const updateProjectSandboxes = (
   PgScope.one<Record<string, unknown>>(
     scope,
     `UPDATE ${PgScope.table(scope, "project")}
-     SET sandboxes = $4::jsonb, time_updated = $5
+     SET sandboxes = $4, time_updated = $5
      WHERE app_id = $1 AND user_id = $2 AND id = $3
      RETURNING *`,
     [

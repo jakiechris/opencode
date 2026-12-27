@@ -115,7 +115,7 @@ export const insertEvent = (
       scope,
       `INSERT INTO ${PgScope.table(scope, "event")}
          (app_id, user_id, id, aggregate_id, seq, type, data, time)
-       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
       [
         scope.tenant.app_id,
         scope.tenant.user_id,

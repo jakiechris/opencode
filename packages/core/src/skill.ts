@@ -111,7 +111,7 @@ export const layer = Layer.effect(
     // events, following the reload policy chosen for other context sources?
     const database = Option.getOrUndefined(yield* Effect.serviceOption(Database.Service))
     const tenant = yield* Effect.serviceOption(PgTenant.TenantContext)
-    const cache = new Map<string, Info[]>()
+    const cache = new Map<string, { fingerprint: string; skills: Info[] }>()
     const fingerprintOf = (source: Source) =>
       Effect.gen(function* () {
         if (source.type === "embedded") {
@@ -160,8 +160,14 @@ export const layer = Layer.effect(
           for (const skill of loaded) skills.set(skill.name, skill)
           continue
         }
-        const loaded = cache.get(key) ?? (yield* load(source))
-        cache.set(key, loaded)
+        const fingerprint = yield* fingerprintOf(source)
+        const cached = cache.get(key)
+        if (cached && cached.fingerprint === fingerprint) {
+          for (const skill of cached.skills) skills.set(skill.name, skill)
+          continue
+        }
+        const loaded = yield* load(source)
+        cache.set(key, { fingerprint, skills: loaded })
         for (const skill of loaded) skills.set(skill.name, skill)
       }
       return Array.from(skills.values())

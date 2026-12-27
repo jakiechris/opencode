@@ -38,7 +38,7 @@ export const ask = (
     `INSERT INTO ${PgScope.table(scope, "ns_session_question")}
        (app_id, user_id, id, session_id, session_time_created, questions, tool,
         owner_id, owner_lease_epoch, state, created_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9, 'pending', ${NOW}, ${NOW})`,
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', ${NOW}, ${NOW})`,
     [
       scope.tenant.app_id,
       scope.tenant.user_id,
@@ -65,7 +65,7 @@ export const reply = (scope: PgScope.Scope, id: string, answers: unknown) =>
   PgScope.one<QuestionRow>(
     scope,
     `UPDATE ${PgScope.table(scope, "ns_session_question")}
-     SET state = 'answered', answers = $4::jsonb, responded_at = ${NOW}, updated_at = ${NOW}
+     SET state = 'answered', answers = $4, responded_at = ${NOW}, updated_at = ${NOW}
      WHERE app_id = $1 AND user_id = $2 AND id = $3 AND state = 'pending'
      RETURNING id, session_id, questions, tool, state, answers`,
     [scope.tenant.app_id, scope.tenant.user_id, id, PgScope.json(answers)],

@@ -61,7 +61,7 @@ export const ask = (
     `INSERT INTO ${PgScope.table(scope, "ns_permission_request")}
        (app_id, user_id, id, session_id, session_time_created, permission, patterns,
         metadata, always, tool, owner_id, owner_lease_epoch, state, created_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9::jsonb, $10::jsonb, $11, $12,
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
              'pending', ${NOW}, ${NOW})`,
     [
       scope.tenant.app_id,
@@ -143,9 +143,9 @@ export const addGrant = (
     scope,
     `INSERT INTO ${PgScope.table(scope, "ns_session_permission_grant")}
        (app_id, user_id, session_id, session_time_created, permission, pattern,
-        action, source_request_id, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, ${NOW})
-     ON CONFLICT (app_id, user_id, session_id, permission, pattern) DO UPDATE
+        grant_key, action, source_request_id, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, ${NOW})
+     ON CONFLICT (app_id, user_id, session_id, grant_key) DO UPDATE
      SET action = EXCLUDED.action, source_request_id = EXCLUDED.source_request_id`,
     [
       scope.tenant.app_id,
@@ -154,6 +154,7 @@ export const addGrant = (
       input.sessionTimeCreated,
       input.permission,
       input.pattern,
+      PgScope.json([input.permission, input.pattern]),
       input.action,
       input.sourceRequestID ?? null,
     ],

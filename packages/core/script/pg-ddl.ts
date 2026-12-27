@@ -8,6 +8,7 @@ const option = (name: string) => {
 
 const role = option("role") ?? PgDdl.DEFAULT_ROLE
 const out = option("out") ?? "../../session-tools/opencode-pg-b2-ddl.sql"
+const dmlOut = option("dml-out")
 const start = option("start")
 const [startYear, startMonth] = start ? start.split("-").map(Number) : [PgDdl.START_YEAR, PgDdl.START_MONTH]
 
@@ -23,4 +24,15 @@ const sql = PgDdl.generate({
 })
 
 await Bun.write(out, sql)
-console.log(`wrote ${out} (${PgDdl.TABLES.length} tables, ${PgDdl.partitions({ startYear, startMonth }).length} partitions)`)
+if (dmlOut) {
+  await Bun.write(
+    dmlOut,
+    PgDdl.generateDml({
+      role,
+      startYear,
+      startMonth,
+      completedAt: Math.floor(Date.now() / 1000) * 1000,
+    }),
+  )
+}
+console.log(`wrote ${out}${dmlOut ? ` and ${dmlOut}` : ""} (${PgDdl.TABLES.length} tables, ${PgDdl.partitions({ startYear, startMonth }).length} partitions)`)

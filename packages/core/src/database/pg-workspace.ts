@@ -34,7 +34,7 @@ export const insertWorkspace = (
     scope,
     `INSERT INTO ${PgScope.table(scope, "workspace")}
        (app_id, user_id, id, type, name, branch, directory, extra, project_id, time_used)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10)`,
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
     [
       scope.tenant.app_id,
       scope.tenant.user_id,

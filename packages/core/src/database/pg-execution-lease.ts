@@ -60,7 +60,7 @@ export const get = (scope: PgScope.Scope, sessionID: string) =>
     `SELECT ${COLUMNS} FROM ${PgScope.table(scope, "ns_session_execution_lease")}
      WHERE app_id = $1 AND user_id = $2 AND session_id = $3`,
     [scope.tenant.app_id, scope.tenant.user_id, sessionID],
-  )
+  ).pipe(Effect.map((row) => (row ? normalize(row) : undefined)))
 
 export const claim = (
   scope: PgScope.Scope,
@@ -78,7 +78,7 @@ export const claim = (
        (app_id, user_id, session_id, session_time_created, owner_id,
         lease_epoch, status, status_payload, lease_expires_at,
         heartbeat_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, 1, 'running', $6::jsonb, ${NOW} + $7, ${NOW}, ${NOW})
+     VALUES ($1, $2, $3, $4, $5, 1, 'running', $6, ${NOW} + $7, ${NOW}, ${NOW})
      ON CONFLICT (app_id, user_id, session_id) DO UPDATE
      SET owner_id = EXCLUDED.owner_id,
          lease_epoch = l.lease_epoch + 1,
@@ -223,7 +223,7 @@ export const updateStatusPayload = (scope: PgScope.Scope, lease: Lease, payload:
   PgScope.one<{ ok: boolean }>(
     scope,
     `UPDATE ${PgScope.table(scope, "ns_session_execution_lease")}
-     SET status_payload = $6::jsonb,
+     SET status_payload = $6,
          heartbeat_at = ${NOW},
          lease_expires_at = ${NOW} + $7,
          updated_at = ${NOW}
@@ -264,7 +264,7 @@ export const setStatusByOwner = (
   PgScope.one<{ ok: boolean }>(
     scope,
     `UPDATE ${PgScope.table(scope, "ns_session_execution_lease")}
-     SET status_payload = $4::jsonb,
+     SET status_payload = $4,
          heartbeat_at = ${NOW},
          lease_expires_at = ${NOW} + $5,
          updated_at = ${NOW}

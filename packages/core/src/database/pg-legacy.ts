@@ -346,8 +346,8 @@ export const upsertSessionRow = (scope: PgScope.Scope, row: Row) =>
          tokens_output, tokens_reasoning, tokens_cache_read, tokens_cache_write, revert, permission,
          prompt_profile, agent, model, time_created, time_updated, time_compacting, time_archived
        ) VALUES (
-         $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb, $16::jsonb, $17,
-         $18, $19, $20, $21, $22, $23::jsonb, $24::jsonb, $25, $26, $27::jsonb, $28, $29, $30, $31
+         $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
+         $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31
        )`,
       [
         scope.tenant.app_id,
@@ -405,7 +405,7 @@ export const insertLegacyMessage = (
       scope,
       `INSERT INTO ${PgScope.table(scope, "message")}
          (app_id, user_id, id, session_id, session_time_created, time_created, time_updated, data)
-       VALUES ($1, $2, $3, $4, $5, $6, $6, $7::jsonb)
+       VALUES ($1, $2, $3, $4, $5, $6, $6, $7)
        ON CONFLICT (app_id, user_id, id, time_created) DO NOTHING`,
       [
         scope.tenant.app_id,
@@ -451,7 +451,7 @@ export const insertLegacyPart = (
       scope,
       `INSERT INTO ${PgScope.table(scope, "part")}
          (app_id, user_id, id, message_id, message_time_created, session_id, time_created, time_updated, data)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8::jsonb)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8)
        ON CONFLICT (app_id, user_id, id, time_created) DO NOTHING`,
       [
         scope.tenant.app_id,

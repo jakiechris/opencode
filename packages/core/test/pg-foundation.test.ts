@@ -207,9 +207,10 @@ describe("PgTenant", () => {
 
 describe("PgDdl", () => {
   const sql = PgDdl.generate({ completedAt: 1 })
+  const dml = PgDdl.generateDml({ completedAt: 1 })
 
   test("covers all tables and 36 monthly partitions per partitioned table", () => {
-    expect(PgDdl.TABLES).toHaveLength(26)
+    expect(PgDdl.TABLES).toHaveLength(21)
     expect(PgDdl.partitions({ months: 36 })).toHaveLength(180)
     expect(sql).toContain(`CREATE TABLE "public"."oc_session"`)
     expect(sql).toContain(`PARTITION BY RANGE (time_created)`)
@@ -217,16 +218,61 @@ describe("PgDdl", () => {
     expect(sql).toContain(`CREATE TABLE "public"."oc_event_2026_12" PARTITION OF "public"."oc_event" FOR VALUES FROM (1796054400000) TO (1798732800000);`)
     expect(sql).toContain(`CREATE TABLE "public"."oc_session_2029_11" PARTITION OF "public"."oc_session"`)
     expect(sql).toContain(`WHERE promoted_seq IS NOT NULL`)
-    expect(sql).toContain(`VALUES ('postgres_b2_v1', 1)`)
+    expect(sql).not.toContain("FOREIGN KEY")
+    expect(sql).not.toContain("ON DELETE")
+    expect(sql).not.toContain("jsonb")
+    expect(sql).toContain(`INSERT INTO "public"."oc_data_migration"`)
+    expect(sql.indexOf(`CREATE TABLE "public"."oc_project"`)).toBeLessThan(sql.indexOf(`INSERT INTO "public"."oc_data_migration"`))
+    expect(sql).not.toContain("BEGIN;")
+    expect(sql).not.toContain("COMMIT;")
+    expect(dml).toContain(`INSERT INTO "public"."oc_data_migration" (name, time_completed) VALUES ('postgres_b2_v1', 1) ON CONFLICT (name) DO NOTHING;`)
     expect(sql).not.toContain("now()")
     expect(sql).not.toContain("CREATE SCHEMA")
+    expect(sql).not.toMatch(/CREATE (?:UNIQUE )?INDEX[^\n]* DESC/)
   })
 
-  test("grants access to public objects for the application role", () => {
+  test("satisfies rasesql comment, naming, and duplicate index rules", () => {
+    const parents = [...sql.matchAll(/CREATE TABLE "public"\."([^"]+)" \((.*?)\n\)(?: PARTITION BY|;)/gs)]
+    expect(parents).toHaveLength(PgDdl.TABLES.length)
+    const columns = new Map(
+      parents.map((match) => [
+        match[1]!,
+        match[2]!
+          .split("\n")
+          .map((line) => line.trim().replace(/,$/, ""))
+          .filter((line) => line.length > 0 && !line.startsWith("CONSTRAINT") && !line.startsWith("--"))
+          .map((line) => line.split(" ")[0]!),
+      ]),
+    )
+    for (const [name, cols] of columns) {
+      expect(sql).toContain(`COMMENT ON TABLE "public"."${name}" IS`)
+      for (const column of cols) expect(sql).toContain(`COMMENT ON COLUMN "public"."${name}"."${column}" IS`)
+    }
+    expect(sql).not.toContain("ALTER INDEX")
+    expect(sql).not.toContain(`COMMENT ON TABLE "public"."oc_session_2026_12"`)
+    const primaryKeys = [...sql.matchAll(/CONSTRAINT (\w+) PRIMARY KEY/g)].map((match) => match[1]!)
+    expect(primaryKeys.length).toBeGreaterThan(0)
+    for (const constraint of primaryKeys) expect(constraint.startsWith("pk_")).toBe(true)
+    const uniqueIndexes = [...sql.matchAll(/CREATE UNIQUE INDEX "([^"]+)"/g)].map((match) => match[1]!)
+    expect(uniqueIndexes.length).toBeGreaterThan(0)
+    for (const index of uniqueIndexes) expect(index.startsWith("uk_")).toBe(true)
+    expect(sql).not.toContain(`"oc_session_input_pending_idx"`)
+    expect(sql).not.toContain(`"oc_session_input_session_pending_delivery_seq_idx"`)
+    expect(sql).not.toContain(`"oc_session_message_session_time_created_id_idx"`)
+    const composites = [
+      ...sql.matchAll(/PRIMARY KEY \(([^)]+)\)/g),
+      ...sql.matchAll(/CREATE (?:UNIQUE )?INDEX "[^"]+" ON "[^"]+" \(([^)]+)\)/g),
+    ]
+    expect(composites.length).toBeGreaterThan(0)
+    for (const match of composites) {
+      expect(match[1]!.split(",").length).toBeLessThanOrEqual(4)
+    }
+  })
+
+  test("omits privilege statements rejected by rasesql", () => {
     const pub = PgDdl.generate({ role: "app", completedAt: 1 })
     expect(pub).toContain(`CREATE TABLE "public"."oc_session"`)
     expect(pub).toContain(`CREATE TABLE "public"."oc_session_2026_12" PARTITION OF "public"."oc_session"`)
-    expect(pub).toContain(`GRANT USAGE ON SCHEMA "public" TO "app";`)
-    expect(pub).toContain(`GRANT SELECT ON "public"."oc_data_migration" TO "app";`)
+    expect(pub).not.toContain(`GRANT `)
   })
 })

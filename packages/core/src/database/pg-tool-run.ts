@@ -56,7 +56,7 @@ export const progress = (scope: PgScope.Scope, id: string, result: unknown) =>
   PgScope.execute(
     scope,
     `UPDATE ${PgScope.table(scope, "ns_session_tool_run")}
-     SET result = $4::jsonb, updated_at = ${NOW}
+     SET result = $4, updated_at = ${NOW}
      WHERE app_id = $1 AND user_id = $2 AND id = $3 AND state = 'running'`,
     [scope.tenant.app_id, scope.tenant.user_id, id, PgScope.json(result)],
   )
@@ -75,7 +75,7 @@ export const finish = (
     `UPDATE ${PgScope.table(scope, "ns_session_tool_run")}
      SET state = CASE WHEN state = 'interrupted' AND $4 = 'failed' THEN 'interrupted' ELSE $4 END,
          completed_at = $5,
-         result = COALESCE($6::jsonb, result),
+         result = COALESCE($6, result),
          updated_at = $5
      WHERE app_id = $1 AND user_id = $2 AND id = $3
        AND state IN ('running', 'interrupted')`,

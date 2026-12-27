@@ -200,7 +200,7 @@ export const acquire = (
     `INSERT INTO ${PgScope.table(scope, "ns_shared_cache")} AS ns_shared_cache
        (app_id, user_id, namespace, cache_key, scope_key, fingerprint,
         schema_version, payload, lock_owner, lock_expires_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, 1, '{}'::jsonb, $7, ${NOW} + $8, ${NOW})
+     VALUES ($1, $2, $3, $4, $5, $6, 1, '{}', $7, ${NOW} + $8, ${NOW})
      ON CONFLICT (app_id, user_id, namespace, cache_key) DO UPDATE
      SET lock_owner = EXCLUDED.lock_owner,
          lock_expires_at = EXCLUDED.lock_expires_at,
@@ -241,7 +241,7 @@ export const put = (
   PgScope.execute(
     scope,
     `UPDATE ${PgScope.table(scope, "ns_shared_cache")}
-     SET payload = $1::jsonb,
+     SET payload = $1,
          scope_key = $2,
          fingerprint = $3,
          schema_version = 1,
@@ -280,7 +280,7 @@ export const set = (
     `INSERT INTO ${PgScope.table(scope, "ns_shared_cache")}
        (app_id, user_id, namespace, cache_key, scope_key, fingerprint,
         schema_version, payload, expires_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, 1, $7::jsonb,
+     VALUES ($1, $2, $3, $4, $5, $6, 1, $7,
              CASE WHEN $8::bigint IS NULL THEN NULL ELSE ${NOW} + $8::bigint END, ${NOW})
      ON CONFLICT (app_id, user_id, namespace, cache_key) DO UPDATE
      SET scope_key = EXCLUDED.scope_key,
@@ -335,21 +335,20 @@ export const bumpScope = (scope: PgScope.Scope, namespace: string, scopeKey: str
   PgScope.one<{ generation: number }>(
     scope,
     `INSERT INTO ${PgScope.table(scope, "ns_shared_cache")} AS c
-       (app_id, user_id, namespace, cache_key, scope_key, fingerprint, schema_version, payload, updated_at)
-     VALUES ($1, $2, $3, $4, $4, 'scope-version', 1, '{"generation":1}'::jsonb, ${NOW})
+       (app_id, user_id, namespace, cache_key, scope_key, fingerprint, schema_version, payload, generation, updated_at)
+     VALUES ($1, $2, $3, $4, $4, 'scope-version', 1, '{"generation":1}', 1, ${NOW})
      ON CONFLICT (app_id, user_id, namespace, cache_key) DO UPDATE
-     SET payload = jsonb_set(
-           c.payload, '{generation}',
-           to_jsonb((coalesce((c.payload->>'generation')::bigint, 0) + 1))),
+     SET generation = c.generation + 1,
+         payload = '{"generation":' || CAST(c.generation + 1 AS text) || '}',
          updated_at = ${NOW}
-     RETURNING (payload->>'generation')::bigint AS generation`,
+     RETURNING generation`,
     [scope.tenant.app_id, scope.tenant.user_id, namespace, scopeKey],
   )
 
 export const scopeGeneration = (scope: PgScope.Scope, namespace: string, scopeKey: string) =>
   PgScope.one<{ generation: number }>(
     scope,
-    `SELECT coalesce((payload->>'generation')::bigint, 0) AS generation
+    `SELECT generation
      FROM ${PgScope.table(scope, "ns_shared_cache")}
      WHERE app_id = $1 AND user_id = $2 AND namespace = $3 AND cache_key = $4`,
     [scope.tenant.app_id, scope.tenant.user_id, namespace, scopeKey],
@@ -395,7 +394,7 @@ const inspectRow = (scope: PgScope.Scope, namespace: string, cacheKey: string) =
             lock_owner,
             (expires_at IS NOT NULL AND expires_at <= ${NOW}) AS expired,
             (lock_owner IS NOT NULL AND (lock_expires_at IS NULL OR lock_expires_at > ${NOW})) AS locked,
-            (payload IS NOT NULL AND payload <> '{}'::jsonb) AS has_payload
+            (payload IS NOT NULL AND payload <> '{}') AS has_payload
      FROM ${PgScope.table(scope, "ns_shared_cache")}
      WHERE app_id = $1 AND user_id = $2 AND namespace = $3 AND cache_key = $4`,
     [scope.tenant.app_id, scope.tenant.user_id, namespace, cacheKey],

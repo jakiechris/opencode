@@ -217,9 +217,87 @@ export const applyUsage = (
 export const deleteSession = (scope: PgScope.Scope, sessionID: string) =>
   PgScope.execute(
     scope,
-    `DELETE FROM ${PgScope.table(scope, "session")}
-     WHERE app_id = $1 AND user_id = $2 AND id = $3
-       AND time_created >= $4 AND time_created < $5`,
+    `WITH target AS (
+       SELECT time_created FROM ${PgScope.table(scope, "session")}
+       WHERE app_id = $1 AND user_id = $2 AND id = $3
+         AND time_created >= $4 AND time_created < $5
+     ),
+     deleted_parts AS (
+       DELETE FROM ${PgScope.table(scope, "part")} p
+       USING ${PgScope.table(scope, "message")} m, target
+       WHERE p.app_id = $1 AND p.user_id = $2 AND p.session_id = $3
+         AND m.app_id = p.app_id AND m.user_id = p.user_id
+         AND m.id = p.message_id AND m.time_created = p.message_time_created
+         AND m.session_id = $3 AND m.session_time_created = target.time_created
+       RETURNING 1
+     ),
+     deleted_messages AS (
+       DELETE FROM ${PgScope.table(scope, "message")}
+       WHERE app_id = $1 AND user_id = $2 AND session_id = $3
+         AND session_time_created IN (SELECT time_created FROM target)
+       RETURNING 1
+     ),
+     deleted_session_messages AS (
+       DELETE FROM ${PgScope.table(scope, "session_message")}
+       WHERE app_id = $1 AND user_id = $2 AND session_id = $3
+         AND session_time_created IN (SELECT time_created FROM target)
+       RETURNING 1
+     ),
+     deleted_session_inputs AS (
+       DELETE FROM ${PgScope.table(scope, "session_input")}
+       WHERE app_id = $1 AND user_id = $2 AND session_id = $3
+         AND session_time_created IN (SELECT time_created FROM target)
+       RETURNING 1
+     ),
+     deleted_context_epochs AS (
+       DELETE FROM ${PgScope.table(scope, "session_context_epoch")}
+       WHERE app_id = $1 AND user_id = $2 AND session_id = $3
+         AND session_time_created IN (SELECT time_created FROM target)
+       RETURNING 1
+     ),
+     deleted_todos AS (
+       DELETE FROM ${PgScope.table(scope, "todo")}
+       WHERE app_id = $1 AND user_id = $2 AND session_id = $3
+         AND session_time_created IN (SELECT time_created FROM target)
+       RETURNING 1
+     ),
+     deleted_execution_leases AS (
+       DELETE FROM ${PgScope.table(scope, "ns_session_execution_lease")}
+       WHERE app_id = $1 AND user_id = $2 AND session_id = $3
+         AND session_time_created IN (SELECT time_created FROM target)
+       RETURNING 1
+     ),
+     deleted_permission_requests AS (
+       DELETE FROM ${PgScope.table(scope, "ns_permission_request")}
+       WHERE app_id = $1 AND user_id = $2 AND session_id = $3
+         AND session_time_created IN (SELECT time_created FROM target)
+       RETURNING 1
+     ),
+     deleted_questions AS (
+       DELETE FROM ${PgScope.table(scope, "ns_session_question")}
+       WHERE app_id = $1 AND user_id = $2 AND session_id = $3
+         AND session_time_created IN (SELECT time_created FROM target)
+       RETURNING 1
+     ),
+     deleted_permission_grants AS (
+       DELETE FROM ${PgScope.table(scope, "ns_session_permission_grant")}
+       WHERE app_id = $1 AND user_id = $2 AND session_id = $3
+         AND session_time_created IN (SELECT time_created FROM target)
+       RETURNING 1
+     ),
+     deleted_tool_runs AS (
+       DELETE FROM ${PgScope.table(scope, "ns_session_tool_run")}
+       WHERE app_id = $1 AND user_id = $2 AND session_id = $3
+         AND session_time_created IN (SELECT time_created FROM target)
+       RETURNING 1
+     ),
+     deleted_session AS (
+       DELETE FROM ${PgScope.table(scope, "session")}
+       WHERE app_id = $1 AND user_id = $2 AND id = $3
+         AND time_created >= $4 AND time_created < $5
+       RETURNING 1
+     )
+     SELECT 1`,
     [scope.tenant.app_id, scope.tenant.user_id, sessionID, scope.window.timeFrom, scope.window.timeTo],
   )
 
@@ -238,7 +316,7 @@ export const upsertMessage = (
     const updated = yield* PgScope.one<{ id: string }>(
       scope,
       `UPDATE ${PgScope.table(scope, "message")}
-       SET data = $5::jsonb
+       SET data = $5
        WHERE app_id = $1 AND user_id = $2 AND id = $3 AND session_id = $4
          AND time_created >= $6 AND time_created < $7
        RETURNING id`,
@@ -257,7 +335,7 @@ export const upsertMessage = (
       scope,
       `INSERT INTO ${PgScope.table(scope, "message")}
          (app_id, user_id, id, session_id, session_time_created, time_created, time_updated, data)
-       VALUES ($1, $2, $3, $4, $5, $6, $6, $7::jsonb)
+       VALUES ($1, $2, $3, $4, $5, $6, $6, $7)
        ON CONFLICT (app_id, user_id, id, time_created)
        DO UPDATE SET data = EXCLUDED.data`,
       [
@@ -278,9 +356,25 @@ export const deleteMessage = (
 ) =>
   PgScope.execute(
     scope,
-    `DELETE FROM ${PgScope.table(scope, "message")}
-     WHERE app_id = $1 AND user_id = $2 AND id = $3 AND session_id = $4
-       AND time_created >= $5 AND time_created < $6`,
+    `WITH target AS (
+       SELECT id, time_created FROM ${PgScope.table(scope, "message")}
+       WHERE app_id = $1 AND user_id = $2 AND id = $3 AND session_id = $4
+         AND time_created >= $5 AND time_created < $6
+     ),
+     deleted_parts AS (
+       DELETE FROM ${PgScope.table(scope, "part")} p
+       USING target
+       WHERE p.app_id = $1 AND p.user_id = $2
+         AND p.message_id = target.id AND p.message_time_created = target.time_created
+       RETURNING 1
+     ),
+     deleted_message AS (
+       DELETE FROM ${PgScope.table(scope, "message")}
+       WHERE app_id = $1 AND user_id = $2 AND id = $3 AND session_id = $4
+         AND time_created >= $5 AND time_created < $6
+       RETURNING 1
+     )
+     SELECT 1`,
     [
       scope.tenant.app_id,
       scope.tenant.user_id,
@@ -342,7 +436,7 @@ export const upsertPart = (
     const updated = yield* PgScope.one<{ id: string }>(
       scope,
       `UPDATE ${PgScope.table(scope, "part")}
-       SET data = $5::jsonb
+       SET data = $5
        WHERE app_id = $1 AND user_id = $2 AND id = $3 AND session_id = $4
          AND time_created >= $6 AND time_created < $7
        RETURNING id`,
@@ -377,7 +471,7 @@ export const upsertPart = (
       scope,
       `INSERT INTO ${PgScope.table(scope, "part")}
          (app_id, user_id, id, message_id, message_time_created, session_id, time_created, time_updated, data)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8::jsonb)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8)
        ON CONFLICT (app_id, user_id, id, time_created)
        DO UPDATE SET data = EXCLUDED.data`,
       [
@@ -522,7 +616,7 @@ export const insertSessionMessage = (
       scope,
       `INSERT INTO ${PgScope.table(scope, "session_message")}
          (app_id, user_id, id, session_id, session_time_created, type, seq, time_created, time_updated, data)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9::jsonb)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9)
        ON CONFLICT (app_id, user_id, id, time_created) DO UPDATE SET
          type = EXCLUDED.type, seq = EXCLUDED.seq, data = EXCLUDED.data`,
       [
@@ -552,7 +646,7 @@ export const updateSessionMessage = (
   PgScope.execute(
     scope,
     `UPDATE ${PgScope.table(scope, "session_message")}
-     SET type = $5, time_created = $6, time_updated = $6, data = $7::jsonb
+     SET type = $5, time_created = $6, time_updated = $6, data = $7
      WHERE app_id = $1 AND user_id = $2 AND id = $3 AND session_id = $4
        AND time_created >= $8 AND time_created < $9`,
     [
@@ -631,7 +725,7 @@ export const sessionInputInsert = (
       scope,
       `INSERT INTO ${PgScope.table(scope, "session_input")}
          (app_id, user_id, id, session_id, session_time_created, prompt, delivery, admitted_seq, promoted_seq, time_created)
-       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
        ON CONFLICT (app_id, user_id, id) DO NOTHING
        RETURNING id`,
       [
@@ -731,7 +825,7 @@ export const contextEpochInsert = (
       scope,
       `INSERT INTO ${PgScope.table(scope, "session_context_epoch")}
          (app_id, user_id, session_id, session_time_created, baseline, snapshot, baseline_seq)
-       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
        ON CONFLICT (app_id, user_id, session_id) DO UPDATE SET
          baseline = EXCLUDED.baseline, snapshot = EXCLUDED.snapshot, baseline_seq = EXCLUDED.baseline_seq`,
       [
@@ -756,7 +850,7 @@ export const contextEpochUpdate = (
     const sets: string[] = []
     const add = (column: string, value: unknown, json = false) => {
       params.push(value)
-      sets.push(`${quote(column)} = $${params.length}${json ? "::jsonb" : ""}`)
+      sets.push(`${quote(column)} = $${params.length}${json ? "" : ""}`)
     }
     add("snapshot", PgScope.json(input.snapshot), true)
     if (input.baseline !== undefined) add("baseline", input.baseline)
